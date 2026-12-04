@@ -133,7 +133,7 @@ Windows 专属：
 
 - 未签名包触发 SmartScreen 提示——点"仍要运行"
 - 本次改动含 `src-tauri/icons` 时默认直接增量构建，不得自动运行 `cargo clean` 或删除旧产物；如 EXE 仍嵌入旧图标，先保留/备份现有安装包，再向用户说明并获确认后做定向清理
-- 图标回归检查：`256x256.png` 的白色容器应接近 `254×254`（约 `+1+1`），且 32/48 层 `icon.ico[0]`、`icon.ico[3]` 应分别为完整 `32×32`、`48×48`；不能只检查透明边界而漏掉桌面/资源管理器使用的实际容器尺寸
+- 图标回归检查：按尺寸查找 `icon.ico` 中的 32 px、48 px 和 256 px 图层，核对它们与 `src-tauri/icons/icon.svg` 的轮廓及透明留白一致；画布的像素尺寸和底板的可见尺寸都要核对。
 - 画质排查依据：[NSIS Modern UI 2 文档](https://nsis.sourceforge.io/Docs/Modern%20UI%202/Readme.html)；如需改变高 DPI 缩放行为，必须用 Tauri 的自定义 NSIS 模板，不要把未验证的 `NoStretch` 选项直接写进生成脚本
 
 macOS 专属：

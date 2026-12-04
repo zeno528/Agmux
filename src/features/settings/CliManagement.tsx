@@ -1,10 +1,10 @@
-import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Copy, ExternalLink } from "lucide-react";
 import { api } from "../../api";
 import { useFeedback } from "../../app/Feedback";
 import { clearCachedCliUpdate, getCachedCliStatus, getCachedCliUpdate, runCliUpdateCheck, setCliStatusCache, subscribeCliUpdate, touchCliUpdateCheckedAt } from "../../app/managementDataCache";
-import { AppDisclosure } from "../../components/AppDisclosure";
+import { AppDialog } from "../../components/AppDialog";
 import { CliUpgradePill, cliFailure, cliFailureMessage } from "../../components/CliUpgradePill";
 import { LoadingSpinner } from "../../components/LoadingSpinner";
 import type { CliStatus } from "../../types";
@@ -49,9 +49,6 @@ export function useCliManagement(client: Client, active: boolean) {
   const commands = clients[client];
   // 升级结论走共享缓存（与供应商页的胶囊同源），卡片只订阅不另存一份。
   const update = useSyncExternalStore(subscribeCliUpdate, () => getCachedCliUpdate(client), () => getCachedCliUpdate(client));
-  // 卡片的 DOM 状态也归这里：卡片是纯展示，长高动画与成功描边由本 hook 驱动。
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const growFrom = useRef<number | null>(null);
   const [flash, setFlash] = useState(false);
 
   // 缓存写穿：检测/安装/升级的每个落点都同步进缓存，下次进页直出最新状态。
@@ -82,45 +79,6 @@ export function useCliManagement(client: Client, active: boolean) {
     const timer = setInterval(() => void refresh(), 2000);
     return () => clearInterval(timer);
   }, [active, status?.busy]);
-
-  // 安装开始时先钉住当前高度：装完换成「详情」时卡片从旧高连续长过去，不闪跳。
-  useEffect(() => {
-    if (operation !== "install") return;
-    const el = bodyRef.current;
-    if (!el) return;
-    const height = el.scrollHeight;
-    if (height < 1) return;
-    growFrom.current = height;
-    el.style.height = `${height}px`;
-    el.style.overflow = "hidden";
-  }, [operation]);
-
-  // 形态变化后按新高度过渡，动画结束交还自适应高度。
-  // 只跟形态走：安装开始那一刻形态没变，钉住的高度要留到安装完成再放。
-  const shape = `${status?.installation ?? "none"}:${status?.version ?? ""}`;
-  useEffect(() => {
-    const el = bodyRef.current;
-    const from = growFrom.current;
-    if (!el || from === null) return;
-    growFrom.current = null;
-    const to = el.scrollHeight;
-    if (Math.abs(from - to) < 1) {
-      el.style.transition = "";
-      el.style.height = "";
-      el.style.overflow = "";
-      return;
-    }
-    el.style.height = `${from}px`;
-    void el.offsetHeight; // 强制回流：浏览器先认下旧高度，再过渡到新高度
-    el.style.transition = "height 280ms cubic-bezier(0.22, 1, 0.36, 1)";
-    el.style.height = `${to}px`;
-    const timer = window.setTimeout(() => {
-      el.style.transition = "";
-      el.style.height = "";
-      el.style.overflow = "";
-    }, 300);
-    return () => window.clearTimeout(timer);
-  }, [shape]);
 
   // 装完的瞬间给一圈成功描边，提示这一步已经完成。
   const previous = useRef(status?.installation);
@@ -173,7 +131,7 @@ export function useCliManagement(client: Client, active: boolean) {
     try {
       if (!await confirm({
         title: t("cli.installConfirmTitle", { client: commands.label }),
-        // 命令已经在卡片上展示，弹窗只做确认，不再重复输出终端命令。
+        // 终端命令在工具详情里查看，确认弹窗只说明会执行的操作。
         description: t("cli.installConfirmDescription"),
         confirmText: t("cli.install"),
       })) return;
@@ -189,27 +147,31 @@ export function useCliManagement(client: Client, active: boolean) {
         version: result.version ?? "",
       }));
     } catch (error) {
-      // 失败时 shape 不变，钉住的高度等不到恢复动画，这里手动放掉。
-      growFrom.current = null;
-      const el = bodyRef.current;
-      if (el) { el.style.height = ""; el.style.overflow = ""; }
       reportError(cliFailureMessage(cliFailure(error, "run_cli"), client, t, "install"));
     }
     finally { running.current = false; setBusy(false); setOperation(null); }
   };
 
-  return { status, busy, operation, update, flash, bodyRef, refresh, check, run };
+  return { active, status, busy, operation, update, flash, refresh, check, run };
 }
 
-export function AgentToolHeader({ name, icon }: {
+export function AgentToolHeader({ name, icon, version, children }: {
   name: string;
   icon: string;
+  version: ReactNode;
+  children?: ReactNode;
 }) {
   return (
-    <span className="cli-card__head">
+    <div className="cli-card__head">
       <span className="cli-card__icon"><img src={icon} alt="" draggable={false} /></span>
-      <span className="setting-title">{name}</span>
-    </span>
+      <div className="cli-card__identity">
+        <div className="cli-card__title-line">
+          <h3 className="title-sm">{name}</h3>
+          {version ? <span className="cli-card__version">{version}</span> : null}
+        </div>
+        <div className="cli-card__metadata">{children}</div>
+      </div>
+    </div>
   );
 }
 
@@ -220,14 +182,14 @@ export function CliCard({ client, management, sidebarControl }: {
 }) {
   const { t } = useTranslation("settings");
   const { success, error: reportError } = useFeedback();
-  const [detailsOpen, setDetailsOpen] = useState(false);
-  const { status, busy, operation, update, flash, bodyRef, check, refresh, run } = management;
+  const { active, status, busy, operation, update, flash, check, refresh, run } = management;
   const native = status?.installation === "native";
-  const unavailable = !status || status.busy || !["missing", "broken", "native"].includes(status.installation);
+  const canManage = status && ["missing", "broken", "native"].includes(status.installation);
   // 检查进度放在按钮上；原生安装的外部任务由升级胶囊反馈。
   const showProgress = busy && operation === "install";
   const command = status ? installCommand(client, status.platform) : "";
   const repository = `github.com/${clients[client].repository}`;
+  const paths = status?.path ? [status.path, ...status.other_paths.filter((path) => path !== status.path)] : status?.other_paths;
   const stateText = status && !["missing", "native"].includes(status.installation)
     ? t(status.installation === "broken" ? "cli.broken" : status.installation === "other" ? "cli.other" : "cli.conflict")
     : null;
@@ -239,47 +201,31 @@ export function CliCard({ client, management, sidebarControl }: {
 
   const showUpgrade = native && !busy && (update?.available || status?.busy);
   const upToDate = !update?.available;
-
-  const heading = <AgentToolHeader name={clients[client].label} icon={clients[client].icon} />;
-  const version = <div className="cli-card__revision">
-    <span className="cli-card__version">
-      {status?.version ?? "—"}
-      {status?.version && upToDate ? <Check className="cli-card__status" size={16} strokeWidth={3} role="img" aria-label={t("cli.upToDate")}><title>{t("cli.upToDate")}</title></Check> : null}
-    </span>
-    {update?.available && native ? <span className="meta-xs muted">{t("cli.updateReady")}</span> : null}
-    {stateText ? <span className="setting-description">{stateText}</span> : null}
-    {status?.busy && !native && !showProgress ? (
-      <span className="inline-flex items-center gap-1.5 text-(--text-secondary)" role="status" aria-live="polite">
-        <LoadingSpinner size="md" />
-        <span className="meta-xs">{t("cli.working")}</span>
-      </span>
-    ) : null}
-  </div>;
+  const version = status?.version ? <>
+    {status.version}
+    {upToDate ? <Check className="cli-card__status" size={16} strokeWidth={3} role="img" aria-label={t("cli.upToDate")}><title>{t("cli.upToDate")}</title></Check> : null}
+  </> : null;
 
   const body = !status ? null : native || status.installation === "other" || status.installation === "conflict" ? (
-    <section>
-      {/* dt/dd 直接做 grid 子项：包裹 div 会各自占一列，错开标签与值。 */}
-      <dl className="cli-details">
-        {status.source && status.source !== "embedded" ? <>
-          <dt>{t("cli.sourceLabel")}</dt>
-          <dd><span className="plan-badge cli-card__source">{t(`cli.sources.${client}.${status.source}`, { defaultValue: status.source })}</span></dd>
-        </> : null}
-        <dt>{t("cli.pathLabel")}</dt>
-        <dd title={status.path ?? undefined}>{status.path ?? t("cli.pathUnavailable")}</dd>
-        {status.other_paths.map((path) => (
-          <Fragment key={path}><dt /><dd title={path}>{path}</dd></Fragment>
-        ))}
-        <dt>{t("cli.repository")}</dt>
-        <dd>
-          <button type="button" className="cli-card__link" onClick={() => void api.openUrl(`https://${repository}`).catch((error) => reportError(String(error)))}>
-            {repository}<ExternalLink className="ml-1 inline h-3 w-3 align-middle" strokeWidth={2} aria-hidden="true" />
-          </button>
-        </dd>
-      </dl>
-    </section>
+    <dl className="cli-details">
+      {status.source && status.source !== "embedded" ? <>
+        <dt>{t("cli.sourceLabel")}</dt>
+        <dd>{t(`cli.sources.${client}.${status.source}`, { defaultValue: status.source })}</dd>
+      </> : null}
+      <dt>{t("cli.pathLabel")}</dt>
+      <dd>
+        {paths?.length ? <ul className="cli-details__paths">{paths.map((path) => <li key={path}>{path}</li>)}</ul> : t("cli.pathUnavailable")}
+      </dd>
+      <dt>{t("cli.repository")}</dt>
+      <dd>
+        <button type="button" className="cli-details__link" onClick={() => void api.openUrl(`https://${repository}`).catch((error) => reportError(String(error)))}>
+          {repository}<ExternalLink className="ml-1 inline h-3 w-3 align-middle" strokeWidth={2} aria-hidden="true" />
+        </button>
+      </dd>
+    </dl>
   ) : (
     <section>
-      <h2 className="setting-description">{t("cli.installCommandTitle")}</h2>
+      <h3 className="field-label">{t("cli.installCommandTitle")}</h3>
       <div className="cli-command">
         <code className="cli-command__code">{command}</code>
         <button type="button" className="apple-icon-button" title={t("cli.copyCommand")} aria-label={t("cli.copyCommand")} onClick={() => void copyCommand()}>
@@ -290,29 +236,43 @@ export function CliCard({ client, management, sidebarControl }: {
   );
 
   return (
-    <div className={`cli-card${flash ? " cli-card--flash" : ""}`}>
+    <article className={`panel cli-card${flash ? " cli-card--flash" : ""}`}>
+      <AgentToolHeader name={clients[client].label} icon={clients[client].icon} version={version}>
+        {update?.available && native ? <p className="setting-description">{t("cli.updateReady")}</p> : null}
+        {stateText ? <p className="setting-description">{stateText}</p> : null}
+        {status?.busy && !native && !showProgress ? (
+          <span className="inline-flex items-center gap-1.5 text-(--text-secondary)" role="status" aria-live="polite">
+            <LoadingSpinner size="md" />
+            <span className="meta-xs">{t("cli.working")}</span>
+          </span>
+        ) : null}
+      </AgentToolHeader>
+      {sidebarControl ? <div className="cli-card__controls">{sidebarControl}</div> : null}
       {body ? (
-        <AppDisclosure className="cli-card__details" open={detailsOpen} onOpenChange={setDetailsOpen} summary={heading}>
-          <div className="cli-card__body" ref={bodyRef}>
-            {body}
-          </div>
-        </AppDisclosure>
-      ) : heading}
-      {version}
-      {body ? (
-        <div className="cli-card__actions">
-          {showUpgrade ? <CliUpgradePill client={client} className="apple-action-button app-button--primary" busy={status.busy || busy} onUpdated={() => void refresh()} /> : <button type="button" className={native ? "apple-action-button" : "apple-action-button app-button--primary"}
-            style={busy && operation === "refresh" && !unavailable ? { opacity: 1 } : undefined}
-            disabled={busy || unavailable} onClick={() => native ? void check() : void run()}>
-            {showProgress
-              ? <span className="inline-flex items-center gap-1.5" role="status" aria-live="polite"><LoadingSpinner size="md" />{t("cli.installing")}</span>
-              : busy && operation === "check"
-              ? <span role="status" aria-live="polite">{t("cli.checkingUpdate")}</span>
-              : t(native ? "cli.checkUpdate" : "cli.install")}
-          </button>}
+        <div className="cli-card__footer">
+          {canManage && (
+            showUpgrade ? (
+              <CliUpgradePill client={client} className="apple-inline-btn" busy={status.busy || busy} onUpdated={() => void refresh()} />
+            ) : (
+              <button type="button" className="apple-inline-btn"
+                style={busy && operation === "refresh" && !status.busy ? { opacity: 1 } : undefined}
+                disabled={busy || status.busy} onClick={() => native ? void check() : void run()}>
+                {showProgress
+                  ? <span className="inline-flex items-center gap-1" role="status" aria-live="polite"><LoadingSpinner />{t("cli.installing")}</span>
+                  : busy && operation === "check"
+                  ? <span role="status" aria-live="polite">{t("cli.checkingUpdate")}</span>
+                  : t(native ? "cli.checkUpdate" : "cli.install")}
+              </button>
+            )
+          )}
+          {active ? (
+            <AppDialog title={t("cli.detailsTitle", { client: clients[client].label })} description={stateText}
+              trigger={<button type="button" className="apple-inline-btn cli-card__details-button">{t("cli.details")}</button>}>
+              {body}
+            </AppDialog>
+          ) : null}
         </div>
       ) : null}
-      {sidebarControl ? <div className="cli-card__controls">{sidebarControl}</div> : null}
-    </div>
+    </article>
   );
 }

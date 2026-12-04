@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { Children, isValidElement, type ReactNode } from "react";
+import { Children, isValidElement, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createInstance, type TFunction } from "i18next";
 import enSettings from "../../i18n/locales/en-US/settings";
@@ -7,6 +7,7 @@ import zhSettings from "../../i18n/locales/zh-CN/settings";
 import type { CliFailure, CliStatus } from "../../types";
 import AgentToolsView from "./AgentToolsView";
 import { CliCard, useCliManagement } from "./CliManagement";
+import { AppDialog } from "../../components/AppDialog";
 import { CliUpgradePill, cliFailureMessage } from "../../components/CliUpgradePill";
 
 const hooks = vi.hoisted(() => ({
@@ -74,10 +75,10 @@ it("按安装状态分组，三个客户端各有侧栏开关", () => {
   expect(html.match(/role="switch" aria-checked="false"/g)).toHaveLength(1);
   const [installed, missing] = html.split(">cli.notInstalled</h2>");
   expect(installed).toContain(">cli.installed</h2>");
-  expect(installed).toContain(">Claude Code</span>");
-  expect(installed).toContain(">nav.groupClaudeDesktop</span>");
+  expect(installed).toContain(">Claude Code</h3>");
+  expect(installed).toContain(">nav.groupClaudeDesktop</h3>");
   expect(installed.match(/>cli\.checkUpdate<\/button>/g)).toHaveLength(1);
-  expect(missing).toContain(">Codex</span>");
+  expect(missing).toContain(">Codex</h3>");
   expect(missing.match(/>cli\.install<\/button>/g)).toHaveLength(1);
 });
 
@@ -103,8 +104,7 @@ const status: CliStatus = {
   platform: "darwin-arm64", network: "direct", proxy: null, busy: false,
 };
 const management = {
-  status, busy: false, operation: null, update: null, flash: false,
-  bodyRef: { current: null } as { current: HTMLDivElement | null },
+  active: true, status, busy: false, operation: null, update: null, flash: false,
   refresh: vi.fn(), check: vi.fn(), run: vi.fn(),
 };
 // 清空全部微任务：effect 里检测 → 静默更新检查是链式异步，单次微任务等不完。
@@ -189,7 +189,7 @@ it.each(["codex", "claude"] as const)("%s 本地检测期间安装按钮禁用�
   expect(hooks.serviceCheck).not.toHaveBeenCalled();
 });
 
-it("首次检测时隐藏操作，安装和不可管理状态禁用操作", () => {
+it("首次检测和不可管理状态隐藏操作，已有任务时禁用操作", () => {
   for (const current of [
     { ...management, status: null, busy: true, operation: "refresh" as const },
     { ...management, busy: true, operation: "install" as const },
@@ -197,9 +197,10 @@ it("首次检测时隐藏操作，安装和不可管理状态禁用操作", () =
     { ...management, status: { ...status, installation: "conflict" as const }, busy: true, operation: "refresh" as const },
   ]) {
     const card = CliCard({ client: "codex", management: current });
-    if (!current.status) expect(actionButton(card)).toBeUndefined();
+    const html = renderToStaticMarkup(card);
+    if (!current.status || current.status.installation === "conflict") expect(html).not.toMatch(/>cli\.(install|checkUpdate)<\/button>/);
     else expect(actionButton(card).disabled).toBe(true);
-    expect(renderToStaticMarkup(card)).not.toContain('style="opacity:1"');
+    expect(html).not.toContain('style="opacity:1"');
   }
 });
 
@@ -228,8 +229,7 @@ it.each(["codex", "claude"] as const)("%s Activity 隐藏后重新进入会检�
   expect(hooks.command).toHaveBeenCalledTimes(2);
   expect(hooks.serviceCheck).toHaveBeenCalledTimes(2);
   expect(reentered.status).toEqual(refreshed);
-  const html = renderToStaticMarkup(<CliCard client={client} management={reentered} />);
-  expect(html).toContain(refreshed.path!);
+  expect(renderCliDetails(client, reentered)).toContain(refreshed.path!);
   hooks.serviceCheck.mockResolvedValueOnce(checkedAgain);
   hooks.info.mockClear();
   hooks.success.mockClear();
@@ -324,31 +324,34 @@ it("进行中反馈按动作显示对应文案", () => {
 });
 
 it("只显示可管理的安装来源", () => {
-  const claude = renderToStaticMarkup(<CliCard client="claude" management={{
+  const claude = renderCliDetails("claude", {
     ...management, status: { ...status, source: "native" },
-  }} />);
-  const codex = renderToStaticMarkup(<CliCard client="codex" management={{
+  });
+  const codex = renderCliDetails("codex", {
     ...management, status: { ...status, installation: "missing", source: "embedded", version: null },
-  }} />);
-  expect(claude).toContain("cli.sources.claude.native");
-  expect(claude).toContain('class="plan-badge cli-card__source">cli.sources.claude.native</span>');
-  expect(claude).not.toContain("apple-chip--success");
+  });
+  expect(claude).toContain("<dt>cli.sourceLabel</dt><dd>cli.sources.claude.native</dd>");
   expect(codex).not.toContain("cli.sources.codex.embedded");
   expect(codex).not.toContain("cli.missing");
 });
 
 it.each(["codex", "claude"] as const)("%s 详情表保留安装路径，未安装时改为展示安装命令", (client) => {
-  const html = renderToStaticMarkup(<CliCard client={client} management={{
+  const html = renderCliDetails(client, {
     ...management, status: { ...status, other_paths: ["/fixture/other/cli"], network: "proxy", proxy: "http://proxy.invalid:9001" },
-  }} />);
+  });
   expect(html).toContain("cli.pathLabel");
   expect(html).toContain(status.path!);
   expect(html).toContain("/fixture/other/cli");
   expect(html).not.toContain("cli.networkLabel");
   expect(html).not.toContain("proxy.invalid");
-  const missing = renderToStaticMarkup(<CliCard client={client} management={{
+  const external = renderCliDetails(client, {
+    ...management, status: { ...status, installation: "other", path: null, other_paths: ["/fixture/other/cli"] },
+  });
+  expect(external).toContain("/fixture/other/cli");
+  expect(external).not.toContain("cli.pathUnavailable");
+  const missing = renderCliDetails(client, {
     ...management, status: { ...status, installation: "missing" as const, path: null },
-  }} />);
+  });
   expect(missing).toContain("cli.installCommandTitle");
   expect(missing).toContain('aria-label="cli.copyCommand"');
   expect(missing).not.toContain("cli.pathLabel");
@@ -405,10 +408,21 @@ it("刷新失败静默，主动检查和安装失败透出，均恢复状态且�
   }
 });
 
+function findDetailsDialog(node: ReactNode): ReactElement<ComponentProps<typeof AppDialog>> | undefined {
+  if (!isValidElement<ComponentProps<typeof AppDialog>>(node)) return;
+  if (node.type === AppDialog) return node;
+  return Children.toArray(node.props.children).map(findDetailsDialog).find(Boolean);
+}
+
+function renderCliDetails(client: Parameters<typeof CliCard>[0]["client"], management: ReturnType<typeof useCliManagement>) {
+  return renderToStaticMarkup(findDetailsDialog(CliCard({ client, management }))!.props.children);
+}
+
 function buttons(node: ReactNode): { children?: ReactNode; onClick: () => void; disabled?: boolean; title?: string }[] {
   const result: { children?: ReactNode; onClick: () => void; disabled?: boolean; title?: string }[] = [];
   Children.forEach(node, (child) => {
     if (!isValidElement<{ children?: ReactNode; onClick: () => void; disabled?: boolean; title?: string }>(child)) return;
+    if (child.type === AppDialog) return;
     if (child.type === "button") result.push(child.props);
     else result.push(...buttons(child.props.children));
   });
@@ -430,14 +444,15 @@ it.each([
   const missing = { ...status, platform, installation: "missing" as const, path: null };
   hooks.cached.mockReturnValue(missing);
   const render = () => { hooks.index = 0; return useCliManagement(client, true); };
-  // 展开详情可以查看并复制安装命令。
+  // 详情弹窗可以查看并复制安装命令。
   const card = CliCard({ client, management: render() });
-  const html = renderToStaticMarkup(card);
+  const details = findDetailsDialog(card)!.props.children;
+  const html = renderToStaticMarkup(details);
   expect(html).toContain(command.replace(/"/g, "&quot;"));
   expect(html).toContain("cli.installCommandTitle");
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal("navigator", { clipboard: { writeText } });
-  const copy = buttons(card).find((button) => button.title === "cli.copyCommand")!;
+  const copy = buttons(details).find((button) => button.title === "cli.copyCommand")!;
   await copy.onClick();
   expect(writeText).toHaveBeenCalledExactlyOnceWith(command);
   expect(hooks.success).toHaveBeenCalledWith("cli.commandCopied");
@@ -494,10 +509,9 @@ it("检查只查询，发现更新后仍需单独点击升级；没有更新时�
         update: available ? { available: true, latest_version: "1.2.4", channel: "latest" } : null,
       } });
       const html = renderToStaticMarkup(checked);
-      expect(html.includes('class="apple-action-button app-button--primary"')).toBe(available);
+      expect(html.includes('title="cliUpdate.upgradeTitle1.2.4"')).toBe(available);
       expect(html.includes("cli.checkUpdate")).toBe(!available);
       expect(html).not.toContain("cli.noUpdate");
-      if (available) expect(html).toContain("cliUpdate.upgradeTitle1.2.4");
       expect(actions.run).not.toHaveBeenCalled();
     }
   }
@@ -524,19 +538,19 @@ it.each(["codex", "claude"] as const)("%s 有版本号就显示对号，仅已�
   }
 });
 
-it("折叠时仍显示版本、可更新状态和主行升级按钮", () => {
+it("详情按钮打开独立弹窗，卡片显示版本、可更新状态和升级按钮", () => {
   hooks.cached.mockReturnValue(status);
   hooks.cachedUpdate.mockReturnValue({ latest_version: "1.2.4", channel: "latest", available: true });
-  const html = renderToStaticMarkup(<CliCard client="claude" management={{
-    ...management,
-    update: { available: true, latest_version: "1.2.4", channel: "latest" },
-  }} />);
-  const [disclosure, row] = html.split('<div class="cli-card__revision">');
-  expect(disclosure).toContain('aria-expanded="false"');
-  expect(disclosure).not.toContain("cli-card__actions");
-  expect(row).toContain("1.2.3");
-  expect(row).toContain("cli.updateReady");
-  expect(row).toContain('<div class="cli-card__actions"><button');
+  const update = { available: true, latest_version: "1.2.4", channel: "latest" };
+  const card = CliCard({ client: "claude", management: { ...management, update } });
+  const html = renderToStaticMarkup(card);
+  expect(html).toMatch(/<button[^>]*aria-haspopup="dialog"[^>]*aria-expanded="false"[^>]*>cli\.details<\/button>/);
+  expect(html).toContain("1.2.3");
+  expect(html).toContain("cli.updateReady");
+  expect(html).toContain('title="cliUpdate.upgradeTitle1.2.4"');
+  expect(html).not.toContain(status.path!);
+  expect(findDetailsDialog(card)?.props.title).toBe("cli.detailsTitle");
+  expect(findDetailsDialog(CliCard({ client: "claude", management: { ...management, active: false, update } }))).toBeUndefined();
   expect(html).not.toContain("cli.checkUpdate");
 });
 
@@ -577,31 +591,31 @@ it.each(["codex", "claude"] as const)("%s 外部任务的进度显示在底部�
         update: available ? { available: true, latest_version: "1.2.4", channel: "latest" } : null,
       }} />);
       if (busy) {
-        expect(html).toMatch(/<button[^>]*class="apple-action-button app-button--primary"[^>]*disabled=""[^>]*>.*cli.updating.*<\/button>/);
+        expect(html).toMatch(/<button[^>]*disabled=""[^>]*title="cli\.updating"[^>]*>.*cli.updating.*<\/button>/);
         expect(html.match(/cli.updating<\/span>/g)).toHaveLength(1);
         expect(html).toContain('role="status"');
       } else {
         expect(html).not.toContain("cli.updating");
         expect(html).not.toContain('disabled=""');
-        expect(html.includes('class="apple-action-button app-button--primary"')).toBe(available);
+        expect(html.includes('title="cliUpdate.upgradeTitle1.2.4"')).toBe(available);
       }
     }
   }
 });
 
-it("混装与其他任务阻止安装，桌面内置副本可以共存", () => {
+it("外部安装和混装只提供详情，桌面内置副本可以共存，进行中的任务禁用操作", () => {
   for (const installation of ["other", "conflict"] as const) {
     const card = renderToStaticMarkup(<CliCard client="codex" management={{
       ...management, status: { ...status, installation },
     }} />);
-    expect(card.match(/disabled=""/g)).toHaveLength(1);
+    expect(card).toMatch(/<button[^>]*aria-expanded="false"[^>]*>cli\.details<\/button>/);
+    expect(card).not.toContain(">cli.install</button>");
   }
   const card = renderToStaticMarkup(<CliCard client="codex" management={{
     ...management, status: { ...status, installation: "missing", version: null, embedded_paths: ["/fixture/desktop"] },
   }} />);
   expect(card).not.toContain('disabled=""');
-  expect(card).toContain("cli.install");
-  expect(card).toContain("app-button--primary");
+  expect(card).toContain(">cli.install</button>");
   expect(card).not.toContain("/fixture/desktop");
   hooks.cached.mockReturnValue({ ...status, busy: true });
   const remoteTask = renderToStaticMarkup(<CliCard client="claude" management={{

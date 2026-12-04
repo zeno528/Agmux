@@ -26,18 +26,20 @@ export default function AgentToolsView({ active, desktopInstalled, hiddenClients
     return () => { cancelled = true; };
   }, [active, desktopInstalled]);
   const sidebarControl = (client: ClientSidebarView, name: string) => (
-    <AppSwitch checked={!hiddenClients.has(client)} onCheckedChange={(visible) => onClientVisibilityChange(client, visible)} label={tSettings("cli.showInSidebar", { client: name })} />
+    <>
+      <span aria-hidden="true">{tSettings("cli.sidebarVisibility")}</span>
+      <AppSwitch size="sm" checked={!hiddenClients.has(client)} onCheckedChange={(visible) => onClientVisibilityChange(client, visible)} label={tSettings("cli.showInSidebar", { client: name })} />
+    </>
   );
   const desktopName = t("nav.groupClaudeDesktop");
   const tools = [
-    { installed: codexCli.status ? codexCli.status.installation !== "missing" : null, row: <CliCard key="codex" client="codex" management={codexCli} sidebarControl={sidebarControl("codexProfiles", t("nav.groupCodex"))} /> },
-    { installed: claudeCli.status ? claudeCli.status.installation !== "missing" : null, row: <CliCard key="claude" client="claude" management={claudeCli} sidebarControl={sidebarControl("claudeProfiles", t("nav.groupClaude"))} /> },
-    { installed: desktopInstalled, row: (
-      <div key="claude-desktop" className="cli-card">
-        <AgentToolHeader name={desktopName} icon="/claude.svg" />
-        <div className="cli-card__revision"><span className="cli-card__version">{desktopInstalled && desktopVersion ? desktopVersion : "—"}</span></div>
+    { installed: codexCli.status ? codexCli.status.installation !== "missing" : null, card: <CliCard key="codex" client="codex" management={codexCli} sidebarControl={sidebarControl("codexProfiles", t("nav.groupCodex"))} /> },
+    { installed: claudeCli.status ? claudeCli.status.installation !== "missing" : null, card: <CliCard key="claude" client="claude" management={claudeCli} sidebarControl={sidebarControl("claudeProfiles", t("nav.groupClaude"))} /> },
+    { installed: desktopInstalled, card: (
+      <article key="claude-desktop" className="panel cli-card">
+        <AgentToolHeader name={desktopName} icon="/claude.svg" version={desktopInstalled ? desktopVersion : null} />
         <div className="cli-card__controls">{sidebarControl("claudeDesktopProfiles", desktopName)}</div>
-      </div>
+      </article>
     ) },
   ];
   const groups = [
@@ -53,23 +55,11 @@ export default function AgentToolsView({ active, desktopInstalled, hiddenClients
       </div>
     </header>
     <div className="apple-edit-content">
-      <div className="apple-group agent-tools-list">
-        <div className="cli-card cli-card--header meta-xs muted font-medium">
-          <span>{tSettings("cli.name")}</span>
-          <span>{tSettings("cli.version")}</span>
-          <span className="cli-card__actions">{tSettings("cli.actions")}</span>
-          <span className="cli-card__controls">{tSettings("cli.show")}</span>
-        </div>
-        <div className="apple-list-card">
-          {groups.flatMap(({ installed, label }) =>
-            tools.filter((tool) => tool.installed === installed).map(({ row }, index) => (
-              <div key={row.key}>
-                {index === 0 ? <h2 className="agent-tools-group-title setting-title">{tSettings(label)}</h2> : null}
-                {row}
-              </div>
-            )),
-          )}
-        </div>
+      <div className="agent-tools-list">
+        {groups.flatMap(({ installed, label }) => {
+          const cards = tools.filter((tool) => tool.installed === installed).map(({ card }) => card);
+          return cards.length ? [<h2 key={label} className="agent-tools-group-title setting-title muted">{tSettings(label)}</h2>, ...cards] : [];
+        })}
       </div>
     </div>
   </section>;

@@ -536,15 +536,18 @@ pub fn run() {
                 &[],
                 None,
             )?;
+            #[cfg(target_os = "macos")]
+            let tray_icon_bytes = include_bytes!("../icons/tray-macos.png");
+            // Windows 不着色托盘图标，使用适合深浅任务栏的中灰版本。
+            #[cfg(not(target_os = "macos"))]
+            let tray_icon_bytes = include_bytes!("../icons/tray-windows.png");
             TrayIconBuilder::with_id("main")
                 // DEV 与正式版可以同时跑（数据目录、bundle id 都分开），托盘上标出 DEV 免得分不清
                 .tooltip(if cfg!(debug_assertions) { "Agmux DEV" } else { "Agmux" })
                 .icon(
-                    // Windows 上 default_window_icon 取 ICO 第一帧（16x16），托盘按 DPI 放大后发糊；
-                    // 固定用 32x32 PNG（macOS 的 default_window_icon 本就取自该文件）。
-                    tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))
-                        .expect("托盘图标解码失败"),
+                    tauri::image::Image::from_bytes(tray_icon_bytes).expect("托盘图标解码失败"),
                 )
+                .icon_as_template(cfg!(target_os = "macos"))
                 .menu(&menu)
                 .show_menu_on_left_click(show_tray_menu_on_left_click)
                 .on_tray_icon_event(|tray, event| {
@@ -585,12 +588,10 @@ pub fn run() {
                 })
                 .build(app)?;
 
-            // Windows 任务栏优先取窗口 Small 槽图标，而 Tauri 默认塞给窗口的 default_window_icon
-            // 是 ICO 第一帧（16x16），高 DPI 下放大发糊；显式覆盖为 32x32（150% 缩放任务栏为 36px）。
+            // Windows 运行中的任务栏图标沿用托盘的单色 32x32 PNG。
             #[cfg(target_os = "windows")]
             if let Some(main) = app.get_webview_window("main") {
-                let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))
-                    .expect("窗口图标解码失败");
+                let icon = tauri::image::Image::from_bytes(tray_icon_bytes).expect("窗口图标解码失败");
                 let _ = main.set_icon(icon);
             }
 
