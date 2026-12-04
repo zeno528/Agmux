@@ -47,9 +47,9 @@ export function CliUpgradePill({ client, className = "plan-badge gap-1", busy = 
   const { t: tSettings } = useTranslation("settings");
   const feedback = useFeedback();
   const update = useSyncExternalStore(subscribeCliUpdate, () => getCachedCliUpdate(client), () => getCachedCliUpdate(client));
-  const native = getCachedCliStatus(client)?.installation === "native";
+  const installation = useSyncExternalStore(subscribeCliUpdate, () => getCachedCliStatus(client)?.installation);
   const [upgrading, setUpgrading] = useState(false);
-  if ((!update?.available && !busy) || !native) return null;
+  if ((!update?.available && !busy) || installation !== "native") return null;
   const label = clientLabels[client];
   const upgrade = async () => {
     if (upgrading || busy) return;
@@ -60,14 +60,13 @@ export function CliUpgradePill({ client, className = "plan-badge gap-1", busy = 
       // 缓存让胶囊消失，不打扰；检查失败才透出。守卫文案只兜真正的异常路径。
       const checked = await runCliUpdateCheck(client);
       if (!checked.available) {
-        clearCachedCliUpdate(client);
         return;
       }
       const result = await (client === "codex" ? api.codexUpdateCli : api.claudeUpdateCli)();
       feedback.success(tSettings("cli.updateComplete", { client: label, version: result.version ?? "" }));
       setCliStatusCache(client, result);
       // 升级成功即权威翻转：版本已追平官方（后端校验过），胶囊立即消失
-      clearCachedCliUpdate(client);
+      clearCachedCliUpdate(client, result.version ?? undefined);
       await onUpdated?.(result);
     } catch (error) {
       feedback.error(cliFailureMessage(cliFailure(error, "run_cli"), client, tSettings, "update"));

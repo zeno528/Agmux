@@ -118,7 +118,7 @@ export default {
     scopeProject: "项目级",
     scopeLocal: "本地",
     refreshMarketAria: "刷新插件市场 {{name}}",
-    empty: "还没有安装 Claude Code 插件，可从「可安装」区选择安装；尚未安装 CLI 时，请先到「Agent 工具」安装",
+    empty: "还没有安装 Claude Code 插件，可从「可安装」区选择安装；尚未安装 CLI 时，请到「设置 → 应用」安装",
     toggleLabel: "启用或禁用 {{name}}",
     action: {
       upgradeTitle: "升级到 v{{version}}（升级后重启 Claude Code 会话生效）",

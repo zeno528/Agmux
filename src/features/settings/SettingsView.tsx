@@ -14,18 +14,32 @@ import { useFeedback } from "../../app/Feedback";
 import { AppSwitch } from "../../components/AppSwitch";
 import { AppSelect } from "../../components/AppSelect";
 import { AppTabBar } from "../../components/AppTabBar";
-import type { AppState, PathInfo, Settings } from "../../types";
+import type { AppState, ClientSidebarView, PathInfo, Settings } from "../../types";
+import AgentToolsView from "./AgentToolsView";
+import { useCliManagement } from "./CliManagement";
 import { ProxySettings } from "./ProxySettings";
 import { SettingsAbout, SettingsAdvanced, SettingsGeneral, SettingsPanelSection } from "./SettingsSections";
 
-type Section = "general" | "codex" | "advanced" | "about";
-interface SettingsViewProps { state: AppState; onPreviewTheme: (theme: Settings["theme"]) => void; onRefresh: () => Promise<void>; onSaved: (settings: Settings) => void; }
+export type SettingsSection = "general" | "codex" | "advanced" | "about";
+interface SettingsViewProps {
+  state: AppState;
+  onPreviewTheme: (theme: Settings["theme"]) => void;
+  onRefresh: () => Promise<void>;
+  onSaved: (settings: Settings) => void;
+  active: boolean;
+  section: SettingsSection;
+  onSectionChange: (section: SettingsSection) => void;
+  hiddenClients: ReadonlySet<string>;
+  onClientVisibilityChange: (client: ClientSidebarView, visible: boolean) => void;
+}
 
-export default function SettingsView({ state, onPreviewTheme, onRefresh, onSaved }: SettingsViewProps) {
+export default function SettingsView({ state, onPreviewTheme, onRefresh, onSaved, active, section, onSectionChange, hiddenClients, onClientVisibilityChange }: SettingsViewProps) {
   const feedback = useFeedback();
   const { t } = useTranslation("settings");
   const [form, setForm] = useState<Settings>(state.settings);
-  const [section, setSection] = useState<Section>("general");
+  const clientsActive = active && section === "codex";
+  const codexCli = useCliManagement("codex", clientsActive);
+  const claudeCli = useCliManagement("claude", clientsActive);
   const [saving, setSaving] = useState(false);
   const [backupsEpoch, setBackupsEpoch] = useState(0);
   const [openingPath, setOpeningPath] = useState<string | null>(null);
@@ -51,20 +65,23 @@ export default function SettingsView({ state, onPreviewTheme, onRefresh, onSaved
     <header className="apple-page-bar">
       <h1 className="apple-title">{t("view.title")}</h1>
     </header>
-    <AppTabBar<Section> selected={section} onSelect={setSection} label={t("view.sectionsLabel")} items={[
+    <AppTabBar<SettingsSection> selected={section} onSelect={onSectionChange} label={t("view.sectionsLabel")} items={[
       { id: "general", icon: <Cog className="h-4 w-4 shrink-0" strokeWidth={2} />, label: t("view.tabGeneral") },
       { id: "codex", icon: <AppWindow className="h-4 w-4 shrink-0" strokeWidth={2} />, label: t("view.tabApp") },
       { id: "advanced", icon: <Database className="h-4 w-4 shrink-0" strokeWidth={2} />, label: t("view.tabAdvanced") },
       { id: "about", icon: <Info className="h-4 w-4 shrink-0" strokeWidth={2} />, label: t("view.tabAbout") },
     ]} />
-    <div key={section} className="apple-edit-content">
+    <div key={section} className="apple-edit-content gap-[var(--gap-section)]">
     {section === "general" ? (
       <div className="flex flex-col gap-[var(--gap-section)]">
         <SettingsGeneral form={form} onPatch={(patch) => void saveGeneral(patch)} />
         <ProxySettings settings={state.settings} saving={saving} onSave={saveGeneral} />
       </div>
     ) : null}
-    {section === "codex" ? (
+    {section === "codex" ? <>
+      <SettingsPanelSection id="clients" label={t("cli.sectionTitle")}>
+        <AgentToolsView active={clientsActive} codexCli={codexCli} claudeCli={claudeCli} desktopInstalled={state.claude_desktop.installed} hiddenClients={hiddenClients} onClientVisibilityChange={onClientVisibilityChange} />
+      </SettingsPanelSection>
       <SettingsPanelSection id="codex" label={t("codex.sectionTitle")}>
         <div className="apple-group px-[var(--gap-card-inline)]">
         <div className="flex flex-col divide-y divide-[var(--panel-divider)]">
@@ -126,7 +143,7 @@ export default function SettingsView({ state, onPreviewTheme, onRefresh, onSaved
         </div>
         </div>
       </SettingsPanelSection>
-    ) : null}
+    </> : null}
     {section === "advanced" ? (
       <SettingsAdvanced form={form} onPatch={(patch) => void saveGeneral(patch)} paths={state.paths} backupsEpoch={backupsEpoch} onOpenPath={openPath} openingPath={openingPath} onRefresh={onRefresh} />
     ) : null}

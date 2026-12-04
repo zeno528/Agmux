@@ -178,16 +178,18 @@ describe("managementDataCache", () => {
     expect(restored.cliUpdateCheckStale("claude")).toBe(true);
   });
 
-  it("无更新结果只推进冷却，不跨页面或重启恢复结果", async () => {
-    claudeCheckCliUpdate.mockResolvedValueOnce({ status: {}, latest_version: "2.0.0", channel: "latest", available: false });
+  it("无更新结果只在当前会话确认对应版本", async () => {
+    claudeCheckCliUpdate.mockResolvedValueOnce({ status: { version: "2.0.0" }, latest_version: "2.0.0", channel: "latest", available: false });
     const cache = await import("./managementDataCache");
     await cache.runCliUpdateCheckQuietly("claude");
     expect(cache.getCachedCliUpdate("claude")).toBeNull();
+    expect(cache.getConfirmedCliVersion("claude")).toBe("2.0.0");
     expect(cache.cliUpdateCheckStale("claude")).toBe(false);
 
     vi.resetModules();
     const restored = await import("./managementDataCache");
     expect(restored.getCachedCliUpdate("claude")).toBeNull();
+    expect(restored.getConfirmedCliVersion("claude")).toBeNull();
     expect(restored.cliUpdateCheckStale("claude")).toBe(true);
   });
 

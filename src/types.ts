@@ -332,7 +332,7 @@ export type LanguageSetting = "system" | "zh-CN" | "en-US";
 
 /** 侧栏顶层视图；startup_view 用它做冷启动落页。 */
 export type ClientSidebarView = "codexProfiles" | "claudeProfiles" | "claudeDesktopProfiles";
-export type AppView = ClientSidebarView | "mcp" | "plugins" | "skills" | "accounts" | "settings" | "agentTools";
+export type AppView = ClientSidebarView | "mcp" | "plugins" | "skills" | "accounts" | "settings";
 
 export interface Settings {
   theme: "system" | "light" | "dark";
@@ -343,7 +343,7 @@ export interface Settings {
   minimize_to_tray: boolean;
   tray_click_action: "show_window" | "show_menu";
   /** 冷启动时默认打开的页面；托盘/后台恢复不拽页。 */
-  startup_view: AppView;
+  startup_view: AppView | "agentTools";
   /** macOS 供应商终端的宿主终端；Windows 分支不读取此字段。 */
   macos_terminal: "terminal" | "ghostty";
   auto_check_update: boolean;

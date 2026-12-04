@@ -449,6 +449,7 @@ export function getCachedCliStatus(client: "codex" | "claude"): CliStatus | null
 
 export function setCliStatusCache(client: "codex" | "claude", status: CliStatus): void {
   cliStatusCaches[client].set(status);
+  notifyCliChange();
 }
 
 // ==================== CLI 更新检查（全局时机 + 供应商页胶囊共享） ====================
@@ -457,7 +458,7 @@ export function setCliStatusCache(client: "codex" | "claude", status: CliStatus)
 /// 三处消费同一份事实。checked_at 每次尝试都推进（失败也算），update 只在成功
 /// 且有新版本时写入——"无更新"不留痕，卡片与胶囊都不显示。
 export type CliUpdateInfo = { available: boolean; latest_version: string; channel: string };
-type CliUpdateEntry = { checked_at: number; update: CliUpdateInfo | null };
+type CliUpdateEntry = { checked_at: number; update: CliUpdateInfo | null; confirmedVersion?: string };
 
 /// 享受全局更新检查的客户端清单：走 app 原生安装链路的都进来，新增客户端 =
 /// 这里加一个 id（并补 cliStatusCache / storage key / 各自页面的胶囊挂点）。
@@ -483,7 +484,7 @@ function restoreCliUpdateEntry(raw: unknown): CliUpdateEntry | null {
   return { checked_at: 0, update: update && (update as CliUpdateInfo).available ? { ...(update as CliUpdateInfo) } : null };
 }
 
-function notifyCliUpdate(): void {
+function notifyCliChange(): void {
   for (const listener of cliUpdateListeners) listener();
 }
 
@@ -495,17 +496,21 @@ export function getCachedCliUpdate(client: CliClient): CliUpdateInfo | null {
   return cliUpdateEntries[client]?.update ?? null;
 }
 
+export function getConfirmedCliVersion(client: CliClient): string | null {
+  return cliUpdateEntries[client]?.confirmedVersion ?? null;
+}
+
 /// 升级/安装成功的权威落点：本机版本已追平官方（后端 verify_update 校验过），
 /// 直接翻转缓存让所有页面的胶囊同步消失，不再发网络请求确认。
-export function clearCachedCliUpdate(client: CliClient): void {
-  setCliUpdateEntry(client, { checked_at: Date.now(), update: null });
+export function clearCachedCliUpdate(client: CliClient, confirmedVersion?: string): void {
+  setCliUpdateEntry(client, { checked_at: Date.now(), update: null, confirmedVersion });
 }
 
 function setCliUpdateEntry(client: CliClient, entry: CliUpdateEntry): void {
   cliUpdateRestored[client] = true;
   cliUpdateEntries[client] = entry;
-  writeJson(cliUpdateStorageKeys[client], entry);
-  notifyCliUpdate();
+  writeJson(cliUpdateStorageKeys[client], { checked_at: entry.checked_at, update: entry.update });
+  notifyCliChange();
 }
 
 export function subscribeCliUpdate(listener: () => void): () => void {
@@ -526,6 +531,7 @@ export async function runCliUpdateCheck(client: CliClient) {
   setCliUpdateEntry(client, {
     checked_at: Date.now(),
     update: result.available ? { available: true, latest_version: result.latest_version, channel: result.channel } : null,
+    confirmedVersion: !result.available ? result.status.version ?? undefined : undefined,
   });
   return result;
 }

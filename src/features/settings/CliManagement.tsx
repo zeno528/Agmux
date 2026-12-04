@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Check, Copy, ExternalLink } from "lucide-react";
 import { api } from "../../api";
 import { useFeedback } from "../../app/Feedback";
-import { clearCachedCliUpdate, getCachedCliStatus, getCachedCliUpdate, runCliUpdateCheck, setCliStatusCache, subscribeCliUpdate, touchCliUpdateCheckedAt } from "../../app/managementDataCache";
+import { clearCachedCliUpdate, getCachedCliStatus, getCachedCliUpdate, getConfirmedCliVersion, runCliUpdateCheck, setCliStatusCache, subscribeCliUpdate, touchCliUpdateCheckedAt } from "../../app/managementDataCache";
 import { AppDialog } from "../../components/AppDialog";
 import { CliUpgradePill, cliFailure, cliFailureMessage } from "../../components/CliUpgradePill";
 import { LoadingSpinner } from "../../components/LoadingSpinner";
@@ -49,6 +49,7 @@ export function useCliManagement(client: Client, active: boolean) {
   const commands = clients[client];
   // 升级结论走共享缓存（与供应商页的胶囊同源），卡片只订阅不另存一份。
   const update = useSyncExternalStore(subscribeCliUpdate, () => getCachedCliUpdate(client), () => getCachedCliUpdate(client));
+  const confirmedVersion = useSyncExternalStore(subscribeCliUpdate, () => getConfirmedCliVersion(client), () => null);
   const [flash, setFlash] = useState(false);
 
   // 缓存写穿：检测/安装/升级的每个落点都同步进缓存，下次进页直出最新状态。
@@ -139,8 +140,7 @@ export function useCliManagement(client: Client, active: boolean) {
       setOperation("install");
       const result = await commands.install();
       applyStatus(result);
-      // 升级/安装成功的权威落点：本机版本已追平官方（后端 verify_update 校验过），
-      // 更新缓存立即翻转，供应商页胶囊同步消失，不等下一次检查。
+      // 安装完成先移除旧的升级提示，版本状态等下次检查确认。
       clearCachedCliUpdate(client);
       success(t("cli.installComplete", {
         client: commands.label,
@@ -152,7 +152,7 @@ export function useCliManagement(client: Client, active: boolean) {
     finally { running.current = false; setBusy(false); setOperation(null); }
   };
 
-  return { active, status, busy, operation, update, flash, refresh, check, run };
+  return { active, status, busy, operation, update, confirmedVersion, flash, refresh, check, run };
 }
 
 export function AgentToolHeader({ name, icon, version, children }: {
@@ -163,7 +163,7 @@ export function AgentToolHeader({ name, icon, version, children }: {
 }) {
   return (
     <div className="cli-card__head">
-      <span className="cli-card__icon"><img src={icon} alt="" draggable={false} /></span>
+      <img className="cli-card__icon" src={icon} alt="" draggable={false} />
       <div className="cli-card__identity">
         <div className="cli-card__title-line">
           <h3 className="title-sm">{name}</h3>
@@ -182,7 +182,8 @@ export function CliCard({ client, management, sidebarControl }: {
 }) {
   const { t } = useTranslation("settings");
   const { success, error: reportError } = useFeedback();
-  const { active, status, busy, operation, update, flash, check, refresh, run } = management;
+  const { active, status, busy, operation, update, confirmedVersion, flash, check, refresh, run } = management;
+  const name = client === "codex" ? "Codex CLI" : clients[client].label;
   const native = status?.installation === "native";
   const canManage = status && ["missing", "broken", "native"].includes(status.installation);
   // 检查进度放在按钮上；原生安装的外部任务由升级胶囊反馈。
@@ -190,9 +191,6 @@ export function CliCard({ client, management, sidebarControl }: {
   const command = status ? installCommand(client, status.platform) : "";
   const repository = `github.com/${clients[client].repository}`;
   const paths = status?.path ? [status.path, ...status.other_paths.filter((path) => path !== status.path)] : status?.other_paths;
-  const stateText = status && !["missing", "native"].includes(status.installation)
-    ? t(status.installation === "broken" ? "cli.broken" : status.installation === "other" ? "cli.other" : "cli.conflict")
-    : null;
 
   const copyCommand = async () => {
     try { await navigator.clipboard.writeText(command); success(t("cli.commandCopied")); }
@@ -200,46 +198,68 @@ export function CliCard({ client, management, sidebarControl }: {
   };
 
   const showUpgrade = native && !busy && (update?.available || status?.busy);
-  const upToDate = !update?.available;
+  const latestMark = native && status.version && status.version === confirmedVersion && !update?.available ? (
+    <Check className="app-toast__icon--success cli-success-mark" size={14} role="img" aria-label={t("cli.upToDate")}><title>{t("cli.upToDate")}</title></Check>
+  ) : null;
+  const detailStates = {
+    missing: client === "codex" ? "cli.standaloneMissing" : "cli.notInstalled",
+    broken: "cli.broken",
+    other: "cli.other",
+    conflict: "cli.conflict",
+    native: update?.available ? "cli.updateReady" : latestMark ? "cli.upToDate" : "cli.installed",
+  } as const;
   const version = status?.version ? <>
     {status.version}
-    {upToDate ? <Check className="cli-card__status" size={16} strokeWidth={3} role="img" aria-label={t("cli.upToDate")}><title>{t("cli.upToDate")}</title></Check> : null}
+    {latestMark}
   </> : null;
+  const detailsTitle = <span className="cli-details__title">
+    <img src={clients[client].icon} alt="" draggable={false} />
+    <span>{t("cli.detailsTitle", { client: name })}</span>
+    {status?.version ? <span className="cli-card__version">{status.version}</span> : null}
+  </span>;
 
-  const body = !status ? null : native || status.installation === "other" || status.installation === "conflict" ? (
+  const body = status ? (
     <dl className="cli-details">
-      {status.source && status.source !== "embedded" ? <>
-        <dt>{t("cli.sourceLabel")}</dt>
-        <dd>{t(`cli.sources.${client}.${status.source}`, { defaultValue: status.source })}</dd>
-      </> : null}
-      <dt>{t("cli.pathLabel")}</dt>
-      <dd>
-        {paths?.length ? <ul className="cli-details__paths">{paths.map((path) => <li key={path}>{path}</li>)}</ul> : t("cli.pathUnavailable")}
+      <dt>{t("cli.statusLabel")}</dt>
+      <dd className="cli-details__status">
+        {t(detailStates[status.installation])}
+        {latestMark ? <span className="inline-flex" aria-hidden="true">{latestMark}</span> : null}
       </dd>
-      <dt>{t("cli.repository")}</dt>
-      <dd>
-        <button type="button" className="cli-details__link" onClick={() => void api.openUrl(`https://${repository}`).catch((error) => reportError(String(error)))}>
-          {repository}<ExternalLink className="ml-1 inline h-3 w-3 align-middle" strokeWidth={2} aria-hidden="true" />
-        </button>
-      </dd>
+      {native || status.installation === "other" || status.installation === "conflict" ? (
+        <>
+          {status.source && status.source !== "embedded" ? <>
+            <dt>{t("cli.methodLabel")}</dt>
+            <dd><span className="plan-badge">{t(`cli.sources.${client}.${status.source}`, { defaultValue: status.source })}</span></dd>
+          </> : null}
+          <dt>{t("cli.pathLabel")}</dt>
+          <dd>
+            {paths?.length ? <ul className="cli-details__paths">{paths.map((path) => <li key={path}>{path}</li>)}</ul> : t("cli.pathUnavailable")}
+          </dd>
+          <dt>{t("cli.repository")}</dt>
+          <dd>
+            <button type="button" className="cli-details__link" onClick={() => void api.openUrl(`https://${repository}`).catch((error) => reportError(String(error)))}>
+              {repository}<ExternalLink className="ml-1 inline h-3 w-3 align-middle" strokeWidth={2} aria-hidden="true" />
+            </button>
+          </dd>
+        </>
+      ) : (
+        <>
+          <dt>{t("cli.installCommandTitle")}</dt>
+          <dd className="cli-command">
+            <code className="cli-command__code">{command}</code>
+            <button type="button" className="apple-icon-button" title={t("cli.copyCommand")} aria-label={t("cli.copyCommand")} onClick={() => void copyCommand()}>
+              <Copy size={16} strokeWidth={2} aria-hidden="true" />
+            </button>
+          </dd>
+        </>
+      )}
     </dl>
-  ) : (
-    <section>
-      <h3 className="field-label">{t("cli.installCommandTitle")}</h3>
-      <div className="cli-command">
-        <code className="cli-command__code">{command}</code>
-        <button type="button" className="apple-icon-button" title={t("cli.copyCommand")} aria-label={t("cli.copyCommand")} onClick={() => void copyCommand()}>
-          <Copy size={16} strokeWidth={2} aria-hidden="true" />
-        </button>
-      </div>
-    </section>
-  );
+  ) : null;
 
   return (
-    <article className={`panel cli-card${flash ? " cli-card--flash" : ""}`}>
-      <AgentToolHeader name={clients[client].label} icon={clients[client].icon} version={version}>
-        {update?.available && native ? <p className="setting-description">{t("cli.updateReady")}</p> : null}
-        {stateText ? <p className="setting-description">{stateText}</p> : null}
+    <article className={`apple-list-row cli-card${flash ? " cli-card--flash" : ""}`}>
+      <AgentToolHeader name={name} icon={clients[client].icon} version={version}>
+        {!status ? <p className="setting-description">{t("cli.installationUnknown")}</p> : null}
         {status?.busy && !native && !showProgress ? (
           <span className="inline-flex items-center gap-1.5 text-(--text-secondary)" role="status" aria-live="polite">
             <LoadingSpinner size="md" />
@@ -247,9 +267,8 @@ export function CliCard({ client, management, sidebarControl }: {
           </span>
         ) : null}
       </AgentToolHeader>
-      {sidebarControl ? <div className="cli-card__controls">{sidebarControl}</div> : null}
       {body ? (
-        <div className="cli-card__footer">
+        <div className="cli-card__actions">
           {canManage && (
             showUpgrade ? (
               <CliUpgradePill client={client} className="apple-inline-btn" busy={status.busy || busy} onUpdated={() => void refresh()} />
@@ -266,13 +285,14 @@ export function CliCard({ client, management, sidebarControl }: {
             )
           )}
           {active ? (
-            <AppDialog title={t("cli.detailsTitle", { client: clients[client].label })} description={stateText}
+            <AppDialog title={detailsTitle} className="cli-details-dialog"
               trigger={<button type="button" className="apple-inline-btn cli-card__details-button">{t("cli.details")}</button>}>
               {body}
             </AppDialog>
           ) : null}
         </div>
       ) : null}
+      {sidebarControl ? <div className="cli-card__controls">{sidebarControl}</div> : null}
     </article>
   );
 }

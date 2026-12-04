@@ -101,6 +101,7 @@ fn embedded(path: &Path, home: &Path, codex_home: &Path) -> bool {
         || path.starts_with(&format!("{default_desktop}/runtimes/"))
         || (path.contains("/windowsapps/openai.codex_") && path.contains("/app/resources/"))
         || [
+            "/chatgpt.app/contents/resources/codex-cli/codexcli.app/contents/macos/",
             "codex.app/contents/resources/",
             "openai codex.app/contents/resources/",
             "openai.codex.app/contents/resources/",
@@ -547,19 +548,25 @@ mod tests {
             .join("plugins/.plugin-appserver")
             .join(file_name());
         let mac_desktop = home.join("Codex.app/Contents/Resources").join(file_name());
-        for path in [&desktop, &bundled, &mac_desktop] {
+        let chatgpt_desktop = home
+            .join(
+                "Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS",
+            )
+            .join(file_name());
+        for path in [&desktop, &bundled, &mac_desktop, &chatgpt_desktop] {
             fixture_file(path, "desktop");
         }
         let dirs = [
             native.parent().unwrap().into(),
             desktop.parent().unwrap().into(),
             mac_desktop.parent().unwrap().into(),
+            chatgpt_desktop.parent().unwrap().into(),
             native.parent().unwrap().into(),
         ];
         let found = discover(home, &codex_home, &install_dir, dirs);
         assert_eq!(found.native, std::slice::from_ref(&native));
         assert!(found.other.is_empty());
-        assert_eq!(found.embedded.len(), 3);
+        assert_eq!(found.embedded.len(), 4);
         let foreign = home
             .join("npm")
             .join(if cfg!(windows) { "codex.cmd" } else { "codex" });

@@ -40,7 +40,7 @@ vi.mock("react", async (original) => ({
 }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: hooks.t ?? ((key: string, options?: { version?: string }) => `${key}${options?.version ?? ""}`) }) }));
 vi.mock("../../app/Feedback", () => ({ useFeedback: () => ({ error: hooks.error, info: hooks.info, success: hooks.success, confirm: hooks.confirm }) }));
-vi.mock("../../app/managementDataCache", () => ({ getCachedCliStatus: hooks.cached, getCachedCliUpdate: hooks.cachedUpdate, subscribeCliUpdate: () => () => undefined, setCliStatusCache: hooks.cacheSet, runCliUpdateCheck: hooks.serviceCheck, touchCliUpdateCheckedAt: hooks.touch, clearCachedCliUpdate: hooks.cacheUpdate }));
+vi.mock("../../app/managementDataCache", () => ({ getCachedCliStatus: hooks.cached, getCachedCliUpdate: hooks.cachedUpdate, getConfirmedCliVersion: () => null, subscribeCliUpdate: () => () => undefined, setCliStatusCache: hooks.cacheSet, runCliUpdateCheck: hooks.serviceCheck, touchCliUpdateCheckedAt: hooks.touch, clearCachedCliUpdate: hooks.cacheUpdate }));
 vi.mock("../../api", () => ({ api: {
   codexGetCliStatus: hooks.command, codexCheckCliUpdate: hooks.command, codexInstallCli: hooks.command, codexUpdateCli: hooks.command,
   claudeGetCliStatus: hooks.command, claudeCheckCliUpdate: hooks.command, claudeInstallCli: hooks.command, claudeUpdateCli: hooks.command,
@@ -68,18 +68,27 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-it("按安装状态分组，三个客户端各有侧栏开关", () => {
-  hooks.cached.mockReturnValueOnce({ ...status, installation: "missing", version: null, path: null }).mockReturnValueOnce(status);
-  const html = renderToStaticMarkup(<AgentToolsView active={false} desktopInstalled hiddenClients={new Set(["claudeDesktopProfiles"])} onClientVisibilityChange={vi.fn()} />);
+function TestAgentTools(props: Omit<ComponentProps<typeof AgentToolsView>, "codexCli" | "claudeCli">) {
+  const codexCli = useCliManagement("codex", props.active);
+  const claudeCli = useCliManagement("claude", props.active);
+  return <AgentToolsView {...props} codexCli={codexCli} claudeCli={claudeCli} />;
+}
+
+it("三个客户端依次显示，侧栏开关只有悬停提示，独立 Codex CLI 可安装", () => {
+  hooks.cached.mockReturnValueOnce({ ...status, installation: "missing", version: null, path: null, embedded_paths: ["/fixture/desktop"] }).mockReturnValueOnce(status);
+  const html = renderToStaticMarkup(<TestAgentTools active={false} desktopInstalled hiddenClients={new Set(["claudeDesktopProfiles"])} onClientVisibilityChange={vi.fn()} />);
   expect(html.match(/role="switch" aria-checked="true"/g)).toHaveLength(2);
   expect(html.match(/role="switch" aria-checked="false"/g)).toHaveLength(1);
-  const [installed, missing] = html.split(">cli.notInstalled</h2>");
-  expect(installed).toContain(">cli.installed</h2>");
-  expect(installed).toContain(">Claude Code</h3>");
-  expect(installed).toContain(">nav.groupClaudeDesktop</h3>");
-  expect(installed.match(/>cli\.checkUpdate<\/button>/g)).toHaveLength(1);
-  expect(missing).toContain(">Codex</h3>");
-  expect(missing.match(/>cli\.install<\/button>/g)).toHaveLength(1);
+  expect(html.match(/title="cli\.showInSidebar"/g)).toHaveLength(3);
+  expect(html).not.toContain(">cli.showInSidebar<");
+  const [codex, claude, desktop] = html.match(/<article\b.*?<\/article>/g) ?? [];
+  expect(codex).toContain(">Codex CLI</h3>");
+  expect(codex).toContain(">cli.install</button>");
+  expect(codex).not.toContain("cli.standaloneMissing");
+  expect(claude).toContain(">Claude Code</h3>");
+  expect(claude).toContain(">cli.checkUpdate</button>");
+  expect(desktop).toContain(">nav.groupClaudeDesktop</h3>");
+  expect(desktop).not.toContain(">cli.install</button>");
 });
 
 it("只在 Agent 工具打开时读取已安装的 Claude Desktop 版本", async () => {
@@ -87,7 +96,7 @@ it("只在 Agent 工具打开时读取已安装的 Claude Desktop 版本", async
   const render = (active: boolean) => {
     hooks.index = 0;
     hooks.effects.length = 0;
-    return renderToStaticMarkup(<AgentToolsView active={active} desktopInstalled hiddenClients={new Set()} onClientVisibilityChange={vi.fn()} />);
+    return renderToStaticMarkup(<TestAgentTools active={active} desktopInstalled hiddenClients={new Set()} onClientVisibilityChange={vi.fn()} />);
   };
   render(false);
   hooks.effects[hooks.effects.length - 1]?.();
@@ -104,7 +113,7 @@ const status: CliStatus = {
   platform: "darwin-arm64", network: "direct", proxy: null, busy: false,
 };
 const management = {
-  active: true, status, busy: false, operation: null, update: null, flash: false,
+  active: true, status, busy: false, operation: null, update: null, confirmedVersion: null, flash: false,
   refresh: vi.fn(), check: vi.fn(), run: vi.fn(),
 };
 // 清空全部微任务：effect 里检测 → 静默更新检查是链式异步，单次微任务等不完。
@@ -323,14 +332,15 @@ it("进行中反馈按动作显示对应文案", () => {
   expect(render("install")).toContain("cli.installing");
 });
 
-it("只显示可管理的安装来源", () => {
+it("详情显示安装方式，桌面内置副本不计为独立 CLI 安装", () => {
   const claude = renderCliDetails("claude", {
     ...management, status: { ...status, source: "native" },
   });
   const codex = renderCliDetails("codex", {
     ...management, status: { ...status, installation: "missing", source: "embedded", version: null },
   });
-  expect(claude).toContain("<dt>cli.sourceLabel</dt><dd>cli.sources.claude.native</dd>");
+  expect(claude).toContain("<dt>cli.methodLabel</dt>");
+  expect(claude).toContain(">cli.sources.claude.native</span>");
   expect(codex).not.toContain("cli.sources.codex.embedded");
   expect(codex).not.toContain("cli.missing");
 });
@@ -352,6 +362,8 @@ it.each(["codex", "claude"] as const)("%s 详情表保留安装路径，未安�
   const missing = renderCliDetails(client, {
     ...management, status: { ...status, installation: "missing" as const, path: null },
   });
+  expect(html).toMatch(/^<dl[^>]*><dt>cli\.statusLabel<\/dt>/);
+  expect(missing).toMatch(/^<dl[^>]*><dt>cli\.statusLabel<\/dt>/);
   expect(missing).toContain("cli.installCommandTitle");
   expect(missing).toContain('aria-label="cli.copyCommand"');
   expect(missing).not.toContain("cli.pathLabel");
@@ -435,6 +447,20 @@ function actionButton(node: ReactNode) {
   return all[all.length - 1];
 }
 
+it.each(["codex", "claude"] as const)("%s 首页只为原生安装且有更新的 CLI 显示升级按钮", (client) => {
+  const available = { latest_version: "1.2.4", channel: "latest", available: true };
+  hooks.cachedUpdate.mockReturnValue(available);
+  hooks.cached.mockReturnValue({ ...status, installation: "missing", version: null, path: null });
+  expect(CliUpgradePill({ client })).toBeNull();
+  hooks.cached.mockReturnValue({ ...status, installation: "other" });
+  expect(CliUpgradePill({ client })).toBeNull();
+  hooks.cached.mockReturnValue(status);
+  hooks.cachedUpdate.mockReturnValue(null);
+  expect(CliUpgradePill({ client })).toBeNull();
+  hooks.cachedUpdate.mockReturnValue(available);
+  expect(buttons(CliUpgradePill({ client }))[0]?.title).toBe("cliUpdate.upgradeTitle1.2.4");
+});
+
 it.each([
   ["codex", "win32-x64", 'powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"'],
   ["claude", "win32-arm64", "irm https://claude.ai/install.ps1 | iex"],
@@ -517,28 +543,27 @@ it("检查只查询，发现更新后仍需单独点击升级；没有更新时�
   }
 });
 
-it.each(["codex", "claude"] as const)("%s 有版本号就显示对号，仅已知有更新时隐藏，刷新和检查中保持显示", (client) => {
+it.each(["codex", "claude"] as const)("%s 只有当前版本已确认最新时，列表和详情才显示对号", (client) => {
   for (const state of [
-    { busy: false, operation: null, statusBusy: false, available: false },
-    { busy: true, operation: "refresh" as const, statusBusy: false, available: false },
-    { busy: true, operation: "check" as const, statusBusy: false, available: false },
-    { busy: false, operation: null, statusBusy: true, available: false },
-    { busy: false, operation: null, statusBusy: false, available: true },
-    { busy: true, operation: "check" as const, statusBusy: false, available: true },
+    { confirmedVersion: null, available: false, latest: false },
+    { confirmedVersion: "1.2.2", available: false, latest: false },
+    { confirmedVersion: "1.2.3", available: false, latest: true },
+    { confirmedVersion: "1.2.3", available: true, latest: false },
   ]) {
     const update = state.available ? { available: true, latest_version: "1.2.4", channel: "latest" } : null;
     hooks.cached.mockReturnValue(status);
     hooks.cachedUpdate.mockReturnValue(update);
     const source = client === "claude" ? "native" : "standalone";
-    const html = renderToStaticMarkup(<CliCard client={client} management={{ ...management, status: { ...status, source, busy: state.statusBusy }, operation: state.operation, busy: state.busy, update }} />);
-    expect(html.includes('aria-label="cli.upToDate"')).toBe(!state.available);
-    if (!state.available) expect(html).toMatch(/<span class="cli-card__version">1\.2\.3<svg[^>]*class="[^"]*cli-card__status/);
-    else expect(html).toContain('<span class="cli-card__version">1.2.3</span>');
-    expect(html).not.toContain('</svg>cli.upToDate');
+    const current = { ...management, status: { ...status, source }, confirmedVersion: state.confirmedVersion, update };
+    const html = renderToStaticMarkup(<CliCard client={client} management={current} />);
+    const details = renderCliDetails(client, current);
+    expect(html.includes('aria-label="cli.upToDate"')).toBe(state.latest);
+    expect(details.includes('aria-label="cli.upToDate"')).toBe(state.latest);
+    expect(details).toContain(state.latest ? ">cli.upToDate<" : state.available ? ">cli.updateReady<" : ">cli.installed<");
   }
 });
 
-it("详情按钮打开独立弹窗，卡片显示版本、可更新状态和升级按钮", () => {
+it("可更新说明位于详情弹窗，卡片保留版本和升级按钮", () => {
   hooks.cached.mockReturnValue(status);
   hooks.cachedUpdate.mockReturnValue({ latest_version: "1.2.4", channel: "latest", available: true });
   const update = { available: true, latest_version: "1.2.4", channel: "latest" };
@@ -546,10 +571,14 @@ it("详情按钮打开独立弹窗，卡片显示版本、可更新状态和升�
   const html = renderToStaticMarkup(card);
   expect(html).toMatch(/<button[^>]*aria-haspopup="dialog"[^>]*aria-expanded="false"[^>]*>cli\.details<\/button>/);
   expect(html).toContain("1.2.3");
-  expect(html).toContain("cli.updateReady");
+  expect(html).not.toContain(">cli.updateReady<");
   expect(html).toContain('title="cliUpdate.upgradeTitle1.2.4"');
   expect(html).not.toContain(status.path!);
-  expect(findDetailsDialog(card)?.props.title).toBe("cli.detailsTitle");
+  const title = renderToStaticMarkup(findDetailsDialog(card)?.props.title);
+  expect(title).toContain('src="/claude-code.svg"');
+  expect(title).toContain("cli.detailsTitle");
+  expect(title).toContain("1.2.3");
+  expect(renderToStaticMarkup(findDetailsDialog(card)?.props.children)).toContain(">cli.updateReady<");
   expect(findDetailsDialog(CliCard({ client: "claude", management: { ...management, active: false, update } }))).toBeUndefined();
   expect(html).not.toContain("cli.checkUpdate");
 });
@@ -611,12 +640,15 @@ it("外部安装和混装只提供详情，桌面内置副本可以共存，进�
     expect(card).toMatch(/<button[^>]*aria-expanded="false"[^>]*>cli\.details<\/button>/);
     expect(card).not.toContain(">cli.install</button>");
   }
-  const card = renderToStaticMarkup(<CliCard client="codex" management={{
+  const missing = CliCard({ client: "codex", management: {
     ...management, status: { ...status, installation: "missing", version: null, embedded_paths: ["/fixture/desktop"] },
-  }} />);
+  } });
+  const card = renderToStaticMarkup(missing);
   expect(card).not.toContain('disabled=""');
   expect(card).toContain(">cli.install</button>");
   expect(card).not.toContain("/fixture/desktop");
+  expect(card).not.toContain("cli.standaloneMissing");
+  expect(renderToStaticMarkup(findDetailsDialog(missing)?.props.children)).toContain(">cli.standaloneMissing<");
   hooks.cached.mockReturnValue({ ...status, busy: true });
   const remoteTask = renderToStaticMarkup(<CliCard client="claude" management={{
     ...management, status: { ...status, busy: true },

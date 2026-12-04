@@ -524,59 +524,37 @@ button.plan-badge:hover:not(:disabled) {
   color: var(--text-secondary);
 }
 
-/* Agent 工具单列卡片：上方显示身份和开关，下方对齐工具名称放置操作。 */
-.agent-tools-list {
-  display: grid;
-  gap: 0.625rem;
-}
-
-.agent-tools-group-title:not(:first-child) {
-  margin-block-start: calc(var(--gap-section) / 2);
-}
-
+/* 客户端设置行：名称和版本在左，操作和开关在右。 */
 .cli-card {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 0.5rem var(--gap-section);
+  gap: var(--gap-section);
   min-width: 0;
-  padding: 0.875rem var(--gap-section);
-  background: color-mix(in srgb, var(--panel-bg) 40%, var(--main-surface-bg));
 }
 
 .cli-card__controls {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  height: var(--icon-button-size);
-  color: var(--text-secondary);
-  font-size: 0.75rem;
+  flex: none;
 }
 
-/* 安装完成瞬间的成功描边（与项目动效同源的绿色） */
-.cli-card--flash {
-  box-shadow: var(--card-edge-shadow), inset 0 0 0 2px color-mix(in srgb, var(--success) 45%, transparent);
+/* 安装完成时提示对应行。 */
+.apple-list-card .cli-card.cli-card--flash {
+  background: color-mix(in srgb, var(--success) 10%, transparent);
 }
 
 .cli-card__head {
-  align-items: start;
+  align-items: center;
   display: grid;
+  flex: 1;
   grid-template-columns: auto minmax(0, 1fr);
   gap: 0.625rem;
+  min-width: 0;
 }
 
 .cli-card__icon {
-  background: var(--provider-icon-bg);
-  border-radius: var(--radius-control);
-  display: grid;
   height: var(--icon-button-size);
-  place-items: center;
   width: var(--icon-button-size);
-}
-
-.cli-card__icon img {
-  height: 85%;
-  width: 85%;
+  object-fit: contain;
+  padding: 0.125rem;
 }
 
 .cli-card__identity {
@@ -623,39 +601,55 @@ button.plan-badge:hover:not(:disabled) {
   stroke-width: 3;
 }
 
-.cli-card__status {
-  color: var(--success-text);
+.cli-success-mark {
   flex: none;
-  height: 0.75rem;
-  width: 0.75rem;
+  padding: 2px;
 }
 
-.cli-card__footer {
+.cli-card__actions {
   display: flex;
-  flex-wrap: wrap;
-  grid-column: 1 / -1;
+  align-items: center;
+  flex: none;
   gap: calc(var(--gap-actions) / 2);
-  margin-inline-start: calc(var(--icon-button-size) + 0.625rem);
 }
 
-.cli-card__footer .cli-card__details-button {
+.cli-card__actions .cli-card__details-button {
   color: var(--text-secondary);
   background: transparent;
   border-color: transparent;
 }
 
-.cli-card__footer .cli-card__details-button:hover { color: var(--text-primary); text-decoration: underline; }
-.cli-card__details-button:first-child { margin-inline-start: -0.5rem; }
+.cli-card__actions .cli-card__details-button:hover { color: var(--text-primary); background: var(--hover-bg); }
 
-.cli-card__footer > button:focus-visible {
+.cli-card__actions > button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
 /* 工具详情弹窗：多条路径在同一字段下完整显示。 */
+.cli-details__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem 0.625rem;
+  padding-inline-end: var(--icon-button-size);
+}
+
+.cli-details__title img {
+  width: var(--icon-button-size);
+  height: var(--icon-button-size);
+  object-fit: contain;
+  flex: none;
+}
+
+.cli-details-dialog .app-dialog-close {
+  top: var(--gap-card);
+  right: var(--gap-card-inline);
+}
+
 .cli-details {
-  align-items: start;
-  column-gap: var(--gap-actions);
+  align-items: baseline;
+  column-gap: var(--gap-card-inline);
   display: grid;
   font-size: 0.8125rem;
   grid-template-columns: max-content minmax(0, 1fr);
@@ -672,6 +666,12 @@ button.plan-badge:hover:not(:disabled) {
   min-width: 0;
 }
 
+.cli-details__status {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 .cli-details__paths {
   display: grid;
   gap: 0.375rem;
@@ -685,7 +685,7 @@ button.plan-badge:hover:not(:disabled) {
 }
 
 .cli-details__link:hover {
-  text-decoration: underline;
+  color: var(--text-primary);
 }
 
 .cli-command {
@@ -694,7 +694,6 @@ button.plan-badge:hover:not(:disabled) {
   border-radius: var(--radius-control-sm);
   display: flex;
   gap: var(--gap-actions);
-  margin-top: 0.5rem;
   padding: 0.5rem var(--gap-actions);
 }
 
@@ -2726,6 +2725,10 @@ button:focus-visible {
   display: flex;
   flex-direction: column;
   gap: var(--gap-section);
+}
+
+.app-dialog-content.cli-details-dialog {
+  gap: var(--gap-card);
 }
 
 .app-dialog-content--confirm {

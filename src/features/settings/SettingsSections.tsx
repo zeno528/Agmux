@@ -1,5 +1,5 @@
 import { useMenuExit } from "../../components/useMenuExit";
-import { AppWindowMac, Blocks, BookOpenText, Bot, ChevronRight, CircleUserRound, Clock, Database, Download, FileText, FolderOpen, History, Languages, LayoutDashboard, LoaderCircle, Moon, MoonStar, Monitor, MoreHorizontal, Palette, PanelBottomClose, Pencil, Power, RefreshCw, RotateCcw, Save, Settings as SettingsIcon, Sun, Trash2, Upload } from "lucide-react";
+import { AppWindowMac, Blocks, BookOpenText, ChevronRight, CircleUserRound, Clock, Database, Download, FileText, FolderOpen, History, Languages, LayoutDashboard, LoaderCircle, Moon, MoonStar, Monitor, MoreHorizontal, Palette, PanelBottomClose, Pencil, Power, RefreshCw, RotateCcw, Save, Settings as SettingsIcon, Sun, Trash2, Upload } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { createPortal } from "react-dom";
 import { type ReactNode, useEffect, useRef, useState } from "react";
@@ -33,7 +33,6 @@ const startupViewOptions = [
   { labelKey: "nav.accounts", value: "accounts", icon: <CircleUserRound className="h-4 w-4 shrink-0" aria-hidden="true" /> },
   { labelKey: "nav.mcp", value: "mcp", icon: <McpIcon className="h-4 w-4 shrink-0" /> },
   { labelKey: "nav.skills", value: "skills", icon: <BookOpenText className="h-4 w-4 shrink-0" aria-hidden="true" /> },
-  { labelKey: "nav.agentTools", value: "agentTools", icon: <Bot className="h-4 w-4 shrink-0" aria-hidden="true" /> },
   { labelKey: "nav.settings", value: "settings", icon: <SettingsIcon className="h-4 w-4 shrink-0" aria-hidden="true" /> },
 ] as const;
 // Rust 下发的 PathInfo.label（i18n key）数据值，用于比对而非展示
@@ -167,7 +166,7 @@ export function SettingsGeneral({ form, onPatch }: SettingsGeneralProps) {
               </div>
               <div className="w-72 shrink-0">
                 <AppSelect
-                  value={form.startup_view}
+                  value={form.startup_view === "agentTools" ? "settings" : form.startup_view}
                   options={startupViewOptions.map((option) => ({ label: tNav(option.labelKey), value: option.value }))}
                   renderLabel={(option) => (
                     <span className="inline-flex min-w-0 items-center gap-2">

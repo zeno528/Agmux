@@ -116,7 +116,7 @@ Some `Qwen`, `Tencent Hunyuan`, and `Baidu Qianfan` plans are not offered on bot
 
 ### Agent tools
 
-- Manage **Codex CLI** and **Claude Code CLI** from one page: see whether each is installed and at which version, then install or upgrade it.
+- Manage **Codex CLI** and **Claude Code CLI** in **Settings → App → Clients**. Check versions, install or upgrade either CLI, and choose which clients appear in the sidebar.
 - Only native / standalone installations made through the official scripts are managed. If another installation method or multiple copies are detected, Agmux refuses to mix them and explains why. A Codex CLI bundled with the desktop app can coexist with the app and is never taken over.
 - Update checks read version information from official channels only, and an upgrade entry appears only once a newer version is confirmed — upgrading always requires an explicit click. Claude Code upgrades run its native `update`; Codex goes through the official installer, whose result and entry point are verified afterwards.
 - Update results are shared globally behind a 6-hour cooldown: opening this page triggers one silent check, and a background lazy poll runs hourly. Only a genuinely newer version puts the matching upgrade pill next to that client's provider title, and clicking it upgrades directly.
@@ -181,7 +181,7 @@ Replace the path if you installed the app somewhere else. Official packages are 
 1. In the **Codex** group, open **Providers**, add a built-in preset or **Custom**, enter the credentials or bind a ChatGPT account, then use it.
 2. In the **Claude** group, open **Providers** to configure Claude Code, or save the current `~/.claude/settings.json` as a snapshot.
 3. Enable the optional Codex restart behavior in **Settings → App** if you want Agmux to restart Codex after switching to a profile.
-4. Use **MCP**, **Plugins**, **Skill**, or **Agent Tools** under **General** to manage the corresponding global resources. MCP is managed one client at a time, Skills can be enabled for both, and Agent Tools installs or upgrades the Codex CLI and Claude Code CLI.
+4. Use **MCP**, **Plugins**, or **Skill** to manage shared resources. To install or upgrade Codex CLI or Claude Code CLI, open **Settings → App → Clients**.
 
 ## Data and privacy
 

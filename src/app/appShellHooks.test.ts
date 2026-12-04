@@ -32,6 +32,7 @@ describe("asAppView 坏值回落", () => {
     mocks.getState.mockResolvedValue({ settings: {} });
     const { asAppView } = await import("./appShellHooks");
     expect(asAppView("claudeProfiles")).toBe("claudeProfiles");
+    expect(asAppView("agentTools")).toBe("settings");
     expect(asAppView("bogus")).toBe("codexProfiles");
     expect(asAppView(null)).toBe("codexProfiles");
   });

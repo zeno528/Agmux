@@ -6,9 +6,10 @@ interface AppSwitchProps {
   disabled?: boolean;
   size?: "sm" | "md";
   label?: string;
+  title?: string;
 }
 
-export function AppSwitch({ checked, onCheckedChange, disabled, size = "md", label }: AppSwitchProps) {
+export function AppSwitch({ checked, onCheckedChange, disabled, size = "md", label, title }: AppSwitchProps) {
   const [pressed, setPressed] = useState(false);
   const toggle = () => onCheckedChange(!checked);
   const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
@@ -30,6 +31,7 @@ export function AppSwitch({ checked, onCheckedChange, disabled, size = "md", lab
       role="switch"
       aria-checked={checked}
       aria-label={label}
+      title={title}
       disabled={disabled}
       className={`app-switch app-switch--${size}`}
       data-state={checked ? "checked" : "unchecked"}

@@ -1,6 +1,6 @@
 import { Activity, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MutableRefObject, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Minus, Blocks, BookOpenText, Bot, CircleUserRound, PanelLeft, Settings as SettingsIcon, Square, X } from "lucide-react";
+import { Minus, Blocks, BookOpenText, CircleUserRound, PanelLeft, Settings as SettingsIcon, Square, X } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { api, isMacWindow, isTauri } from "../api";
@@ -16,8 +16,7 @@ import SkillsView from "../features/skills/SkillsView";
 import ClaudeProfilesView from "../features/claude/ClaudeProfilesView";
 import ClaudeDesktopProfilesView from "../features/claudeDesktop/ClaudeDesktopProfilesView";
 import AccountsView from "../features/accounts/AccountsView";
-import SettingsView from "../features/settings/SettingsView";
-import AgentToolsView from "../features/settings/AgentToolsView";
+import SettingsView, { type SettingsSection } from "../features/settings/SettingsView";
 import { AppUpdateProvider, UpdateNotice } from "../features/updates/AppUpdateProvider";
 import { setupI18n, type resources } from "../i18n";
 import type { AppState } from "../types";
@@ -257,6 +256,7 @@ export default function AppShell() {
   // 冷启动落页：首帧同步读缓存直出（与 sidebar-collapsed 同款 localStorage 先例），
   // 第二次冷启动起首帧即目标页不闪；settings 到达后由下方 effect 校准真值并刷新缓存。
   const [view, setView] = useState<AppView>(() => asAppView(localStorage.getItem("agmux.startup-view")));
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>(() => localStorage.getItem("agmux.startup-view") === "agentTools" ? "codex" : "general");
   const { hiddenClients, setClientVisible } = useSidebarClientVisibility();
   // 重复点击当前视图的侧栏按钮 = 弹回该视图一级；点其他按钮 = 正常切换，目标视图保活现场不受影响。
   // popRequest 只对目标视图递增，各视图自带"无子页时零反应"守卫（一级时 setState 同值跳过）。
@@ -313,9 +313,10 @@ export default function AppShell() {
   useEffect(() => {
     if (startupSetting === undefined) return;
     const target = asAppView(startupSetting);
-    localStorage.setItem("agmux.startup-view", target);
+    localStorage.setItem("agmux.startup-view", startupSetting === "agentTools" ? startupSetting : target);
     if (startupViewApplied.current) return;
     startupViewApplied.current = true;
+    setSettingsSection(startupSetting === "agentTools" ? "codex" : "general");
     setView((current) => (current === target ? current : target));
   }, [startupSetting]);
 
@@ -474,8 +475,7 @@ export default function AppShell() {
       claudeProfiles: <ClaudeProfilesView activeId={state.active_claude_profile_id} onChanged={refresh} activationEpoch={activationEpoch} coldStart={!startupReady} balanceCache={state.balance_cache} popEpoch={popEpochOf("claudeProfiles")} syncFailure={state.sync_failures.find((failure) => failure.client === "claude")} />,
       claudeDesktopProfiles: <ClaudeDesktopProfilesView activeId={state.active_claude_desktop_profile_id} status={state.claude_desktop} onChanged={refresh} activationEpoch={activationEpoch} coldStart={!startupReady} balanceCache={state.balance_cache} popEpoch={popEpochOf("claudeDesktopProfiles")} syncFailure={state.sync_failures.find((failure) => failure.client === "claude-desktop")} />,
       accounts: <AccountsView initialStatus={state.auth_status} balanceCache={state.balance_cache} onAuthStatusChange={updateAuthStatus} active={view === "accounts"} />,
-      settings: <SettingsView state={state} onPreviewTheme={previewTheme} onRefresh={refresh} onSaved={updateSettings} />,
-      agentTools: <AgentToolsView active={view === "agentTools"} desktopInstalled={state.claude_desktop.installed} hiddenClients={hiddenClients} onClientVisibilityChange={setClientVisible} />,
+      settings: <SettingsView state={state} onPreviewTheme={previewTheme} onRefresh={refresh} onSaved={updateSettings} active={view === "settings"} section={settingsSection} onSectionChange={setSettingsSection} hiddenClients={hiddenClients} onClientVisibilityChange={setClientVisible} />,
     };
     return (Object.keys(pages) as AppView[]).map((pageView) =>
       visitedViews.has(pageView) ? (
@@ -502,7 +502,6 @@ export default function AppShell() {
         { view: "plugins", labelKey: "nav.plugins", icon: <Blocks strokeWidth={2} aria-hidden="true" />, onSelect: () => navTo("plugins") },
         { view: "mcp", labelKey: "nav.mcp", icon: <McpIcon />, badgeDot: Boolean(mcpBadge), titleText: mcpBadgeTitle, onSelect: () => navTo("mcp") },
         { view: "skills", labelKey: "nav.skills", icon: <BookOpenText strokeWidth={2} aria-hidden="true" />, onSelect: () => navTo("skills") },
-        { view: "agentTools", labelKey: "nav.agentTools", icon: <Bot strokeWidth={2} aria-hidden="true" />, onSelect: () => navTo("agentTools") },
       ],
     },
     {

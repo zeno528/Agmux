@@ -8,7 +8,8 @@ import { SettingsAbout, SettingsAdvanced, SettingsGeneral, backupTitle, formatSi
 import AccountsView from "../accounts/AccountsView";
 import { setupI18n } from "../../i18n";
 import { webInvoke } from "../../api/web-mock";
-import type { AuthStatus, ProfileBalanceInfo, Settings } from "../../types";
+import SettingsView from "./SettingsView";
+import type { AppState, AuthStatus, ProfileBalanceInfo, Settings } from "../../types";
 
 const settingsSectionsSource = readFileSync(new URL("./SettingsSections.tsx", import.meta.url), "utf8");
 const settingsViewSource = readFileSync(new URL("./SettingsView.tsx", import.meta.url), "utf8");
@@ -194,7 +195,7 @@ describe("SettingsSections", () => {
   });
 
   it("设置顶部标签栏底线复用全局分割线", () => {
-    expect(settingsViewSource).toContain("<AppTabBar<Section>");
+    expect(settingsViewSource).toContain("<AppTabBar<SettingsSection>");
     expect(styles).toContain(".settings-tab-bar {");
     expect(settingsViewSource).not.toContain("border-b border-[var(--panel-divider)]");
     expect(settingsViewSource).not.toContain("border-b border-[var(--panel-border)]");
@@ -203,6 +204,16 @@ describe("SettingsSections", () => {
   it("设置页复用全局标题栏并显示设置标题", () => {
     expect(settingsViewSource).toContain('<header className="apple-page-bar">');
     expect(settingsViewSource).toContain('<h1 className="apple-title">{t("view.title")}</h1>');
+  });
+
+  it.each([["zh-CN", "客户端"], ["en-US", "Clients"]] as const)("%s 应用设置显示客户端标题", async (language, label) => {
+    setupI18n(language);
+    const state = await webInvoke<AppState>("get_state");
+    const html = renderToStaticMarkup(<FeedbackProvider>
+      <SettingsView state={state} active section="codex" hiddenClients={new Set()} onClientVisibilityChange={() => undefined}
+        onPreviewTheme={() => undefined} onRefresh={async () => undefined} onSaved={() => undefined} onSectionChange={() => undefined} />
+    </FeedbackProvider>);
+    expect(html).toContain(`>${label}</h2>`);
   });
 
   it("更新检查支持启动自动检查（可开关）与关于页手动触发并存", () => {

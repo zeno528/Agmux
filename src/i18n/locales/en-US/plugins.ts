@@ -118,7 +118,7 @@ export default {
     scopeProject: "Project",
     scopeLocal: "Local",
     refreshMarketAria: "Refresh plugin marketplace {{name}}",
-    empty: "No Claude Code plugins installed yet. Pick one in the Available section, or install the CLI in Agent Tools first",
+    empty: "No Claude Code plugins installed yet. Pick one in the Available section, or install the CLI in Settings → App first",
     toggleLabel: "Enable or disable {{name}}",
     action: {
       upgradeTitle: "Upgrade to v{{version}} (restart the Claude Code session to apply)",
