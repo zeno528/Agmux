@@ -1,4 +1,4 @@
-import { Activity, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MutableRefObject, type ReactNode } from "react";
+import { Activity, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Minus, Blocks, BookOpenText, CircleUserRound, PanelLeft, Settings as SettingsIcon, Square, X } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -20,7 +20,6 @@ import SettingsView, { type SettingsSection } from "../features/settings/Setting
 import { AppUpdateProvider, UpdateNotice } from "../features/updates/AppUpdateProvider";
 import { setupI18n, type resources } from "../i18n";
 import type { AppState } from "../types";
-import { switchProfileFromTray } from "./traySwitch";
 
 const appWindow = isTauri ? getCurrentWindow() : null;
 
@@ -120,72 +119,33 @@ function usePageEnterAnimation(mainRef: { current: HTMLElement | null }, view: A
   }, [mainRef, view]);
 }
 
-function TrayActions({ stateRef, refresh, openSettings, openAccounts }: {
-  stateRef: MutableRefObject<AppState | null>;
-  refresh: () => Promise<void>;
-  openSettings: () => void;
-  openAccounts: () => void;
-}) {
+type TraySwitchResult =
+  | { kind: "applied" }
+  | { kind: "desktop_restart_required" }
+  | { kind: "error"; message: string };
+
+function TrayFeedback({ refresh }: { refresh: () => Promise<void> }) {
   const feedback = useFeedback();
   const { t } = useTranslation("profiles");
-  const latest = useRef({ feedback, t, refresh, openSettings, openAccounts });
-  latest.current = { feedback, t, refresh, openSettings, openAccounts };
-  const busy = useRef(false);
+  const latest = useRef({ feedback, t, refresh });
+  latest.current = { feedback, t, refresh };
 
   useEffect(() => {
     if (!isTauri) return;
-    let disposed = false;
-    const showError = async (message: string) => {
-      try {
-        await appWindow?.show();
-        await appWindow?.unminimize();
-        await appWindow?.setFocus();
-      } catch {
-        // 窗口恢复失败时仍保留前端错误提示。
+    const listener = listen<TraySwitchResult>("tray-switch-result", async ({ payload }) => {
+      const { feedback, t, refresh } = latest.current;
+      await refresh();
+      if (payload.kind === "error") {
+        feedback.error(authQuotaErrorKind(payload.message) === "auth_expired"
+          ? t("balance.authInvalidToast") : payload.message);
+      } else {
+        feedback.success(payload.kind === "desktop_restart_required"
+          ? t("status.applyRestartHint", { ns: "claudeDesktop" })
+          : t("feedback.applySuccess", { ns: "common" }));
       }
-      latest.current.feedback.error(message);
-    };
-    void Promise.allSettled([
-      listen("tray-open-settings", () => latest.current.openSettings()),
-      listen("tray-open-accounts", () => latest.current.openAccounts()),
-      listen<{ client: "codex" | "claude" | "claude-desktop"; id: string }>("tray-switch-profile", async ({ payload: { client, id } }) => {
-        const state = stateRef.current;
-        if (busy.current) return;
-        const activeClient = client === "codex"
-          ? state?.active_codex_profile_id
-          : client === "claude"
-            ? state?.active_claude_profile_id
-            : state?.active_claude_desktop_profile_id;
-        if (!state || (client === "codex"
-          ? !state.codex_profiles.some((profile) => profile.id === id) || state.active_codex_profile_id === id
-          : activeClient === id)) {
-          await latest.current.refresh();
-          return;
-        }
-        busy.current = true;
-        const { feedback, t, refresh } = latest.current;
-        try {
-          await switchProfileFromTray(client, id, state, refresh);
-          // 桌面端无热重载：切完必须完全重启才生效，toast 里直接说清
-          feedback.success(client === "claude-desktop"
-            ? t("status.applyRestartHint", { ns: "claudeDesktop" })
-            : t("feedback.applySuccess", { ns: "common" }));
-        } catch (error) {
-          const message = String(error);
-          await refresh();
-          await showError(authQuotaErrorKind(message) === "auth_expired" ? t("balance.authInvalidToast") : message);
-        } finally {
-          busy.current = false;
-        }
-      }),
-    ]).then((results) => {
-      const unlisten = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
-      if (disposed) unlisten.forEach((dispose) => dispose());
-      else cleanup = () => unlisten.forEach((dispose) => dispose());
-    });
-    let cleanup = () => {};
-    return () => { disposed = true; cleanup(); };
-  }, [stateRef]);
+    }).catch((error: unknown) => console.warn("tray-switch-result", error));
+    return () => { void listener.then((unlisten) => unlisten?.()); };
+  }, []);
   return null;
 }
 
@@ -279,7 +239,7 @@ export default function AppShell() {
   useEffect(() => {
     const language = setupI18n(state?.settings.language);
     if (isTauri && state) {
-      void api.setTrayMenu(language, state.codex_profiles.map(({ id, name }) => ({ id, name })), state.active_codex_profile_id, state.active_claude_profile_id, state.active_claude_desktop_profile_id).catch(() => undefined);
+      void api.setTrayMenu(language).catch(() => undefined);
     }
   }, [state?.settings.language, state?.codex_profiles, state?.active_codex_profile_id, state?.active_claude_profile_id, state?.active_claude_desktop_profile_id]);
   const { start: startPolling, stop: stopPolling } = useDesktopStatusPolling(stateRef, updateCodex, updateClaudeDesktopRunning);
@@ -323,6 +283,15 @@ export default function AppShell() {
   useEffect(() => {
     let cancelled = false;
     let delayedAuth: number | undefined;
+    const openTrayPage = (page: "settings" | "accounts") => {
+      startupViewApplied.current = true;
+      setView(page);
+    };
+    const trayNavigation = isTauri
+      ? listen<"settings" | "accounts">("tray-open-page", ({ payload }) => {
+        if (!cancelled) openTrayPage(payload);
+      }).catch((error: unknown) => console.warn("tray-open-page", error))
+      : undefined;
     void (async () => {
       await refresh();
       if (cancelled) return;
@@ -330,7 +299,17 @@ export default function AppShell() {
       setupI18n(stateRef.current?.settings.language);
       // 首屏数据就绪里程碑：performance.now() 以文档导航起点为 0，与 native 埋点同一时间线对照
       if (isTauri) void api.reportStartupMark("state_ready", Math.round(performance.now())).catch(() => undefined);
-      if (isTauri && !stateRef.current?.settings.silent_start) {
+      await trayNavigation;
+      if (cancelled) return;
+      const trayPage = isTauri
+        ? await api.mainWindowReady().catch((error: unknown) => {
+          console.warn("main_window_ready", error);
+          return null;
+        })
+        : null;
+      if (cancelled) return;
+      if (trayPage === "settings" || trayPage === "accounts") openTrayPage(trayPage);
+      if (isTauri && (trayPage || !stateRef.current?.settings.silent_start)) {
         // 等首绘（双 rAF ≈ 一帧完成）再显示，窗口出现即完整内容；
         // 更新重启等热启动下加载极快，不等首绘会闪出空白窗口。
         // 隐藏窗口里 rAF 可能被节流，150ms 兜底保证窗口必定显示。
@@ -361,6 +340,7 @@ export default function AppShell() {
     })();
     return () => {
       cancelled = true;
+      void trayNavigation?.then((unlisten) => unlisten?.());
       if (delayedAuth !== undefined) window.clearTimeout(delayedAuth);
       stopPolling();
     };
@@ -515,7 +495,7 @@ export default function AppShell() {
 
   return (
     <FeedbackProvider>
-      <TrayActions stateRef={stateRef} refresh={refresh} openSettings={() => setView("settings")} openAccounts={() => setView("accounts")} />
+      <TrayFeedback refresh={refresh} />
       {/* 首次窗口完成显示后才启动静默检查，避免更新链路进入首屏/冷启动关键路径。 */}
       <AppUpdateProvider enabled={Boolean(state?.settings.auto_check_update) && startupReady} ready={startupReady} proxyMode={state?.settings.proxy_mode} proxyUrl={state?.settings.proxy_url}>
       <div className={`flex h-full min-h-0 flex-col ${isMacWindow ? "is-mac" : ""}`}>

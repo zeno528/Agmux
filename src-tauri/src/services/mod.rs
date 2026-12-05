@@ -57,6 +57,17 @@ pub use plugins::{
 };
 pub use storage::DatabaseBackupInfo;
 
+pub struct TrayProfile {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Default)]
+pub struct TrayProfiles {
+    pub items: Vec<TrayProfile>,
+    pub active: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct AppContext {
     database: Arc<Database>,
@@ -90,6 +101,70 @@ impl AppContext {
         }
     }
 
+    fn active_codex_profile(
+        &self,
+        profiles: &[crate::database::StoredCodexProfile],
+    ) -> AppResult<Option<String>> {
+        let contains = |id: &String| profiles.iter().any(|profile| &profile.id == id);
+        match self.active_profile_state()?.filter(contains) {
+            Some(id) => Ok(Some(id)),
+            None => Ok(self
+                .database
+                .codex_latest_applied_profile()?
+                .filter(contains)),
+        }
+    }
+
+    pub(crate) fn tray_profiles(&self) -> AppResult<[(sync::ClientId, TrayProfiles); 3]> {
+        let codex = self.database.codex_profiles()?;
+        let active_codex = self.active_codex_profile(&codex)?;
+        Ok([
+            (
+                sync::ClientId::Codex,
+                TrayProfiles {
+                    items: codex
+                        .into_iter()
+                        .map(|profile| TrayProfile {
+                            id: profile.id,
+                            name: profile.name,
+                        })
+                        .collect(),
+                    active: active_codex,
+                },
+            ),
+            (
+                sync::ClientId::Claude,
+                TrayProfiles {
+                    items: self
+                        .database
+                        .claude_profiles()?
+                        .into_iter()
+                        .map(|profile| TrayProfile {
+                            id: profile.id,
+                            name: profile.name,
+                        })
+                        .collect(),
+                    active: self.database.active_claude_profile()?,
+                },
+            ),
+            (
+                sync::ClientId::ClaudeDesktop,
+                TrayProfiles {
+                    items: self
+                        .database
+                        .claude_desktop_profiles()?
+                        .into_iter()
+                        .map(|profile| TrayProfile {
+                            id: profile.id,
+                            name: profile.name,
+                        })
+                        .collect(),
+                    active: self.database.active_claude_desktop_profile()?,
+                },
+            ),
+        ])
+    }
+
     pub fn get_state(&self) -> AppResult<AppState> {
         // 被动回写统一走时机层（StateRefresh 覆盖启动预发/窗口激活/页内刷新）；
         // 已解析的 live 文档直接复用，不在启动路径二次读盘；
@@ -106,13 +181,7 @@ impl AppContext {
         let profiles = self.database.codex_profiles()?;
         // 激活状态只来自手动应用（显式状态或应用事件），不做 live 配置推断，
         // 避免“添加供应商”被误判成“正在使用”。
-        let active_codex_profile_id = match self.active_profile_state()? {
-            Some(id) if profiles.iter().any(|profile| profile.id == id) => Some(id),
-            _ => match self.database.codex_latest_applied_profile()? {
-                Some(id) if profiles.iter().any(|profile| profile.id == id) => Some(id),
-                _ => None,
-            },
-        };
+        let active_codex_profile_id = self.active_codex_profile(&profiles)?;
         let live_payload = live
             .as_ref()
             .and_then(|document| codex_config::capture_from_document(document).ok());

@@ -62,7 +62,7 @@ describe("AppShell 布局", () => {
     expect(source).toContain("if (target !== view) setView(target);");
     expect(source).toContain("setPopRequest((current) => ({ view: target, epoch: (current?.epoch ?? 0) + 1 }))");
     // 托盘与编辑页的程序化跳转不参与弹回
-    expect(source).toContain('openSettings={() => setView("settings")}');
+    expect(source).toMatch(/const openTrayPage =[^}]+startupViewApplied.current = true;[^}]+setView\(page\);/);
     expect(source).toContain('onManageChatgptAccounts={() => setView("accounts")}');
     // 有整页子级的五个视图都接了 popEpoch；effect 体逐字锁定：只清子页状态、带零反应守卫、无刷新调用
     const popEffects: [string, string][] = [
@@ -160,8 +160,11 @@ describe("AppShell 布局", () => {
   });
 
   it("托盘账号项恢复窗口后打开账号页", () => {
-    expect(source).toContain('listen("tray-open-accounts", () => latest.current.openAccounts())');
-    expect(source).toContain('openAccounts={() => setView("accounts")}');
+    const listener = source.indexOf('"tray-open-page"');
+    const ready = source.indexOf("await api.mainWindowReady()");
+    expect(listener).toBeGreaterThan(-1);
+    expect(ready).toBeGreaterThan(listener);
+    expect(source).toContain('if (trayPage === "settings" || trayPage === "accounts") openTrayPage(trayPage);');
   });
 
   it("冷启动窗口一路透传到供应商卡：余额刷新只在进程启动期间延后", () => {

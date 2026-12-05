@@ -1291,49 +1291,16 @@ pub fn parse_mcp_fragment(toml: String) -> AppResult<McpServerSpec> {
     codex_config::parse_mcp_fragment(&toml)
 }
 
-/// 前端已加载的应用状态直接更新托盘；不在原生启动路径额外读取供应商。
 #[tauri::command]
-pub fn set_tray_menu(
-    app: AppHandle,
-    state: State<'_, AppContext>,
-    language: String,
-    profiles: Vec<crate::TrayProfile>,
-    active_profile_id: Option<String>,
-    active_claude_profile_id: Option<String>,
-    active_claude_desktop_profile_id: Option<String>,
-) -> AppResult<()> {
-    let claude_profiles = state
-        .claude_list()?
-        .into_iter()
-        .map(|profile| crate::TrayProfile {
-            id: profile.id,
-            name: profile.name,
-        })
-        .collect::<Vec<_>>();
-    let claude_desktop_profiles = state
-        .claude_desktop_list()?
-        .into_iter()
-        .map(|profile| crate::TrayProfile {
-            id: profile.id,
-            name: profile.name,
-        })
-        .collect::<Vec<_>>();
-    let menu = crate::tray_menu(
-        &app,
-        &language,
-        &profiles,
-        active_profile_id.as_deref(),
-        &claude_profiles,
-        active_claude_profile_id.as_deref(),
-        &claude_desktop_profiles,
-        active_claude_desktop_profile_id.as_deref(),
-    )
-    .map_err(|error| app_err!("更新托盘菜单失败: {error}"))?;
-    app.tray_by_id("main")
-        .ok_or_else(|| app_err!("找不到系统托盘"))?
-        .set_menu(Some(menu))
-        .map_err(|error| app_err!("更新托盘菜单失败: {error}"))?;
-    Ok(())
+pub async fn set_tray_menu(app: AppHandle, language: String) -> AppResult<()> {
+    tauri::async_runtime::spawn_blocking(move || crate::tray::refresh(&app, Some(language)))
+        .await
+        .map_err(|error| app_err!("更新托盘菜单任务失败: {error}"))?
+}
+
+#[tauri::command]
+pub fn main_window_ready(app: AppHandle) -> Option<crate::main_window::Destination> {
+    crate::main_window::ready(&app)
 }
 
 #[tauri::command]
