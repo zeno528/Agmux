@@ -17,7 +17,6 @@ import { AppSwitch } from "../../components/AppSwitch";
 import { useFixedMenuPosition } from "../../components/useFixedMenuPosition";
 import { updateFailureMessage } from "../updates/updateText";
 import { useAppUpdate, releaseNotesUrl } from "../updates/AppUpdateProvider";
-import { UpdateNotesDialog } from "../updates/UpdateNotesDialog";
 import type { DatabaseBackupInfo, PathInfo, Settings } from "../../types";
 import version from "../../../VERSION?raw";
 
@@ -447,19 +446,14 @@ export function SettingsAbout() {
   const { t } = useTranslation("settings");
   // 更新失败提示的文案归 updates 命名空间，故另取一个对应的 t
   const { t: tUpdate } = useTranslation("updates");
-  const { update, checking, installing, check } = useAppUpdate();
-  // 与状态栏悬浮卡片一致：升级走确认式弹窗，先看更新日志再安装
-  const [confirming, setConfirming] = useState(false);
+  const { update, checking, installing, check, openNotes } = useAppUpdate();
   const openRepository = () => void api.openUrl("https://github.com/zeno528/Agmux").catch((error) => feedback.error(String(error)));
-  // 检查只负责发现并展示版本号，升级必须由用户点击「立即重启更新」触发
+  // 手动检查发现新版时打开确认框，由用户决定何时安装。
   const checkUpdate = async () => {
     try {
       const found = await check();
-      if (found) {
-        setConfirming(true);
-      } else {
-        feedback.success(t("about.upToDate"));
-      }
+      if (found) openNotes();
+      else if (found === null) feedback.success(t("about.upToDate"));
     } catch (error) {
       feedback.error(updateFailureMessage(error, tUpdate));
     }
@@ -481,7 +475,7 @@ export function SettingsAbout() {
           </div>
           <div className="settings-about__actions flex flex-wrap items-center gap-[var(--gap-actions)]">
             {update ? (
-              <button type="button" className="apple-action-button app-button--primary" disabled={installing} onClick={() => setConfirming(true)}>
+              <button type="button" className="apple-action-button app-button--primary" disabled={installing} onClick={openNotes}>
                 {installing ? <LoaderCircle className="h-4 w-4 animate-spin" strokeWidth={2} aria-hidden="true" /> : <Download className="h-4 w-4" strokeWidth={2} aria-hidden="true" />}
                 {installing ? t("about.installing") : t("about.updateTo")} v{update.version}
               </button>
@@ -507,7 +501,6 @@ export function SettingsAbout() {
           onClick={() => void api.openUrl(releaseNotesUrl(update?.version ?? version.trim())).catch((error) => feedback.error(String(error)))}
         />
       </div>
-      <UpdateNotesDialog open={confirming} onOpenChange={setConfirming} />
     </div>
   );
 }

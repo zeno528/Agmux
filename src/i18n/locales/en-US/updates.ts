@@ -1,9 +1,13 @@
 /** App update strings (status-bar notice, upgrade flow). */
 export default {
   notice: {
-    title: "Update available",
+    title: "Agmux v{{version}} is available",
     available: "Update",
-    updateNow: "Restart to update",
+    heading: "Agmux Update Available",
+    currentVersion: "Current version v{{version}}",
+    newVersion: "New version v{{version}}",
+    releaseNotes: "What's changed",
+    updateNow: "Update and Restart",
     later: "Later",
     installing: "Downloading…",
     noNotes: "No release notes for this version",

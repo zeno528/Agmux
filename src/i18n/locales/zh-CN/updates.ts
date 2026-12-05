@@ -1,9 +1,13 @@
 /** 应用更新相关文案（状态栏提示、升级流程）。 */
 export default {
   notice: {
-    title: "有可用更新",
+    title: "Agmux v{{version}} 可用",
     available: "有可用更新",
-    updateNow: "立即重启更新",
+    heading: "Agmux 有新版本",
+    currentVersion: "当前版本 v{{version}}",
+    newVersion: "新版 v{{version}}",
+    releaseNotes: "这版有哪些变化",
+    updateNow: "更新并重启",
     later: "稍后",
     installing: "下载安装中…",
     noNotes: "本次更新暂无日志",

@@ -1,39 +1,42 @@
 import { lazy, Suspense } from "react";
 import { useTranslation } from "react-i18next";
-import { LoaderCircle } from "lucide-react";
+import { ArrowRight, History } from "lucide-react";
 import { AppDialog } from "../../components/AppDialog";
-import { HeroDoodles } from "../../components/HeroDoodles";
-import { useAppUpdate } from "./AppUpdateProvider";
+import { LoadingSpinner } from "../../components/LoadingSpinner";
+import type { AppUpdate } from "./appUpdate";
+import version from "../../../VERSION?raw";
 
 // 与 SkillsView 一致：markdown 渲染懒加载，不进主 bundle
-const loadMarkdownPreview = () => import("react-markdown");
-const MarkdownPreview = lazy(loadMarkdownPreview);
-
-/** 更新检查发现日志后预热渲染模块；失败不影响更新检查，弹窗打开时仍会按原逻辑重试。 */
-export function preloadUpdateNotesRenderer() {
-  void loadMarkdownPreview().catch(() => undefined);
-}
+const MarkdownPreview = lazy(() => import("react-markdown"));
 
 interface UpdateNotesDialogProps {
+  update: AppUpdate;
+  installing: boolean;
+  install: () => Promise<void>;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
 
 /** 确认式更新弹窗：先展示本次版本更新日志，用户在弹窗内确认后才下载安装。 */
-export function UpdateNotesDialog({ open, onOpenChange }: UpdateNotesDialogProps) {
-  const { update, installing, install } = useAppUpdate();
+export function UpdateNotesDialog({ update, installing, install, open, onOpenChange }: UpdateNotesDialogProps) {
   const { t } = useTranslation("updates");
-  if (!update) return null;
   return (
     <AppDialog
       open={open}
       onOpenChange={onOpenChange}
-      title={`v${update.version}`}
-      hero={
-        <>
-          <HeroDoodles patternId="cg-update-hero-doodles" />
-          <img src="/logo.svg" alt="" className="app-logo h-14 w-14 shrink-0" aria-hidden="true" />
-        </>
+      className="update-dialog"
+      title={
+        <span className="flex items-center gap-[var(--gap-actions)] pe-8">
+          <img src="/logo.svg" alt="" width={48} height={48} className="app-logo shrink-0" />
+          <span className="grid min-w-0 gap-1">
+            {t("notice.heading")}
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-normal">
+              <span className="muted">{t("notice.currentVersion", { version: version.trim() })}</span>
+              <ArrowRight size={12} className="muted shrink-0" aria-hidden="true" />
+              <span className="rounded-full bg-(--selection-bg) px-2 py-0.5 font-semibold">{t("notice.newVersion", { version: update.version })}</span>
+            </span>
+          </span>
+        </span>
       }
       footer={
         <>
@@ -41,17 +44,25 @@ export function UpdateNotesDialog({ open, onOpenChange }: UpdateNotesDialogProps
             {t("notice.later")}
           </button>
           <button type="button" className="apple-action-button app-button--primary" disabled={installing} onClick={() => void install()}>
-            {installing ? <LoaderCircle className="h-4 w-4 animate-spin" strokeWidth={2} aria-hidden="true" /> : null}
+            {installing ? <LoadingSpinner size="md" /> : null}
             {installing ? t("notice.installing") : t("notice.updateNow")}
           </button>
         </>
       }
     >
-      <Suspense fallback={<div className="grid place-items-center py-8"><LoaderCircle className="h-4 w-4 animate-spin text-[var(--text-secondary)]" strokeWidth={2} aria-hidden="true" /></div>}>
-        <div className="skill-markdown-preview">
-          {update.notes ? <MarkdownPreview>{update.notes}</MarkdownPreview> : <p className="muted">{t("notice.noNotes")}</p>}
-        </div>
-      </Suspense>
+      <div className="update-dialog__notes">
+        <h3 id="update-release-notes" className="flex items-center gap-2 text-base font-semibold leading-tight">
+          <History size={16} className="muted shrink-0" aria-hidden="true" />
+          {t("notice.releaseNotes")}
+        </h3>
+        {update.notes ? (
+          <section className="skill-markdown-preview h-[min(18rem,42vh)]" tabIndex={0} aria-labelledby="update-release-notes">
+            <Suspense fallback={<div className="grid h-full place-items-center muted" role="status" aria-label={t("loading", { ns: "common" })}><LoadingSpinner size="md" /></div>}>
+              <MarkdownPreview>{update.notes}</MarkdownPreview>
+            </Suspense>
+          </section>
+        ) : <p className="muted">{t("notice.noNotes")}</p>}
+      </div>
     </AppDialog>
   );
 }

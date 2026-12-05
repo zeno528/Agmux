@@ -180,8 +180,9 @@ describe("AppShell 布局", () => {
     expect(source).toContain("const [startupReady, setStartupReady] = useState(false);");
     expect(source).toContain("setStartupReady(true);");
     const updater = source.match(/<AppUpdateProvider\b[^>]*>/)?.[0] ?? "";
-    expect(updater).toContain("enabled={Boolean(state?.settings.auto_check_update) && startupReady}");
+    expect(updater).toContain("enabled={Boolean(state?.settings.auto_check_update)}");
     expect(updater).toContain("ready={startupReady}");
+    expect(source).toMatch(/if \(!startupReady\) return;\s+return armCliUpdateTicker\(\);/);
     expect(updater).toContain("proxyMode={state?.settings.proxy_mode}");
     expect(updater).toContain("proxyUrl={state?.settings.proxy_url}");
     expect(startup.indexOf("setStartupReady(true);")).toBeGreaterThan(startup.indexOf("await appWindow?.show();"));

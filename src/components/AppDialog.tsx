@@ -8,8 +8,6 @@ interface AppDialogProps {
   onOpenChange?: (open: boolean) => void;
   trigger?: ReactElement;
   title: ReactNode;
-  /** 品牌渐变头部里标题左侧的内容（通常是一个图标方块）；提供后弹窗切换为 hero 变体 */
-  hero?: ReactNode;
   description?: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
@@ -17,7 +15,7 @@ interface AppDialogProps {
   className?: string;
 }
 
-export function AppDialog({ open, onOpenChange, trigger, title, hero, description, children, footer, initialFocusRef, className = "" }: AppDialogProps) {
+export function AppDialog({ open, onOpenChange, trigger, title, description, children, footer, initialFocusRef, className = "" }: AppDialogProps) {
   const { t } = useTranslation();
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -25,7 +23,7 @@ export function AppDialog({ open, onOpenChange, trigger, title, hero, descriptio
       <Dialog.Portal>
         <Dialog.Overlay className="app-dialog-overlay" />
         <Dialog.Content
-          className={`app-dialog-panel app-dialog-content ${hero ? "app-dialog-content--hero" : ""} ${className}`}
+          className={`app-dialog-panel app-dialog-content ${className}`}
           {...(!description ? { "aria-describedby": undefined } : {})}
           onOpenAutoFocus={(event) => {
             const focusTarget = initialFocusRef?.current;
@@ -39,14 +37,7 @@ export function AppDialog({ open, onOpenChange, trigger, title, hero, descriptio
             (document.activeElement as HTMLElement | null)?.blur();
           }}
         >
-          {hero ? (
-            <div className="app-dialog-hero">
-              {hero}
-              <Dialog.Title className="app-dialog-title">{title}</Dialog.Title>
-            </div>
-          ) : (
-            <Dialog.Title className="app-dialog-title">{title}</Dialog.Title>
-          )}
+          <Dialog.Title className="app-dialog-title">{title}</Dialog.Title>
           {description ? <Dialog.Description className="app-dialog-description">{description}</Dialog.Description> : null}
           <div className="app-dialog-body">{children}</div>
           {footer ? <div className="app-dialog-actions">{footer}</div> : null}

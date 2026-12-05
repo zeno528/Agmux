@@ -8,7 +8,7 @@ import { AppUpdateProvider, releaseNotesUrl, UpdateNotice } from "./AppUpdatePro
 
 const providerSource = readFileSync(new URL("./AppUpdateProvider.tsx", import.meta.url), "utf8");
 const dialogSource = readFileSync(new URL("./UpdateNotesDialog.tsx", import.meta.url), "utf8");
-const styles = readFileSync(new URL("../../style.css", import.meta.url), "utf8");
+const settingsSource = readFileSync(new URL("../settings/SettingsSections.tsx", import.meta.url), "utf8");
 
 const render = (enabled: boolean) => renderToStaticMarkup(
   <FeedbackProvider>
@@ -31,39 +31,20 @@ describe("AppUpdateProvider", () => {
     expect(providerSource).toContain("autoCheckedRef.current = true");
   });
 
-  it("升级走确认式弹窗：入口只负责打开弹窗，安装在弹窗内确认后触发，失败走 toast", () => {
-    // 悬浮卡片不再直接安装，只打开更新日志弹窗
+  it("两个更新入口共用确认弹窗，只有确认动作触发安装", () => {
     expect(providerSource).not.toContain("void install()");
-    expect(providerSource).toContain("setConfirming(true)");
-    expect(providerSource).toContain("<UpdateNotesDialog");
-    // 弹窗：日志 markdown 渲染、无日志兜底、「稍后 / 立即重启更新」双按钮
-    expect(dialogSource).toContain("skill-markdown-preview");
-    expect(dialogSource).toContain("<MarkdownPreview>{update.notes}</MarkdownPreview>");
-    expect(dialogSource).toContain('t("notice.later")');
-    expect(dialogSource).toContain("onOpenChange(false)");
-    expect(dialogSource).toContain('t("notice.updateNow")');
-    // 品牌渐变头部：项目 logo + 版本标题（hero 变体由 AppDialog 承载）
-    expect(dialogSource).toContain('src="/logo.svg"');
-    expect(styles).toContain(".app-dialog-content--hero .app-dialog-title {\n  font-size: 21px;\n  font-weight: 550;\n  letter-spacing: -0.2px;\n  line-height: 1;\n  color: #ffffff;");
-    // Logo 源图在深浅背景上都可读，无需 CSS 滤镜补偿
-    expect(styles).not.toContain(".app-logo {\n  filter:");
-    expect(styles).not.toContain(":root.dark .app-logo");
-    // 头部装饰涂鸦平铺：hero 内含白描边图案层（纯装饰，aria-hidden），logo/标题抬升其上
-    expect(dialogSource).toContain("<HeroDoodles");
-    expect(styles).toContain(".hero-doodles {");
-    expect(styles).toContain(".app-dialog-hero .app-logo,\n.app-dialog-content--hero .app-dialog-title {\n  position: relative;");
-    expect(dialogSource).toContain('t("notice.noNotes")');
+    expect(providerSource.match(/<UpdateNotesDialog\b/g)).toHaveLength(1);
+    expect(providerSource).toContain("onClick={openNotes}");
+    expect(settingsSource).toContain("onClick={openNotes}");
+    expect(settingsSource).not.toContain("<UpdateNotesDialog");
     expect(dialogSource).toContain("void install()");
-    expect(dialogSource).toContain('t("notice.updateNow")');
-    expect(dialogSource).not.toContain("downloadAndInstall");
-    // 安装失败 toast 的契约仍在 provider 的 install 回调里
     expect(providerSource).toContain("feedback.error(updateFailureMessage(error, t))");
   });
 
-  it("发现有日志的更新后预热 Markdown 渲染模块，不增加更新日志网络请求", () => {
-    expect(providerSource).toContain("if (found?.notes) preloadUpdateNotesRenderer();");
-    expect(dialogSource).toContain("export function preloadUpdateNotesRenderer()");
-    expect(dialogSource).toContain("loadMarkdownPreview().catch(() => undefined)");
+  it("检查模块与日志渲染按需加载，日志直接使用检查响应", () => {
+    expect(providerSource).toContain('import("./appUpdate")');
+    expect(dialogSource).toContain('lazy(() => import("react-markdown"))');
+    expect(dialogSource).toContain("<MarkdownPreview>{update.notes}</MarkdownPreview>");
     expect(dialogSource).not.toContain("fetch(");
   });
 
@@ -74,7 +55,6 @@ describe("AppUpdateProvider", () => {
   });
 
   it("GitHub 入口只在设置-关于页，弹窗内不再有更新日志按钮，悬浮卡片已移除", () => {
-    const settingsSource = readFileSync(new URL("../settings/SettingsSections.tsx", import.meta.url), "utf8");
     expect(settingsSource).toContain("releaseNotesUrl(");
     expect(dialogSource).not.toContain("releaseNotesUrl");
     expect(providerSource).not.toContain("update-notice-popover");
@@ -91,7 +71,7 @@ describe("AppUpdateProvider", () => {
     expect(providerSource).not.toContain("pinned");
     expect(providerSource).not.toContain("installingHere");
     expect(providerSource).toContain("const [confirming, setConfirming] = useState(false);");
-    expect(providerSource).toContain("onClick={() => setConfirming(true)}");
+    expect(providerSource).toContain("onClick={openNotes}");
     // 弹窗只允许点击触发；onMouseEnter 仅用于侧栏折叠态的飞出气泡 arm，不得承担开弹窗
     expect(providerSource).not.toContain("onMouseEnter={() => setConfirming");
     expect(providerSource).toContain('aria-haspopup="dialog"');
@@ -102,7 +82,7 @@ describe("AppUpdateProvider", () => {
     expect(providerSource).not.toContain("noticeRef");
     expect(providerSource).toContain("onOpenChange={setConfirming}");
     // 更新消失（重查无新版）时收起弹窗，避免下次出现更新时误弹
-    expect(providerSource).toContain("if (!update) setConfirming(false);");
+    expect(providerSource).toContain("if (!found) setConfirming(false);");
   });
 
   it("更新入口固定在侧栏底部，供应商页头展示产品标识", () => {

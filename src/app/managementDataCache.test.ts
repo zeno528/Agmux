@@ -153,6 +153,36 @@ describe("managementDataCache", () => {
     expect(cache.getCachedProxyStatus()).toEqual({ proxy: null, tunnels: ["Clash"], error: false });
   });
 
+  it("CLI 首轮在 1 秒后检查两端，取消调度会清理定时器", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", globalThis);
+    const status = { installation: "native", version: "1.0.0" };
+    const update = { status, latest_version: "2.0.0", channel: "latest", available: true };
+    codexGetCliStatus.mockResolvedValue(status);
+    claudeGetCliStatus.mockResolvedValue(status);
+    codexCheckCliUpdate.mockResolvedValue(update);
+    claudeCheckCliUpdate.mockResolvedValue(update);
+    const cache = await import("./managementDataCache");
+
+    const cancelFirstSchedule = cache.armCliUpdateTicker();
+    cancelFirstSchedule();
+    const stop = cache.armCliUpdateTicker();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(codexGetCliStatus).not.toHaveBeenCalled();
+    expect(claudeGetCliStatus).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(codexGetCliStatus).toHaveBeenCalledOnce();
+    expect(claudeGetCliStatus).toHaveBeenCalledOnce();
+    expect(codexCheckCliUpdate).toHaveBeenCalledOnce();
+    expect(claudeCheckCliUpdate).toHaveBeenCalledOnce();
+    expect(cache.getCachedCliUpdate("codex")?.latest_version).toBe("2.0.0");
+    expect(cache.getCachedCliUpdate("claude")?.latest_version).toBe("2.0.0");
+
+    stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("CLI 更新提示跨重启保留，冷却只在本次运行生效，静默失败保留旧结果", async () => {
     claudeCheckCliUpdate.mockResolvedValueOnce({ status: {}, latest_version: "2.0.0", channel: "latest", available: true });
     const cache = await import("./managementDataCache");

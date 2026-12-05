@@ -71,7 +71,7 @@
   /* 操作按钮（药丸）之间的统一间距：弹窗底部与编辑页操作栏共用 */
   --gap-actions: 0.75rem;
   --switch-rail-width-md: 40px;
-  /* 弹窗内容/操作区到弹窗底边的统一留白（标准弹窗、hero 弹窗操作区、oauth 弹窗共用） */
+  /* 弹窗内容/操作区到弹窗底边的统一留白。 */
   --dialog-pad-bottom: 1.5rem;
   /* 全局控件与窗口几何：页面、编辑页和侧边栏只从这里取尺寸 */
   --font-size-base: 0.875rem;
@@ -2696,16 +2696,32 @@ button:focus-visible {
   margin-top: 0;
 }
 
-/* 带底部按钮的弹窗只给独立滚动区渐隐，按钮与静态正文保持完整。 */
-.app-dialog-content--hero .app-dialog-body:has(+ .app-dialog-actions),
-.app-dialog-body:has(+ .app-dialog-actions) .skill-markdown-preview.overflow-auto {
-  --dialog-scroll-mask: linear-gradient(black calc(100% - var(--toolbar-scroll-fade)), transparent);
-  -webkit-mask-image: var(--dialog-scroll-mask);
-  mask-image: var(--dialog-scroll-mask);
+.app-dialog-content.update-dialog {
+  width: min(clamp(520px, 54vw, 600px), calc(100vw - 2rem));
 }
 
-.app-dialog-body:has(+ .app-dialog-actions) .skill-markdown-preview.overflow-auto {
+.update-dialog__notes {
+  display: grid;
+  gap: var(--gap-actions);
+  padding: var(--gap-actions) var(--gap-section);
+  border: 1px solid var(--panel-divider);
+  border-radius: var(--radius-control);
+  background: var(--main-surface-bg);
+}
+
+.update-dialog__notes .skill-markdown-preview :is(h1, h2, h3) {
+  font-size: var(--font-size-base);
+}
+
+.update-dialog .app-dialog-actions { padding-top: 0.25rem; }
+
+/* 带底部按钮的弹窗只给独立滚动区渐隐，按钮与静态正文保持完整。 */
+.app-dialog-body:has(+ .app-dialog-actions) .skill-markdown-preview {
+  --dialog-scroll-mask: linear-gradient(black calc(100% - var(--toolbar-scroll-fade)), transparent);
+  overflow-y: auto;
   padding-bottom: var(--toolbar-scroll-fade);
+  -webkit-mask-image: var(--dialog-scroll-mask);
+  mask-image: var(--dialog-scroll-mask);
 }
 
 .app-dialog-close {
@@ -2723,110 +2739,6 @@ button:focus-visible {
 .app-dialog-close:hover {
   background: var(--hover-bg);
   color: inherit;
-}
-
-/* 品牌头部弹窗变体（hero 插槽）：大面积渐变 banner 固定在顶（参考 ChatGPT 官网更新弹窗，
-   约占弹窗 1/3 高度），正文在限高区内滚动（走全局滚动条）。
-   宽高跟随窗口且保持稳定比例，不随内容长度变化 */
-.app-dialog-content--hero {
-  width: min(32rem, calc(100vw - 3rem));
-  height: min(33rem, calc(100vh - 3rem));
-  padding: 0;
-  gap: 0;
-  overflow: hidden;
-  /* 描边随内容亮度分段：深紫头部一段用亮线勾边（对比不依赖虚化底色，深浅色通用），
-     往下渐隐回落到主题 ring 色。手法 = 透明 border + padding-box/border-box 双层背景（渐变描边标准解法） */
-  border: 1px solid transparent;
-  background:
-    linear-gradient(var(--panel-bg), var(--panel-bg)) padding-box,
-    linear-gradient(180deg, rgb(255 255 255 / 0.28) 0%, rgb(255 255 255 / 0.16) 30%, var(--panel-ring) 44%) border-box;
-  box-shadow: 0 22px 70px rgb(0 0 0 / 0.22);
-}
-
-.app-dialog-hero {
-  position: relative;
-  display: flex;
-  flex-shrink: 0;
-  height: 32%;
-  min-height: 7.5rem;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 9px;
-  /* 升级弹窗专用渐变：新 logo 图标底紫渐变的满铺放大（电紫深空），底部淡紫光晕托住 logo，
-     白色手绘涂鸦在深底上更清晰；深底白字，深浅主题保持同一配色。demo：work/update-hero-gradient-demo.html 方案 B */
-  background:
-    radial-gradient(85% 115% at 50% 120%, rgb(197 130 252 / 0.38), transparent 62%),
-    linear-gradient(120deg, #1c0cba 0%, #4520e6 46%, #7a3cf4 80%, #a468fb 100%);
-}
-
-/* 头部装饰涂鸦平铺（关于页头部、升级弹窗头部）：白描边手绘图案铺满宿主，opacity 低速纹理，
-   单色白在深浅主题的渐变底上都作装饰；demo 源：work/update-hero-doodle-demo.html */
-.hero-doodles {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0.3;
-  pointer-events: none;
-}
-
-.hero-doodles .di {
-  fill: none;
-  stroke: #fff;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.hero-doodles .db,
-.hero-doodles .dp,
-.hero-doodles .dnf {
-  fill: #fff;
-  stroke: none;
-}
-
-.hero-doodles .dn {
-  fill: none;
-  stroke: #fff;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-}
-
-/* 涂鸦层为定位元素会盖住静态兄弟，logo 与标题抬升到其上（关闭按钮本身 absolute 且在 DOM 靠后）。 */
-.app-dialog-hero .app-logo,
-.app-dialog-content--hero .app-dialog-title {
-  position: relative;
-}
-
-/* 深紫 hero 在深浅主题中都使用固定白字。 */
-.app-dialog-content--hero .app-dialog-title {
-  font-size: 21px;
-  font-weight: 550;
-  letter-spacing: -0.2px;
-  line-height: 1;
-  color: #ffffff;
-}
-
-.app-dialog-content--hero .app-dialog-close {
-  color: #ffffff;
-}
-
-.app-dialog-content--hero .app-dialog-close:hover {
-  background: color-mix(in srgb, currentColor 10%, transparent);
-}
-
-.app-dialog-content--hero .app-dialog-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: var(--gap-card) var(--gap-card-inline);
-}
-
-.app-dialog-content--hero .app-dialog-actions {
-  flex-shrink: 0;
-  justify-content: center;
-  padding: 1rem var(--gap-card-inline) var(--dialog-pad-bottom);
 }
 
 /* ChatGPT 添加账号弹窗（卡片式 OAuth 登录，视觉源：work/demo1.html 一比一复刻）。

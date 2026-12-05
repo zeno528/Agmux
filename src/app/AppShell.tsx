@@ -424,12 +424,10 @@ export default function AppShell() {
     return () => window.clearTimeout(timer);
   }, [startupReady]);
 
-  // CLI 更新胶囊的全局检查时机（首帧后 5 秒首轮 + 每小时懒 tick，6h 冷却闸在
-  // service 内）：覆盖从不进 Agent 工具页、也极少重启的常驻用户。app 层一次
-  // 挂载活整个会话，不绑页面生命周期；失败全部静默，只留后端日志。
+  // 首屏就绪后启动全局 CLI 检查，未打开设置页也能发现更新。
   useEffect(() => {
     if (!startupReady) return;
-    armCliUpdateTicker(5000);
+    return armCliUpdateTicker();
   }, [startupReady]);
 
   useEffect(() => {
@@ -497,7 +495,7 @@ export default function AppShell() {
     <FeedbackProvider>
       <TrayFeedback refresh={refresh} />
       {/* 首次窗口完成显示后才启动静默检查，避免更新链路进入首屏/冷启动关键路径。 */}
-      <AppUpdateProvider enabled={Boolean(state?.settings.auto_check_update) && startupReady} ready={startupReady} proxyMode={state?.settings.proxy_mode} proxyUrl={state?.settings.proxy_url}>
+      <AppUpdateProvider enabled={Boolean(state?.settings.auto_check_update)} ready={startupReady} proxyMode={state?.settings.proxy_mode} proxyUrl={state?.settings.proxy_url}>
       <div className={`flex h-full min-h-0 flex-col ${isMacWindow ? "is-mac" : ""}`}>
         <div className="apple-window-chrome">
           {isMacWindow ? <div className="apple-chrome-inset" data-tauri-drag-region aria-hidden="true" /> : null}
