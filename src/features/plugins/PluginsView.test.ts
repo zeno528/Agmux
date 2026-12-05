@@ -28,7 +28,7 @@ describe("插件搜索", () => {
     const list = vi.spyOn(api, "claudeListPlugins").mockResolvedValue(inventory);
     let marketplace!: ReactElement<Parameters<typeof ClaudePluginMarketplaceView>[0]>;
     function Capture() {
-      const tree = ClaudePluginsView({ activationEpoch: 0, popEpoch: 0, query: "", onHeaderChange: () => undefined });
+      const tree = ClaudePluginsView({ activationEpoch: 0, popEpoch: 0, query: "", search: null, onHeaderChange: () => undefined });
       const dialog = Children.toArray(tree.props.children).find((child) => isValidElement(child) && child.type === AppDialog) as ReactElement<{ children: ReactNode }>;
       marketplace = dialog.props.children as typeof marketplace;
       return null;
@@ -46,7 +46,7 @@ describe("插件搜索", () => {
     const inventory = await webInvoke<ClaudePluginInventory>("claude_list_plugins", { includeAvailable: true });
     setClaudePluginsCache({ ...inventory, available: [] });
     const html = renderToStaticMarkup(createElement(FeedbackProvider, null,
-      createElement(ClaudePluginsView, { activationEpoch: 0, popEpoch: 0, query: "", onHeaderChange: () => undefined }),
+      createElement(ClaudePluginsView, { activationEpoch: 0, popEpoch: 0, query: "", search: null, onHeaderChange: () => undefined }),
     ));
     expect(html).toContain('aria-busy="true"');
     expect(html).not.toContain("还没有添加插件市场");
@@ -64,7 +64,7 @@ describe("插件搜索", () => {
       ],
     });
     const html = renderToStaticMarkup(createElement(FeedbackProvider, null,
-      createElement(ClaudePluginsView, { activationEpoch: 0, popEpoch: 0, query: "  NEEDLE ", onHeaderChange: () => undefined }),
+      createElement(ClaudePluginsView, { activationEpoch: 0, popEpoch: 0, query: "  NEEDLE ", search: null, onHeaderChange: () => undefined }),
     ));
     expect(html).toContain(">needle</span>");
     expect(html).toContain(">needle-catalog</span>");
@@ -108,10 +108,7 @@ it("切换插件引擎时保留滑块并重置正文滚动", async () => {
   function Capture() {
     const tree = PluginsView({ state, activationEpoch: 0, popEpoch: 0 });
     const header = Children.toArray(tree.props.children)[0] as ReactElement<{ children: ReactNode }>;
-    const headerChildren = Children.toArray(header.props.children);
-    const toolbar = headerChildren[headerChildren.length - 1] as ReactElement<{ children: ReactNode }>;
-    const toolbarChildren = Children.toArray(toolbar.props.children);
-    const control = toolbarChildren.find((child) => isValidElement(child) && child.type === ClientTargetSwitch) as typeof frames[number];
+    const control = Children.toArray(header.props.children).find((child) => isValidElement(child) && child.type === ClientTargetSwitch) as typeof frames[number];
     frames.push(control);
     const content = Children.toArray(tree.props.children)[1] as ReactElement<{ children: ReactNode }>;
     panels.push(Children.toArray(content.props.children).filter((child) => isValidElement(child) && child.type === Activity) as typeof panels[number]);

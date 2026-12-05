@@ -40,7 +40,7 @@ it("插件清单和目录的相同错误只显示一次，不同错误仍保留"
   const state = await webInvoke<AppState>("get_state");
   for (const catalogError of ["runtime missing", "catalog unavailable"]) {
     ui.errors = ["runtime missing", "", catalogError];
-    const html = renderToStaticMarkup(<CodexPluginsView state={state} activationEpoch={0} popEpoch={0} query="" onHeaderChange={() => undefined} />);
+    const html = renderToStaticMarkup(<CodexPluginsView state={state} activationEpoch={0} popEpoch={0} query="" search={null} onHeaderChange={() => undefined} />);
     expect(html.match(/runtime missing/g)).toHaveLength(1);
     if (catalogError !== "runtime missing") expect(html).toContain(catalogError);
   }
@@ -52,7 +52,7 @@ it("Codex 首次读取插件时显示加载反馈", async () => {
   setCachedPlugins(await webInvoke<PluginSummary[]>("list_plugins"));
   vi.mocked(getCachedPluginCatalog).mockReturnValue(null);
   try {
-    const html = renderToStaticMarkup(<CodexPluginsView state={state} activationEpoch={0} popEpoch={0} query="" onHeaderChange={() => undefined} />);
+    const html = renderToStaticMarkup(<CodexPluginsView state={state} activationEpoch={0} popEpoch={0} query="" search={null} onHeaderChange={() => undefined} />);
     expect(html).toContain('aria-busy="true"');
     expect(html).not.toContain("没有匹配的插件");
   } finally { vi.mocked(getCachedPluginCatalog).mockReturnValue([]); }
@@ -70,7 +70,7 @@ it("已安装的禁用插件仍显示，运行时条目隐藏，应用入口保�
     version: null, auth_policy: "ON_USE", source: null, display_name: null, description: null,
   }]);
   function Capture() {
-    const tree = CodexPluginsView({ state, activationEpoch: 0, popEpoch: 0, query: "", onHeaderChange: () => undefined });
+    const tree = CodexPluginsView({ state, activationEpoch: 0, popEpoch: 0, query: "", search: null, onHeaderChange: () => undefined });
     expect(pluginCards(tree).map((card) => card.props.name)).toEqual(["Sample"]);
     const html = renderToStaticMarkup(tree);
     expect(html).toContain('aria-checked="false"');
@@ -90,7 +90,7 @@ it("刷新市场成功后重新读取已安装插件，失败时不报告成功"
   const refresh = vi.spyOn(api, "refreshPluginMarketplace").mockResolvedValue(undefined);
   let click!: () => void;
   function Capture() {
-    const tree = CodexPluginsView({ state, activationEpoch: 0, popEpoch: 0, query: "", onHeaderChange: () => undefined });
+    const tree = CodexPluginsView({ state, activationEpoch: 0, popEpoch: 0, query: "", search: null, onHeaderChange: () => undefined });
     function visit(node: ReactNode) {
       Children.forEach(node, (child) => {
         if (!isValidElement(child)) return;
@@ -149,7 +149,7 @@ it("插件同页展示，搜索和安装使用第三方市场身份", async () =
   let query = "";
   let cards: ReturnType<typeof pluginCards> = [];
   function Capture() {
-    cards = pluginCards(CodexPluginsView({ state, activationEpoch: 0, popEpoch: 0, query, onHeaderChange: () => undefined }));
+    cards = pluginCards(CodexPluginsView({ state, activationEpoch: 0, popEpoch: 0, query, search: null, onHeaderChange: () => undefined }));
     return null;
   }
   try {
@@ -190,7 +190,7 @@ it("Codex 开关等待真实结果后更新卡片和缓存，失败时保留原�
     new Promise((resolve) => { complete = resolve; }));
   let control!: ReactElement<Parameters<typeof AppSwitch>[0]>;
   function Capture() {
-    const tree = CodexPluginsView({ state, activationEpoch: 0, popEpoch: 0, query: "", onHeaderChange: () => undefined });
+    const tree = CodexPluginsView({ state, activationEpoch: 0, popEpoch: 0, query: "", search: null, onHeaderChange: () => undefined });
     control = pluginCards(tree).find((card) => card.props.name === "Memory Bank")!.props.action as typeof control;
     expect(control.type).toBe(AppSwitch);
     return null;
@@ -226,7 +226,7 @@ it("同名插件的更新按钮只出现在有更新的市场卡片上", async (
   const upgrade = vi.spyOn(api, "upgradeMarketplacePlugin").mockResolvedValue(undefined);
   let click!: () => void;
   function Capture() {
-    const cards = pluginCards(CodexPluginsView({ state, activationEpoch: 0, popEpoch: 0, query: "", onHeaderChange: () => undefined }));
+    const cards = pluginCards(CodexPluginsView({ state, activationEpoch: 0, popEpoch: 0, query: "", search: null, onHeaderChange: () => undefined }));
     const updated = cards.find((card) => card.props.source === "@fixture")!;
     expect(renderToStaticMarkup(cards.find((card) => card !== updated)!.props.foot)).not.toContain("升级到 v2.0.0");
     const foot = updated.props.foot as ReactElement<{ children: ReactNode }>;
@@ -257,7 +257,7 @@ it("远程插件只显示真实启停状态，可卸载性由能力决定", asyn
   feedback.confirm.mockResolvedValue(true);
   let remove!: () => void;
   function Capture() {
-    const tree = CodexPluginsView({ state, activationEpoch: 0, popEpoch: 0, query: "", onHeaderChange: () => undefined });
+    const tree = CodexPluginsView({ state, activationEpoch: 0, popEpoch: 0, query: "", search: null, onHeaderChange: () => undefined });
     const cards = pluginCards(tree);
     const card = cards.find((item) => item.props.name === "Remote")!;
     expect((card.props.action as ReactElement).type).not.toBe(AppSwitch);

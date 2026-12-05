@@ -37,7 +37,7 @@ function elements(node: ReactNode): ReactElement<Record<string, unknown>>[] {
 function render() {
   hooks.index = 0;
   hooks.effects.length = 0;
-  const tree = ClaudePluginsView({ activationEpoch: 0, popEpoch: 0, query: "", onHeaderChange: () => undefined });
+  const tree = ClaudePluginsView({ activationEpoch: 0, popEpoch: 0, query: "", search: null, onHeaderChange: () => undefined });
   const all = elements(tree);
   const cards = all.filter((element) => element.type === PluginCard);
   return {

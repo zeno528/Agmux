@@ -1,5 +1,5 @@
 import { AppWindow, ArrowUp, Blocks, RefreshCw, Store } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../../api";
 import { useFeedback } from "../../app/Feedback";
@@ -41,12 +41,14 @@ export default function CodexPluginsView({
   activationEpoch,
   popEpoch,
   query,
+  search,
   onHeaderChange,
 }: {
   state: AppState;
   activationEpoch: number;
   popEpoch: number;
   query: string;
+  search: ReactNode;
   onHeaderChange: (header: PluginHeaderState) => void;
 }) {
   const feedback = useFeedback();
@@ -356,6 +358,7 @@ export default function CodexPluginsView({
     return <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="field-label flex items-center gap-2">{t("inventory.apps")} <span className="apple-chip">{appsCount}</span></h2>
+        {search}
         <button type="button" className="apple-action-button apple-action-button--small" onClick={() => setSection("plugins")}>
           {t("nav.backToPlugins")}
         </button>
@@ -384,6 +387,7 @@ export default function CodexPluginsView({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-end gap-2">
+        {search}
         <button type="button" className="apple-action-button apple-action-button--small" onClick={() => setSection("apps")}>
           <AppWindow className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
           {t("inventory.apps")} <span className="muted meta-xs">{appsCount}</span>

@@ -16,35 +16,34 @@ export default function PluginsView({ state, activationEpoch, popEpoch }: { stat
   const [query, setQuery] = useState("");
   const [header, setHeader] = useState<PluginHeaderState | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const search = <PluginSearchInput value={query} onChange={setQuery} className="mr-auto w-56 max-w-full" />;
   return (
     <section className={header?.editing ? "contents" : "apple-scroll-page mx-auto w-full max-w-none"}>
       {!header?.editing ? (
         <header className="apple-page-bar justify-between gap-3">
           {header?.title}
-          <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-3">
-            <PluginSearchInput value={query} onChange={setQuery} className="min-w-0 w-56 shrink!" />
-            <ClientTargetSwitch
-              key="target-switch"
-              value={target}
-              onChange={(next) => {
-                if (next === target) return;
-                if (contentRef.current) contentRef.current.scrollTop = 0;
-                if (next === "claude") setClaudeVisited(true);
-                setTarget(next);
-              }}
-              label={t("target.label")}
-              labels={{ codex: t("target.codex"), claude: t("target.claude") }}
-            />
-          </div>
+          <ClientTargetSwitch
+            key="target-switch"
+            className="ml-auto"
+            value={target}
+            onChange={(next) => {
+              if (next === target) return;
+              if (contentRef.current) contentRef.current.scrollTop = 0;
+              if (next === "claude") setClaudeVisited(true);
+              setTarget(next);
+            }}
+            label={t("target.label")}
+            labels={{ codex: t("target.codex"), claude: t("target.claude") }}
+          />
         </header>
       ) : null}
       <div ref={contentRef} className={header?.editing ? "contents" : "apple-edit-content"}>
         <Activity mode={target === "codex" ? "visible" : "hidden"}>
-          <CodexPluginsView state={state} activationEpoch={activationEpoch} popEpoch={popEpoch} query={query} onHeaderChange={setHeader} />
+          <CodexPluginsView state={state} activationEpoch={activationEpoch} popEpoch={popEpoch} query={query} search={search} onHeaderChange={setHeader} />
         </Activity>
         {claudeVisited ? (
           <Activity mode={target === "claude" ? "visible" : "hidden"}>
-            <ClaudePluginsView activationEpoch={activationEpoch} popEpoch={popEpoch} query={query} onHeaderChange={setHeader} />
+            <ClaudePluginsView activationEpoch={activationEpoch} popEpoch={popEpoch} query={query} search={search} onHeaderChange={setHeader} />
           </Activity>
         ) : null}
       </div>

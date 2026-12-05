@@ -1,5 +1,5 @@
 import { ArrowUp, Blocks, RefreshCw, Store } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../../api";
 import { useFeedback } from "../../app/Feedback";
@@ -24,10 +24,11 @@ const scopeLabels: Record<string, "claudePlugin.scopeUser" | "claudePlugin.scope
   local: "claudePlugin.scopeLocal",
 };
 
-export default function ClaudePluginsView({ activationEpoch, popEpoch, query, onHeaderChange }: {
+export default function ClaudePluginsView({ activationEpoch, popEpoch, query, search, onHeaderChange }: {
   activationEpoch: number;
   popEpoch: number;
   query: string;
+  search: ReactNode;
   onHeaderChange: (header: PluginHeaderState) => void;
 }) {
   const feedback = useFeedback();
@@ -200,6 +201,7 @@ export default function ClaudePluginsView({ activationEpoch, popEpoch, query, on
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-end gap-2">
+        {search}
         <button type="button" className="apple-action-button apple-action-button--small" onClick={() => setShowSources(true)}>
           <Store className="h-4 w-4" strokeWidth={2} />
           {t("sources.title")}
