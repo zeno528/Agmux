@@ -22,7 +22,7 @@ export default function PluginsView({ state, activationEpoch, popEpoch }: { stat
         <header className="apple-page-bar justify-between gap-3">
           {header?.title}
           <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-3">
-            <PluginSearchInput value={query} onChange={setQuery} className="min-w-0 w-full max-w-xs shrink!" />
+            <PluginSearchInput value={query} onChange={setQuery} className="min-w-0 w-56 shrink!" />
             <ClientTargetSwitch
               key="target-switch"
               value={target}
@@ -44,7 +44,7 @@ export default function PluginsView({ state, activationEpoch, popEpoch }: { stat
         </Activity>
         {claudeVisited ? (
           <Activity mode={target === "claude" ? "visible" : "hidden"}>
-            <ClaudePluginsView popEpoch={popEpoch} query={query} onHeaderChange={setHeader} />
+            <ClaudePluginsView activationEpoch={activationEpoch} popEpoch={popEpoch} query={query} onHeaderChange={setHeader} />
           </Activity>
         ) : null}
       </div>

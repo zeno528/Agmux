@@ -103,12 +103,11 @@ Some `Qwen`, `Tencent Hunyuan`, and `Baidu Qianfan` plans are not offered on bot
 ### Plugins and Skills
 
 - List installed Codex plugins and inspect their versions, capabilities, contents, source, and install path.
-- Browse bundled and external plugin marketplaces.
+- Browse installed plugins alongside plugins from added third-party marketplaces, with an Install button on plugins you can add.
 - Install states in marketplace catalogs stay consistent with the Codex desktop app — plugins installed here are recognized there directly.
-- Installed plugins are listed first in marketplace catalogs; search matches plugin names only via Ctrl/Cmd+K.
+- Search the plugin list with Ctrl/Cmd+K.
 - Installing a plugin that requires sign-in prompts you to authorize it in the Codex desktop app.
 - Add marketplaces from GitHub shorthand, Git, SSH, or a local marketplace directory.
-- Preview and install a plugin from a GitHub repository, optionally using a branch or subdirectory.
 - Check and upgrade third-party marketplace plugins, or uninstall plugins through the Codex CLI.
 - Import local Skills, preview their `SKILL.md`, detect updates and conflicts, and enable, disable, or delete managed Skills.
 - Scan Skills from `~/.codex/skills`, `~/.claude/skills`, and `~/.agents/skills` while keeping the Agmux Skill registry separate from plugin-contained Skills.

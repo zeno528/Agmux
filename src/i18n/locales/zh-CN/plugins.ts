@@ -12,8 +12,7 @@ export default {
   },
   // 插件来源 / 市场类型的数据值 → 展示标签
   origin: {
-    official: "官方市场",
-    thirdParty: "第三方市场",
+    thirdParty: "第三方",
   },
   source: {
     openGithub: "打开 GitHub",
@@ -27,7 +26,6 @@ export default {
     managedHelp: "请在 Codex 桌面端启用或禁用此插件",
     uninstall: "卸载",
     checkUpdates: "检查更新",
-    upgradeAll: "全部更新",
     removeMarket: "卸载市场",
   },
   status: {
@@ -48,28 +46,23 @@ export default {
     removeAria: "卸载插件市场 {{name}}",
     foundUpdates: "{{client}}：{{count}} 个插件可更新",
     upToDateToast: "{{client}}：插件已是最新",
-    upToDate: "所有插件都已是最新版本",
-    allUpgraded: "第三方插件已全部更新",
     removedToast: "已卸载插件市场「{{name}}」",
     removeConfirmTitle: "卸载第三方市场",
     removeConfirm: "确定移除「{{name}}」吗？只会移除市场来源，不会自动卸载其中已经安装的插件",
-  },
-  recommended: {
-    openaiCurated: "OpenAI 官方 Codex 插件市场，提供可安装的应用集成与开发工作流",
-    ponytail: "偏向最小实现的开发工作流，强调 YAGNI、标准库和原生能力",
   },
   add: {
     marketSourceTitle: "添加市场来源",
     marketPlaceholder: "owner/repo、https://...git 或本地市场目录",
   },
   list: {
-    empty: "还没有安装插件。点击右上角「市场源」添加第三方市场",
+    count: "显示 {{count}} 个插件",
+    empty: "还没有插件。可通过「市场源」添加第三方市场",
     searchPlaceholder: "搜索插件…",
     noMatch: "没有匹配的插件",
     uninstallAria: "卸载 {{name}}",
     sourceKept: "市场源保留",
     sourceKeptMarket: "市场源 {{marketplace}} 保留",
-    removeConfirm: "确定卸载「{{name}}」吗？将通过 codex CLI 卸载（{{source}}），之后可在 Codex 或这里重新安装",
+    removeConfirm: "确定卸载「{{name}}」吗？将通过 Codex CLI 卸载（{{source}}），之后可从原市场重新安装",
   },
   confirm: {
     uninstallPluginTitle: "卸载插件",
@@ -85,40 +78,26 @@ export default {
     codex: "Codex",
     claude: "Claude",
   },
-  // 看板层级：客户端维度 → 通栏搜索 → 一级过滤 chips → 分区网格（Codex / Claude 两端共用）
   board: {
-    loadingCatalog: "正在读取完整目录…",
-    pageRange: "显示 {{first}}–{{last}}，共 {{total}} 项",
-    previousPage: "上一页",
-    nextPage: "下一页",
+    loadingPlugins: "正在读取插件…",
     codexInstalledHelp: "开关修改用户级设置，项目或管理员设置可覆盖；已有会话可能需重启。标注“由 Codex 管理”的插件，请在 Codex 桌面端启停",
-    codexAvailableHelp: "来自当前 Codex 账号和已添加的市场。需要授权的插件，安装后请在 Codex 桌面端完成授权",
-    filterAll: "全部",
-    filterInstalled: "已安装",
-    filterAvailable: "可安装",
-    filterUpdates: "有更新",
-    sectionInstalled: "已安装",
-    sectionAvailable: "可安装",
-    sectionUpdates: "有更新",
     upgradeTo: "升级到 v{{version}}",
   },
-  // 市场源管理：从主流程退到弹层，浏览在「可安装」区完成
   sources: {
     add: "添加",
     title: "市场源",
-    description: "管理第三方插件市场，添加后可在「可安装」中浏览插件",
+    description: "添加并管理第三方插件市场",
     addedToast: "已添加插件市场「{{name}}」",
   },
   // Claude Code 插件管理（全部经 claude plugin 子命令，不读写 CLI 内部文件）
   claudePlugin: {
     installedHelp: "用户级开关由所有供应商共用；项目级和本地级开关仅影响对应项目，项目设置可覆盖用户级设置",
-    availableHelp: "来自已添加的市场，默认安装到用户级；项目设置可单独控制是否启用",
     noMarkets: "还没有添加插件市场",
     scopeUser: "用户级",
     scopeProject: "项目级",
     scopeLocal: "本地",
     refreshMarketAria: "刷新插件市场 {{name}}",
-    empty: "还没有安装 Claude Code 插件，可从「可安装」区选择安装；尚未安装 CLI 时，请到「设置 → 应用」安装",
+    empty: "还没有 Claude Code 插件。可添加第三方市场，或在「设置 → 应用」安装 Claude Code CLI",
     toggleLabel: "启用或禁用 {{name}}",
     action: {
       upgradeTitle: "升级到 v{{version}}（升级后重启 Claude Code 会话生效）",

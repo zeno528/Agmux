@@ -7,25 +7,27 @@ import { getCachedPluginCatalog, getCachedPlugins, loadPluginCatalog, loadPlugin
 import { setupI18n } from "../../i18n";
 import { AppSwitch } from "../../components/AppSwitch";
 import { PluginCard } from "./components/PluginCard";
-import type { AppState, MarketplacePlugin, PluginSummary } from "../../types";
+import type { AppState, MarketplacePlugin, PluginSummary, PluginUpdate } from "../../types";
 import CodexPluginsView from "./CodexPluginsView";
 
-const ui = vi.hoisted(() => ({ filter: "installed", errors: [] as string[] }));
-// 当前渲染树中只有筛选器以 "all" 初始化状态。
+const ui = vi.hoisted(() => ({ errors: [] as string[], updates: [] as PluginUpdate[] }));
 vi.mock("react", async (original) => {
   const actual = await original<typeof import("react")>();
   return { ...actual, useState: (initial: unknown) => actual.useState(
-    initial === "all" ? ui.filter : initial === "" && ui.errors.length ? ui.errors.shift() : initial,
+    Array.isArray(initial) ? ui.updates : initial === "" && ui.errors.length ? ui.errors.shift() : initial,
   ) };
 });
-beforeEach(() => { ui.filter = "installed"; ui.errors = []; });
+beforeEach(() => { ui.errors = []; ui.updates = []; });
 
 const feedback = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), confirm: vi.fn() }));
 vi.mock("../../app/Feedback", () => ({ useFeedback: () => feedback }));
 
 vi.mock("../../app/managementDataCache", async (original) => ({
   ...await original<typeof import("../../app/managementDataCache")>(),
-  getCachedPluginMarketplaces: () => [{ name: "fixture", root: "/fixture", kind: "third-party" }],
+  getCachedPluginMarketplaces: () => [
+    { name: "fixture", root: "/fixture", kind: "third-party", source_url: "https://github.com/example/market.git" },
+    { name: "openai-curated-remote", root: "/official", kind: "official" },
+  ],
   getCachedPluginCatalog: vi.fn().mockReturnValue([]),
   loadPluginCatalog: vi.fn().mockResolvedValue([]),
   setCachedPluginCatalog: vi.fn(),
@@ -44,21 +46,19 @@ it("插件清单和目录的相同错误只显示一次，不同错误仍保留"
   }
 });
 
-it("Codex 首次读取可安装目录时显示加载反馈", async () => {
-  ui.filter = "available";
+it("Codex 首次读取插件时显示加载反馈", async () => {
   setupI18n("zh-CN");
   const state = await webInvoke<AppState>("get_state");
   setCachedPlugins(await webInvoke<PluginSummary[]>("list_plugins"));
   vi.mocked(getCachedPluginCatalog).mockReturnValue(null);
   try {
     const html = renderToStaticMarkup(<CodexPluginsView state={state} activationEpoch={0} popEpoch={0} query="" onHeaderChange={() => undefined} />);
-    expect(html).toContain('role="status"');
-    expect(html).toContain("正在读取完整目录…");
+    expect(html).toContain('aria-busy="true"');
     expect(html).not.toContain("没有匹配的插件");
   } finally { vi.mocked(getCachedPluginCatalog).mockReturnValue([]); }
 });
 
-it("插件与应用分别计数，运行时不冒充已安装或可安装插件，禁用插件仍在名单中", async () => {
+it("已安装的禁用插件仍显示，运行时条目隐藏，应用入口保留", async () => {
   setupI18n("zh-CN");
   const state = await webInvoke<AppState>("get_state");
   const installed = await webInvoke<PluginSummary[]>("list_plugins");
@@ -73,10 +73,8 @@ it("插件与应用分别计数，运行时不冒充已安装或可安装插件�
     const tree = CodexPluginsView({ state, activationEpoch: 0, popEpoch: 0, query: "", onHeaderChange: () => undefined });
     expect(pluginCards(tree).map((card) => card.props.name)).toEqual(["Sample"]);
     const html = renderToStaticMarkup(tree);
-    expect(html).toContain('aria-pressed="true">已安装');
-    expect(html).not.toContain("animate-spin");
+    expect(html).toContain('aria-checked="false"');
     const text = html.replace(/<[^>]*>/g, "");
-    expect(text).toContain("已安装1");
     expect(text).toMatch(/应用\s*1/);
     expect(text).toContain("v1.2.3");
     expect(html).not.toContain("Runtime");
@@ -131,20 +129,21 @@ function pluginCards(node: ReactNode): ReactElement<Parameters<typeof PluginCard
   return cards;
 }
 
-it("远程目录分批展示、按显示名搜索全部条目，并使用远程市场身份安装", async () => {
-  ui.filter = "all";
+it("插件同页展示，搜索和安装使用第三方市场身份", async () => {
   setupI18n("zh-CN");
   const state = await webInvoke<AppState>("get_state");
   const installed = await webInvoke<PluginSummary[]>("list_plugins");
-  const catalog: MarketplacePlugin[] = Array.from({ length: 85 }, (_, index) => ({
-    plugin_id: `sample-${index}@openai-curated-remote`, name: `sample-${index}`,
+  const installedFixture = { ...installed[0], marketplace: "fixture" };
+  const catalog: MarketplacePlugin[] = Array.from({ length: 3 }, (_, index) => ({
+    plugin_id: `sample-${index}@fixture`, name: `sample-${index}`,
     display_name: `Library ${index}`, description: "Fixture", version: null,
     installed: false, auth_policy: "ON_USE", source: null,
   }));
-  catalog.push({ ...catalog[0], plugin_id: `${installed[0].name}@${installed[0].marketplace}`, name: installed[0].name });
-  catalog.push({ ...catalog[0], plugin_id: "installed@remote", name: "installed", installed: true });
+  catalog.push({ ...catalog[0], plugin_id: `${installedFixture.name}@fixture`, name: installedFixture.name, display_name: "Already installed" });
+  catalog.push({ ...catalog[0], plugin_id: "installed@fixture", name: "installed", installed: true });
+  catalog.push({ ...catalog[0], plugin_id: "official@openai-curated-remote", name: "official", display_name: "Library 2" });
   vi.mocked(getCachedPluginCatalog).mockReturnValue(catalog);
-  setCachedPlugins([installed[0]]);
+  setCachedPlugins([installedFixture]);
   const install = vi.spyOn(api, "installMarketplacePlugin").mockResolvedValue(installed);
   vi.mocked(loadPluginCatalog).mockResolvedValueOnce(catalog);
   let query = "";
@@ -155,15 +154,22 @@ it("远程目录分批展示、按显示名搜索全部条目，并使用远程�
   }
   try {
     renderToStaticMarkup(<Capture />);
-    expect(cards).toHaveLength(25); // 已安装 1 项，加首批可安装 24 项。
-    query = "Library 84";
+    expect(cards.map((card) => card.props.name)).toEqual([installedFixture.display_name, "Library 0", "Library 1", "Library 2"]);
+    expect(cards[3].props.thirdParty).toBe(true);
+    for (const card of [cards[0], cards[3]]) {
+      const html = renderToStaticMarkup(card);
+      expect(html).toContain('href="https://github.com/example/market"');
+      expect(html).toContain(">@fixture</span>");
+    }
+    expect(cards.some((card) => card.props.name === "Already installed")).toBe(false);
+    query = "Library 2";
     renderToStaticMarkup(<Capture />);
-    expect(cards.map((card) => card.props.name)).toEqual(["Library 84"]);
+    expect(cards.map((card) => card.props.name)).toEqual(["Library 2"]);
     const action = cards[0].props.action as ReactElement<{ onClick: () => void }>;
     action.props.onClick();
-    await vi.waitFor(() => expect(install).toHaveBeenCalledExactlyOnceWith("openai-curated-remote", "sample-84"));
+    await vi.waitFor(() => expect(install).toHaveBeenCalledExactlyOnceWith("fixture", "sample-2"));
     await vi.waitFor(() => expect(setCachedPluginCatalog).toHaveBeenLastCalledWith(expect.arrayContaining([
-      expect.objectContaining({ plugin_id: "sample-84@openai-curated-remote", installed: true }),
+      expect.objectContaining({ plugin_id: "sample-2@fixture", installed: true }),
     ])));
   } finally {
     vi.mocked(getCachedPluginCatalog).mockReturnValue([]);
@@ -185,10 +191,8 @@ it("Codex 开关等待真实结果后更新卡片和缓存，失败时保留原�
   let control!: ReactElement<Parameters<typeof AppSwitch>[0]>;
   function Capture() {
     const tree = CodexPluginsView({ state, activationEpoch: 0, popEpoch: 0, query: "", onHeaderChange: () => undefined });
-    const action = pluginCards(tree).find((card) => card.props.name === "Memory Bank")!.props.action as ReactElement<{ children: ReactNode }>;
-    control = Children.toArray(action.props.children).find((child) => isValidElement(child) && child.type === AppSwitch) as typeof control;
-    const html = renderToStaticMarkup(action);
-    expect(html.indexOf('role="img"')).toBeLessThan(html.indexOf('role="switch"'));
+    control = pluginCards(tree).find((card) => card.props.name === "Memory Bank")!.props.action as typeof control;
+    expect(control.type).toBe(AppSwitch);
     return null;
   }
   try {
@@ -212,6 +216,35 @@ it("Codex 开关等待真实结果后更新卡片和缓存，失败时保留原�
   }
 });
 
+it("同名插件的更新按钮只出现在有更新的市场卡片上", async () => {
+  setupI18n("zh-CN");
+  const state = await webInvoke<AppState>("get_state");
+  const installed = await webInvoke<PluginSummary[]>("list_plugins");
+  const plugin = installed[0];
+  setCachedPlugins([plugin, { ...plugin, marketplace: "fixture" }]);
+  ui.updates = [{ name: plugin.name, marketplace: "fixture", version: "2.0.0" }];
+  const upgrade = vi.spyOn(api, "upgradeMarketplacePlugin").mockResolvedValue(undefined);
+  let click!: () => void;
+  function Capture() {
+    const cards = pluginCards(CodexPluginsView({ state, activationEpoch: 0, popEpoch: 0, query: "", onHeaderChange: () => undefined }));
+    const updated = cards.find((card) => card.props.source === "@fixture")!;
+    expect(renderToStaticMarkup(cards.find((card) => card !== updated)!.props.foot)).not.toContain("升级到 v2.0.0");
+    const foot = updated.props.foot as ReactElement<{ children: ReactNode }>;
+    const button = Children.toArray(foot.props.children).find((child) => isValidElement<{ "aria-label": string }>(child)
+      && child.props["aria-label"] === "升级到 v2.0.0") as ReactElement<{ onClick: () => void }>;
+    click = button.props.onClick;
+    return null;
+  }
+  try {
+    renderToStaticMarkup(<Capture />);
+    click();
+    await vi.waitFor(() => expect(upgrade).toHaveBeenCalledExactlyOnceWith("fixture", plugin.name));
+  } finally {
+    upgrade.mockRestore();
+    setCachedPlugins(installed);
+  }
+});
+
 it("远程插件只显示真实启停状态，可卸载性由能力决定", async () => {
   setupI18n("zh-CN");
   const state = await webInvoke<AppState>("get_state");
@@ -221,10 +254,6 @@ it("远程插件只显示真实启停状态，可卸载性由能力决定", asyn
   const managed = { ...remote, name: "managed", display_name: "Managed", can_uninstall: false };
   setCachedPlugins([remote, managed]);
   const uninstall = vi.spyOn(api, "uninstallPlugin").mockResolvedValue([managed]);
-  vi.mocked(loadPluginCatalog).mockResolvedValueOnce([{
-    plugin_id: "remote@openai-curated-remote", name: "remote", installed: true,
-    version: null, display_name: "Remote", description: null, auth_policy: "ON_USE", source: null,
-  }]);
   feedback.confirm.mockResolvedValue(true);
   let remove!: () => void;
   function Capture() {
@@ -237,7 +266,10 @@ it("远程插件只显示真实启停状态，可卸载性由能力决定", asyn
     const actionHtml = renderToStaticMarkup(card.props.action);
     expect(actionHtml.indexOf('role="img"')).toBeLessThan(actionHtml.indexOf("由 Codex 管理"));
     expect(renderToStaticMarkup(card)).toContain("由 Codex 管理");
-    remove = (card.props.foot as ReactElement<{ onClick: () => void }>).props.onClick;
+    const foot = card.props.foot as ReactElement<{ children: ReactNode }>;
+    const button = Children.toArray(foot.props.children).find((child) => isValidElement(child) && child.type === "button") as ReactElement<{ onClick: () => void }>;
+    remove = button.props.onClick;
+    expect(card.props.thirdParty).toBe(false);
     expect(cards.find((item) => item.props.name === "Managed")!.props.foot).toBeNull();
     return null;
   }
@@ -246,9 +278,6 @@ it("远程插件只显示真实启停状态，可卸载性由能力决定", asyn
     remove();
     await vi.waitFor(() => expect(uninstall).toHaveBeenCalledExactlyOnceWith("remote", "openai-curated-remote"));
     await vi.waitFor(() => expect(getCachedPlugins()).toEqual([managed]));
-    await vi.waitFor(() => expect(setCachedPluginCatalog).toHaveBeenLastCalledWith([
-      expect.objectContaining({ plugin_id: "remote@openai-curated-remote", installed: false }),
-    ]));
   } finally {
     uninstall.mockRestore();
     setCachedPlugins(installed);

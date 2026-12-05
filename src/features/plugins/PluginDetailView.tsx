@@ -3,7 +3,6 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../../api";
 import { LoadingSpinner } from "../../components/LoadingSpinner";
-import { originLabels } from "./pluginMeta";
 import { PluginStatusDot } from "./components/PluginStatusDot";
 import type { PluginSkill, PluginSummary } from "../../types";
 
@@ -48,7 +47,7 @@ export default function PluginDetailView({ plugin, onBack }: { plugin: PluginSum
               <span className="title-md">{plugin.display_name ?? plugin.name}</span>
               {plugin.version ? <span className="apple-chip">v{plugin.version}</span> : null}
               <PluginStatusDot enabled={plugin.enabled} />
-              <span className="apple-chip">{originLabels[plugin.origin] ? t(originLabels[plugin.origin]!) : plugin.origin}</span>
+              {plugin.origin === "codex" ? <span className="apple-chip">{t("origin.thirdParty")}</span> : null}
             </div>
             {plugin.description ? <p className="muted mt-1.5 text-sm">{plugin.description}</p> : null}
             {plugin.marketplace || plugin.store_path ? (

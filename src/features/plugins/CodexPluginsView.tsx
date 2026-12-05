@@ -1,4 +1,4 @@
-import { AppWindow, ArrowUp, Blocks, Download, RefreshCw, Store } from "lucide-react";
+import { AppWindow, ArrowUp, Blocks, RefreshCw, Store } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../../api";
@@ -16,25 +16,19 @@ import {
   setCachedPlugins,
 } from "../../app/managementDataCache";
 import { AppDialog } from "../../components/AppDialog";
-import { AppTooltip } from "../../components/AppTooltip";
 import { AppSwitch } from "../../components/AppSwitch";
 import { EmptyStateCard } from "../../components/EmptyStateCard";
 import { LoadingSpinner } from "../../components/LoadingSpinner";
 import { ManagementPageTitle } from "../../components/ManagementPageTitle";
 import { TrashIcon } from "../../components/TrashIcon";
 import PluginDetailView from "./PluginDetailView";
-import PluginFilterChips, { type PluginFilter } from "./components/PluginFilterChips";
-import { PluginCatalogPagination, usePluginCatalogPage } from "./components/PluginCatalogPagination";
 import { PluginCardSkeletons } from "./components/PluginCardSkeletons";
 import { PluginCard } from "./components/PluginCard";
 import { PluginStatusDot } from "./components/PluginStatusDot";
 import PluginMarketplaceSources, { PluginMarketplaceRow } from "./components/PluginMarketplaceSources";
 import {
-  compareMarketplacePlugins,
   comparePlugins,
   matchesQuery,
-  originLabels,
-  resolveAliasInstalled,
   resolveAppIcon,
 } from "./pluginMeta";
 import type { PluginHeaderState } from "./PluginsView";
@@ -67,19 +61,20 @@ export default function CodexPluginsView({
   const [appsError, setAppsError] = useState("");
   const [marketplaces, setMarketplaces] = useState<PluginMarketplace[]>(() => getCachedPluginMarketplaces() ?? []);
   const [marketsLoaded, setMarketsLoaded] = useState(() => getCachedPluginMarketplaces() !== null);
+  const [marketsError, setMarketsError] = useState<string | null>(null);
+  const thirdPartyMarketplaces = useMemo(() => marketplaces.filter((marketplace) => marketplace.kind === "third-party"), [marketplaces]);
+  const marketsByName = useMemo(() => new Map(thirdPartyMarketplaces.map((marketplace) => [marketplace.name, marketplace])), [thirdPartyMarketplaces]);
+  const hasThirdPartyMarketplaces = thirdPartyMarketplaces.length > 0;
   const [catalog, setCatalog] = useState(() => getCachedPluginCatalog() ?? []);
-  const [catalogLoaded, setCatalogLoaded] = useState(() => getCachedPluginCatalog() !== null);
   const [catalogError, setCatalogError] = useState("");
   const [catalogRefreshed, setCatalogRefreshed] = useState(false);
   const [updates, setUpdates] = useState<PluginUpdate[]>([]);
   const [checking, setChecking] = useState(false);
-  const [upgradingAll, setUpgradingAll] = useState(false);
   const [selectedPlugin, setSelectedPlugin] = useState<PluginSummary | null>(null);
   const [showSources, setShowSources] = useState(false);
-  const [filter, setFilter] = useState<PluginFilter>("all");
-  const showAvailable = filter === "all" || filter === "available";
-  const [pluginAction, setPluginAction] = useState<{ id: string; kind: "install" | "remove" | "toggle" } | null>(null);
-  const installing = pluginAction?.id ?? "";
+  const [pluginAction, setPluginAction] = useState<{ id: string; kind: "install" | "remove" | "toggle" | "upgrade" } | null>(null);
+  const activePluginId = pluginAction?.id;
+  const busy = Boolean(activePluginId) || checking;
   const [removingMarket, setRemovingMarket] = useState("");
   const [refreshingMarket, setRefreshingMarket] = useState("");
   const thirdPartyProfile =
@@ -96,8 +91,6 @@ export default function CodexPluginsView({
     } catch (error) {
       setCatalogError(String(error));
       throw error;
-    } finally {
-      setCatalogLoaded(true);
     }
   };
 
@@ -120,10 +113,11 @@ export default function CodexPluginsView({
     setCatalogRefreshed(false);
     void refresh();
     void refresh(true);
+    void refreshMarketplaces(true);
   }, [activationEpoch]);
   useEffect(() => {
-    if (loaded && showAvailable && !catalogRefreshed) void refreshCatalog().catch(() => undefined);
-  }, [loaded, showAvailable, catalogRefreshed]);
+    if (loaded && hasThirdPartyMarketplaces && !catalogRefreshed) void refreshCatalog().catch(() => undefined);
+  }, [loaded, hasThirdPartyMarketplaces, catalogRefreshed]);
   useEffect(() => {
     let cancelled = false;
     void loadCodexApps(true).then((items) => {
@@ -135,10 +129,6 @@ export default function CodexPluginsView({
     });
     return () => { cancelled = true; };
   }, [activationEpoch]);
-  useEffect(() => {
-    void refreshMarketplaces(true);
-  }, []);
-
   // 侧栏重复点击本视图 = 弹回一级；只清子页与弹层状态，不刷新（安装/卸载流程自带刷新）。
   useEffect(() => {
     if (!popEpoch) return;
@@ -149,47 +139,34 @@ export default function CodexPluginsView({
   const refreshMarketplaces = async (force = false) => {
     try {
       setMarketplaces(await loadPluginMarketplaces(force));
-    } catch {
-      // 市场源刷新失败保留旧列表；看板仍可用已缓存内容
+      setMarketsError(null);
+    } catch (error) {
+      setMarketsError(String(error));
     } finally {
       setMarketsLoaded(true);
     }
-  };
-
-  const chip = (label: string, official: boolean) => (
-    <span className={`shrink-0 rounded-md px-1.5 py-px font-medium tracking-wide meta-xs ${official ? "origin-chip--official" : "origin-chip--third-party"}`}>
-      {label}
-    </span>
-  );
-
-  const originChip = (plugin: PluginSummary) => {
-    const label = originLabels[plugin.origin];
-    return label ? chip(t(label), plugin.origin === "official") : null;
   };
 
   const installedIds = useMemo(() => new Set(plugins.map((plugin) => `${plugin.name}@${plugin.marketplace}`)), [plugins]);
   const orderedPlugins = useMemo(() => plugins.filter((plugin) => plugin.desktop_visible).sort(comparePlugins), [plugins]);
   const visibleInstalled = orderedPlugins.filter((plugin) => matchesQuery(plugin, query));
 
-  // 使用同一份远程目录；安装结果优先于目录的旧快照，搜索覆盖未渲染的条目。
-  // 宽搜索（名+显示名+描述）与 Claude 可安装区同一模式：拼串复用 matchesQuery。
   const available = useMemo<AvailablePlugin[]>(() => {
-    return resolveAliasInstalled(catalog, installedIds).filter((plugin) => !plugin.installed
-      && matchesQuery({ name: `${plugin.name} ${plugin.display_name ?? ""} ${plugin.description ?? ""}` }, query))
+    return catalog
+      .filter((plugin) => !plugin.installed && !installedIds.has(plugin.plugin_id))
       .map((plugin) => ({ ...plugin, marketplaceName: plugin.plugin_id.slice(plugin.plugin_id.lastIndexOf("@") + 1) }))
-      .sort(compareMarketplacePlugins);
-  }, [catalog, installedIds, query]);
+      .filter((plugin) => marketsByName.has(plugin.marketplaceName)
+        && matchesQuery({ name: `${plugin.name} ${plugin.display_name ?? ""} ${plugin.description ?? ""}` }, query))
+      .sort((left, right) => left.name.localeCompare(right.name));
+  }, [catalog, installedIds, query, marketsByName]);
 
-  const catalogPage = usePluginCatalogPage(available.length, query);
-  const catalogLoading = showAvailable && !catalogRefreshed && !catalogError;
-
-  const visibleUpdates = useMemo(
-    () => updates.filter((update) => visibleInstalled.some((plugin) => plugin.name === update.name)),
-    [updates, visibleInstalled],
-  );
+  const loading = !loaded || !marketsLoaded || (hasThirdPartyMarketplaces && !catalogRefreshed && !catalogError);
+  const visibleCount = loaded ? visibleInstalled.length + available.length : null;
+  const availableError = marketsError || (hasThirdPartyMarketplaces ? catalogError : "");
+  const updatesById = new Map(updates.map((update) => [`${update.name}@${update.marketplace}`, update]));
 
   const install = async (plugin: AvailablePlugin) => {
-    if (installing || checking || upgradingAll) return;
+    if (busy) return;
     setPluginAction({ id: plugin.plugin_id, kind: "install" });
     try {
       const items = await api.installMarketplacePlugin(plugin.marketplaceName, plugin.name);
@@ -211,7 +188,7 @@ export default function CodexPluginsView({
   };
 
   const remove = async (plugin: PluginSummary) => {
-    if (installing || checking || upgradingAll || !plugin.can_uninstall || !plugin.marketplace) return;
+    if (busy || !plugin.can_uninstall || !plugin.marketplace) return;
     const confirmed = await feedback.confirm({
       title: t("confirm.uninstallPluginTitle"),
       description: t("list.removeConfirm", {
@@ -227,7 +204,10 @@ export default function CodexPluginsView({
       const items = await api.uninstallPlugin(plugin.name, plugin.marketplace);
       setCachedPlugins(items);
       setPlugins(items);
-      void refreshCatalog({ id: `${plugin.name}@${plugin.marketplace}`, installed: false }).catch(() => undefined);
+      setUpdates((current) => current.filter((update) => update.name !== plugin.name || update.marketplace !== plugin.marketplace));
+      if (marketsByName.has(plugin.marketplace)) {
+        void refreshCatalog({ id: `${plugin.name}@${plugin.marketplace}`, installed: false }).catch(() => undefined);
+      }
       feedback.success(t("toast.uninstalled", { name: plugin.display_name ?? plugin.name }));
     } catch (error) {
       feedback.error(String(error));
@@ -238,7 +218,7 @@ export default function CodexPluginsView({
   };
 
   const checkUpdates = async () => {
-    if (checking || upgradingAll || installing) return;
+    if (busy) return;
     setChecking(true);
     try {
       const items = await api.checkPluginUpdates();
@@ -252,26 +232,21 @@ export default function CodexPluginsView({
   };
 
   const upgrade = async (update: PluginUpdate) => {
-    await api.upgradeMarketplacePlugin(update.marketplace, update.name);
-    setUpdates((items) => items.filter((item) => item.name !== update.name || item.marketplace !== update.marketplace));
-  };
-
-  const upgradeAll = async () => {
-    if (!updates.length || upgradingAll || checking || installing) return;
-    setUpgradingAll(true);
+    if (busy) return;
+    setPluginAction({ id: `${update.name}@${update.marketplace}`, kind: "upgrade" });
     try {
-      for (const update of updates) await upgrade(update);
-      feedback.success(t("market.allUpgraded"));
+      await api.upgradeMarketplacePlugin(update.marketplace, update.name);
+      setUpdates((items) => items.filter((item) => item.name !== update.name || item.marketplace !== update.marketplace));
       await refresh(true);
     } catch (error) {
       feedback.error(String(error));
     } finally {
-      setUpgradingAll(false);
+      setPluginAction(null);
     }
   };
 
   const removeMarketplace = async (marketplace: PluginMarketplace) => {
-    if (removingMarket || refreshingMarket || marketplace.kind === "official") return;
+    if (removingMarket || refreshingMarket) return;
     const confirmed = await feedback.confirm({
       title: t("market.removeConfirmTitle"),
       description: t("market.removeConfirm", { name: marketplace.name }),
@@ -284,7 +259,6 @@ export default function CodexPluginsView({
       await api.removePluginMarketplace(marketplace.name);
       feedback.success(t("market.removedToast", { name: marketplace.name }));
       await refreshMarketplaces(true);
-      void refreshCatalog().catch(() => undefined);
     } catch (error) {
       feedback.error(String(error));
     } finally {
@@ -296,12 +270,13 @@ export default function CodexPluginsView({
     const marketplace = await api.addPluginMarketplace(source);
     setMarketplaces(await loadPluginMarketplaces(true));
     setMarketsLoaded(true);
+    setMarketsError(null);
     void refreshCatalog().catch(() => undefined);
     return marketplace;
   };
 
   const toggleEnabled = async (plugin: PluginSummary, enabled: boolean) => {
-    if (installing || checking || upgradingAll || !plugin.can_toggle || !plugin.marketplace) return;
+    if (busy || !plugin.can_toggle || !plugin.marketplace) return;
     const pluginId = `${plugin.name}@${plugin.marketplace}`;
     setPluginAction({ id: pluginId, kind: "toggle" });
     try {
@@ -317,7 +292,7 @@ export default function CodexPluginsView({
   };
 
   const updateMarketplace = async (marketplace: PluginMarketplace) => {
-    if (refreshingMarket || removingMarket || installing) return;
+    if (refreshingMarket || removingMarket || activePluginId) return;
     setRefreshingMarket(marketplace.name);
     try {
       await api.refreshPluginMarketplace(marketplace.name);
@@ -337,43 +312,39 @@ export default function CodexPluginsView({
       title: <ManagementPageTitle
         icon={<span className="settings-icon-tile grid h-9 w-9 shrink-0 place-items-center rounded-[10px] text-accent"><Blocks className="h-[18px] w-[18px]" strokeWidth={2} /></span>}
         title={t("title")}
-        count={null}
+        count={visibleCount}
+        countLabel={visibleCount !== null ? t("list.count", { count: visibleCount }) : undefined}
+        loading={loading}
+        loadingLabel={t("board.loadingPlugins")}
       />,
     });
-  }, [onHeaderChange, selectedPlugin, t]);
+  }, [onHeaderChange, selectedPlugin, t, visibleCount, loading]);
 
   if (selectedPlugin) {
     return <PluginDetailView plugin={selectedPlugin} onBack={() => setSelectedPlugin(null)} />;
   }
 
-  const showUpdates = filter === "all" || filter === "updates";
-  const showInstalled = filter === "all" || filter === "installed";
-  const boardEmpty = loaded && catalogLoaded && !catalogLoading && !catalogError && !visibleInstalled.length && !available.length && !visibleUpdates.length;
+  const hasResults = Boolean(visibleCount);
 
   const renderSourceRow = (marketplace: PluginMarketplace) => (
     <PluginMarketplaceRow
       key={marketplace.name}
       name={marketplace.display_name ?? marketplace.name}
       source={marketplace.source_url ?? marketplace.root}
-      icon={chip(t(marketplace.kind === "official" ? "origin.official" : "origin.thirdParty"), marketplace.kind === "official")}
     >
-      {marketplace.kind === "third-party" ? (
-        <>
-          <button type="button" className="apple-icon-button" title={t("claudePlugin.action.refreshMarkets")} aria-label={t("claudePlugin.refreshMarketAria", { name: marketplace.name })} onClick={() => void updateMarketplace(marketplace)}>
-            {refreshingMarket === marketplace.name ? <LoadingSpinner /> : <RefreshCw size={16} strokeWidth={2} />}
-          </button>
-          <button
-            type="button"
-            className="apple-icon-button text-[var(--danger)]/70 hover:bg-(--danger)/10 hover:text-[var(--danger)]"
-            title={t("action.removeMarket")}
-            aria-label={t("market.removeAria", { name: marketplace.display_name ?? marketplace.name })}
-            disabled={Boolean(removingMarket)}
-            onClick={() => void removeMarketplace(marketplace)}
-          >
-            {removingMarket === marketplace.name ? <LoadingSpinner /> : <TrashIcon />}
-          </button>
-        </>
-      ) : null}
+      <button type="button" className="apple-icon-button" title={t("claudePlugin.action.refreshMarkets")} aria-label={t("claudePlugin.refreshMarketAria", { name: marketplace.name })} onClick={() => void updateMarketplace(marketplace)}>
+        {refreshingMarket === marketplace.name ? <LoadingSpinner /> : <RefreshCw size={16} strokeWidth={2} />}
+      </button>
+      <button
+        type="button"
+        className="apple-icon-button text-[var(--danger)]/70 hover:bg-(--danger)/10 hover:text-[var(--danger)]"
+        title={t("action.removeMarket")}
+        aria-label={t("market.removeAria", { name: marketplace.display_name ?? marketplace.name })}
+        disabled={Boolean(removingMarket)}
+        onClick={() => void removeMarketplace(marketplace)}
+      >
+        {removingMarket === marketplace.name ? <LoadingSpinner /> : <TrashIcon />}
+      </button>
     </PluginMarketplaceRow>
   );
 
@@ -412,25 +383,22 @@ export default function CodexPluginsView({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <PluginFilterChips value={filter} onChange={setFilter} updateCount={visibleUpdates.length} />
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-          <button type="button" className="apple-action-button apple-action-button--small" onClick={() => setSection("apps")}>
-            <AppWindow className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
-            {t("inventory.apps")} <span className="muted meta-xs">{appsCount}</span>
-          </button>
-          <button type="button" className="apple-action-button apple-action-button--small" onClick={() => setShowSources(true)}>
-            <Store className="h-4 w-4" strokeWidth={2} />
-            {t("sources.title")}
-          </button>
-          <button type="button" className="apple-action-button apple-action-button--small" disabled={checking || upgradingAll || (Boolean(installing) && pluginAction?.kind !== "toggle")} aria-disabled={pluginAction?.kind === "toggle" || undefined} onClick={() => void (updates.length ? upgradeAll() : checkUpdates())}>
-            <RefreshCw className={`h-4 w-4 ${checking || upgradingAll ? "animate-spin" : ""}`} strokeWidth={2} />
-            {updates.length ? t("action.upgradeAll") : t("action.checkUpdates")}
-          </button>
-        </div>
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <button type="button" className="apple-action-button apple-action-button--small" onClick={() => setSection("apps")}>
+          <AppWindow className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
+          {t("inventory.apps")} <span className="muted meta-xs">{appsCount}</span>
+        </button>
+        <button type="button" className="apple-action-button apple-action-button--small" onClick={() => setShowSources(true)}>
+          <Store className="h-4 w-4" strokeWidth={2} />
+          {t("sources.title")}
+        </button>
+        <button type="button" className="apple-action-button apple-action-button--small" disabled={busy} onClick={() => void checkUpdates()}>
+          <RefreshCw className={`h-4 w-4 ${checking ? "animate-spin" : ""}`} strokeWidth={2} />
+          {t("action.checkUpdates")}
+        </button>
       </div>
       {loadError ? <p className="muted text-sm">{loadError}</p> : null}
-      {catalogError && catalogError !== loadError ? <p className="muted text-sm">{catalogError}</p> : null}
+      {availableError && availableError !== loadError ? <p className="muted text-sm">{availableError}</p> : null}
       {thirdPartyProfile ? (
         <div className="apple-edit-surface">
           <div className="apple-panel-section">
@@ -438,146 +406,83 @@ export default function CodexPluginsView({
           </div>
         </div>
       ) : null}
-      {!loaded && showInstalled ? (
-        <section className="plugin-section" aria-busy="true">
-          <div className="field-label plugin-section-head">{t("board.sectionInstalled")}</div>
-          <div className="plugin-board"><PluginCardSkeletons installed /></div>
-        </section>
+      <div className="plugin-board" aria-busy={loading}>
+        {loading && !hasResults ? <PluginCardSkeletons /> : null}
+        {visibleInstalled.map((plugin) => {
+          const id = `${plugin.name}@${plugin.marketplace}`;
+          const marketplace = plugin.marketplace ? marketsByName.get(plugin.marketplace) : undefined;
+          const update = updatesById.get(id);
+          const action = pluginAction?.id === id ? pluginAction.kind : null;
+          return (
+            <PluginCard
+              key={id}
+              name={plugin.display_name ?? plugin.name}
+              source={plugin.marketplace ? `@${plugin.marketplace}` : undefined}
+              sourceUrl={marketplace ? marketplace.source_url : plugin.source_url}
+              description={plugin.description}
+              iconPath={plugin.icon_path}
+              thirdParty={plugin.origin === "codex"}
+              onOpen={() => setSelectedPlugin(plugin)}
+              action={plugin.can_toggle ? <AppSwitch
+                size="sm"
+                checked={plugin.enabled}
+                disabled={busy}
+                label={t("action.toggleLabel", { name: plugin.display_name ?? plugin.name })}
+                title={t("board.codexInstalledHelp")}
+                onCheckedChange={(next) => void toggleEnabled(plugin, next)}
+              /> : <div className="flex shrink-0 items-center gap-2">
+                <PluginStatusDot enabled={plugin.enabled} />
+                <span className="muted meta-xs" title={t("action.managedHelp")}>{t("action.managed")}</span>
+              </div>}
+              meta={plugin.version ? <span className="plan-badge max-w-24 truncate" title={plugin.version}>v{plugin.version}</span> : null}
+              foot={update || plugin.can_uninstall ? <>
+                {update ? <button
+                  type="button"
+                  className="apple-icon-button chip-success"
+                  disabled={busy}
+                  title={t("board.upgradeTo", { version: update.version })}
+                  aria-label={t("board.upgradeTo", { version: update.version })}
+                  onClick={() => void upgrade(update)}
+                >
+                  {action === "upgrade" ? <LoadingSpinner /> : <ArrowUp className="h-4 w-4" strokeWidth={2} />}
+                </button> : null}
+                {plugin.can_uninstall ? <button
+                  type="button"
+                  className="apple-icon-button text-[var(--danger)]/70 hover:bg-(--danger)/10 hover:text-[var(--danger)]"
+                  title={t("action.uninstall")}
+                  disabled={busy}
+                  aria-label={t("list.uninstallAria", { name: plugin.name })}
+                  onClick={() => void remove(plugin)}
+                >
+                  {action === "remove" ? <LoadingSpinner /> : <TrashIcon />}
+                </button> : null}
+              </> : null}
+            />
+          );
+        })}
+        {loaded && available.map((plugin) => (
+          <PluginCard
+            key={plugin.plugin_id}
+            name={plugin.display_name ?? plugin.name}
+            source={`@${plugin.marketplaceName}`}
+            sourceUrl={marketsByName.get(plugin.marketplaceName)?.source_url}
+            description={plugin.description}
+            iconPath={plugin.icon_path}
+            thirdParty
+            action={<button type="button" className="apple-action-button apple-action-button--small shrink-0" disabled={busy} onClick={() => void install(plugin)}>
+              {pluginAction?.kind === "install" && activePluginId === plugin.plugin_id ? <LoadingSpinner /> : null}
+              {t("action.install")}
+            </button>}
+          />
+        ))}
+      </div>
+      {!loading && !hasResults && !loadError && !availableError ? (
+        query.trim()
+          ? <p className="muted text-sm">{t("list.noMatch")}</p>
+          : <EmptyStateCard icon={<Blocks className="h-5 w-5" strokeWidth={1.8} />}>
+              <p className="muted">{t("list.empty")}</p>
+            </EmptyStateCard>
       ) : null}
-      {!loaded && !catalogLoading ? null : (
-        <>
-          {showUpdates && visibleUpdates.length ? (
-            <section className="plugin-section">
-              <div className="field-label plugin-section-head">
-                {t("board.sectionUpdates")}
-                <span className="apple-chip">{visibleUpdates.length}</span>
-              </div>
-              <div className="apple-group apple-list-card">
-                {visibleUpdates.map((update) => {
-                  const plugin = plugins.find((item) => item.name === update.name);
-                  return (
-                    <div key={`${update.marketplace}/${update.name}`} className="apple-list-row">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <span className="truncate font-semibold">{plugin?.display_name ?? update.name}</span>
-                          {plugin?.version ? <span className="plan-badge shrink-0">v{plugin.version}</span> : null}
-                        </div>
-                        {plugin?.description ? <div className="muted meta-xs truncate">{plugin.description}</div> : null}
-                      </div>
-                      <button type="button" className="apple-action-button shrink-0" onClick={() => {
-                        void upgrade(update)
-                          .then(() => refresh(true))
-                          .catch((error) => feedback.error(String(error)));
-                      }}>
-                        <ArrowUp className="h-4 w-4" strokeWidth={2} />
-                        {t("board.upgradeTo", { version: update.version })}
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          ) : null}
-          {showInstalled && visibleInstalled.length ? (
-            <section className="plugin-section">
-              <div className="field-label plugin-section-head">
-                {t("board.sectionInstalled")}
-                <AppTooltip label={t("board.sectionInstalled")}>
-                  <p>{t("board.codexInstalledHelp")}</p>
-                </AppTooltip>
-                <span className="apple-chip">{visibleInstalled.length}</span>
-              </div>
-              <div className="plugin-board">
-                {visibleInstalled.map((plugin) => (
-                  <PluginCard
-                    key={`${plugin.name}@${plugin.marketplace}`}
-                    name={plugin.display_name ?? plugin.name}
-                    source={plugin.marketplace ? `@${plugin.marketplace}` : undefined}
-                    description={plugin.description}
-                    iconPath={plugin.icon_path}
-                    onOpen={() => setSelectedPlugin(plugin)}
-                    action={<div className="flex shrink-0 items-center gap-2">
-                      {plugin.can_toggle ? <AppSwitch
-                        size="sm"
-                        checked={plugin.enabled}
-                        disabled={Boolean(installing) || checking || upgradingAll}
-                        label={t("action.toggleLabel", { name: plugin.display_name ?? plugin.name })}
-                        onCheckedChange={(next) => void toggleEnabled(plugin, next)}
-                      /> : <>
-                        <PluginStatusDot enabled={plugin.enabled} />
-                        <span className="muted meta-xs" title={t("action.managedHelp")}>{t("action.managed")}</span>
-                      </>}
-                    </div>}
-                    foot={plugin.can_uninstall ? (
-                      <button
-                        type="button"
-                        className="apple-icon-button text-[var(--danger)]/70 hover:bg-(--danger)/10 hover:text-[var(--danger)]"
-                        title={t("action.uninstall")}
-                        disabled={Boolean(installing) || checking || upgradingAll}
-                        aria-label={t("list.uninstallAria", { name: plugin.name })}
-                        onClick={() => void remove(plugin)}
-                      >
-                        {pluginAction?.kind === "remove" && installing === `${plugin.name}@${plugin.marketplace}` ? <LoadingSpinner /> : <TrashIcon />}
-                      </button>
-                    ) : null}
-                    meta={<>
-                      {plugin.version ? <span className="plan-badge max-w-24 truncate" title={plugin.version}>v{plugin.version}</span> : null}
-                      {originChip(plugin)}
-                    </>}
-                  />
-                ))}
-              </div>
-            </section>
-          ) : null}
-          {showAvailable && (catalogLoading || available.length > 0) ? (
-            <section className="plugin-section">
-              <div className="field-label plugin-section-head">
-                {t("board.sectionAvailable")}
-                <AppTooltip label={t("board.sectionAvailable")}>
-                  <p>{t("board.codexAvailableHelp")}</p>
-                </AppTooltip>
-                {catalogLoading ? (
-                  <span className="muted inline-flex items-center" role="status" title={t("board.loadingCatalog")}>
-                    <LoadingSpinner />
-                    <span className="sr-only">{t("board.loadingCatalog")}</span>
-                  </span>
-                ) : catalogRefreshed ? <span className="apple-chip">{available.length}</span> : null}
-              </div>
-              <div className="plugin-board" ref={catalogPage.setGrid} tabIndex={-1} aria-busy={catalogLoading}>
-                {catalogLoading && !available.length ? <PluginCardSkeletons count={catalogPage.columns * 2} /> : null}
-                {available.slice(catalogPage.start, catalogPage.end).map((plugin) => (
-                  <PluginCard
-                    key={plugin.plugin_id}
-                    name={plugin.display_name ?? plugin.name}
-                    source={`@${plugin.marketplaceName}`}
-                    description={plugin.description}
-                    iconPath={plugin.icon_path}
-                    action={
-                      <button type="button" className="apple-icon-button shrink-0 text-accent hover:bg-(--accent)/10" disabled={Boolean(installing) || checking || upgradingAll} title={t("action.install")} aria-label={t("action.install")} onClick={() => void install(plugin)}>
-                        {pluginAction?.kind === "install" && installing === plugin.plugin_id ? <LoadingSpinner /> : <Download className="h-4 w-4" strokeWidth={2} />}
-                      </button>
-                    }
-                  />
-                ))}
-              </div>
-              <PluginCatalogPagination start={catalogPage.start} end={catalogPage.end} total={available.length} loading={catalogLoading} move={catalogPage.move} />
-            </section>
-          ) : null}
-          {boardEmpty ? (
-            query.trim()
-              ? <p className="muted text-sm">{t("list.noMatch")}</p>
-              : <EmptyStateCard icon={<Blocks className="h-5 w-5" strokeWidth={1.8} />}>
-                  <p className="muted">{t("list.empty")}</p>
-                </EmptyStateCard>
-          ) : !query.trim() ? (
-            <>
-              {filter === "updates" && !visibleUpdates.length ? <p className="muted text-sm">{t("market.upToDate")}</p> : null}
-              {filter === "installed" && !visibleInstalled.length ? <p className="muted text-sm">{t("list.empty")}</p> : null}
-              {filter === "available" && catalogLoaded && !catalogLoading && !catalogError && !available.length ? <p className="muted text-sm">{t("list.noMatch")}</p> : null}
-            </>
-          ) : null}
-        </>
-      )}
 
       <AppDialog
         open={showSources}
@@ -585,8 +490,8 @@ export default function CodexPluginsView({
         title={t("sources.title")}
         description={t("sources.description")}
       >
-        <PluginMarketplaceSources target="codex" marketplaces={marketplaces} loaded={marketsLoaded} busy={Boolean(removingMarket || refreshingMarket || installing)} onAdd={addMarketplace}>
-          {marketplaces.map(renderSourceRow)}
+        <PluginMarketplaceSources marketplaces={thirdPartyMarketplaces} loaded={marketsLoaded} busy={Boolean(removingMarket || refreshingMarket || activePluginId)} onAdd={addMarketplace}>
+          {thirdPartyMarketplaces.map(renderSourceRow)}
         </PluginMarketplaceSources>
       </AppDialog>
     </div>

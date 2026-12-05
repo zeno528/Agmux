@@ -1,5 +1,6 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { api } from "../../../api";
+import { api, isTauri } from "../../../api";
 import { useFeedback } from "../../../app/Feedback";
 
 function sourceUrl(source: string): string | null {
@@ -14,25 +15,37 @@ function sourceUrl(source: string): string | null {
   return null;
 }
 
-export default function SourceLink({ source }: { source: string }) {
+export default function SourceLink({ source, label }: { source: string; label?: string }) {
   const feedback = useFeedback();
   const { t } = useTranslation("plugins");
+  const [hoverSuppressed, setHoverSuppressed] = useState(false);
   const url = sourceUrl(source);
-  const label = source.replace(/^https?:\/\/github\.com\//i, "").replace(/\.git$/i, "");
-  if (!url) return <span className="mono muted meta-xs break-all">{source}</span>;
+  const text = label ?? source.replace(/^https?:\/\/github\.com\//i, "").replace(/\.git$/i, "");
+  if (!url) return <span className={label === undefined ? "mono muted meta-xs break-all" : undefined}>{label ?? source}</span>;
   const isGithub = /github\.com/i.test(url);
   return (
-    <button
-      type="button"
-      className="inline-flex min-w-0 items-center gap-1 text-accent hover:underline"
+    <a
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={`inline-flex max-w-full min-w-0 items-center gap-1 no-underline ${label === undefined ? "text-accent" : "transition-colors focus-visible:text-accent"} ${hoverSuppressed ? "" : "hover:text-accent"}`}
+      data-hover-suppressed={hoverSuppressed || undefined}
       title={t("source.openTitle", { url })}
-      aria-label={isGithub ? t("source.openGithub") : t("source.openSource")}
+      aria-label={label === undefined ? (isGithub ? t("source.openGithub") : t("source.openSource")) : undefined}
+      onPointerEnter={() => setHoverSuppressed(false)}
       onClick={(event) => {
         event.stopPropagation();
+        // 打开外部页面时，原窗口可能仍保留鼠标离开前的 :hover。
+        if (label !== undefined && event.detail > 0) {
+          setHoverSuppressed(true);
+          event.currentTarget.blur();
+        }
+        if (!isTauri) return;
+        event.preventDefault();
         void api.openUrl(url).catch((error) => feedback.error(String(error)));
       }}
     >
-      <span className="mono meta-xs break-all">{label}</span>
-    </button>
+      <span className={label === undefined ? "mono meta-xs break-all" : "truncate"}>{text}</span>
+    </a>
   );
 }

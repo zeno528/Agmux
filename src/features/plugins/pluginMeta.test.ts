@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compareMarketplacePlugins, comparePlugins, matchesQuery, resolveAliasInstalled, resolveAppIcon } from "./pluginMeta";
+import { comparePlugins, matchesQuery, resolveAppIcon } from "./pluginMeta";
 
 it("应用优先复用同一服务的官方插件图标，不借用无关插件的图标", () => {
   const plugins = [
@@ -38,30 +38,5 @@ describe("插件列表排序", () => {
       plugin("gmail", "official", "openai-curated-remote"),
     ].sort(comparePlugins);
     expect(ordered.map((item) => item.name)).toEqual(["ponytail", "browser", "documents", "app-69ea", "gmail"]);
-  });
-});
-
-describe("别名安装纠正", () => {
-  it("保留目录的安装标记，补齐远程别名，不合并其他市场的同名插件", () => {
-    const plugin = (name: string, installed: boolean) =>
-      ({ plugin_id: `${name}@m`, name, installed }) as Parameters<typeof resolveAliasInstalled>[0][number];
-    const input = [plugin("canva", false), plugin("grill", false), plugin("github", true)];
-    const resolved = resolveAliasInstalled(input, new Set(["canva@m-remote", "notion@m", "grill@another-market"]));
-    expect(resolved.map((item) => item.installed)).toEqual([true, false, true]);
-    expect(input.map((item) => item.installed)).toEqual([false, false, true]); // 原数组不被就地修改
-  });
-});
-
-describe("市场明细排序", () => {
-  it("已安装在前，组内按名称", () => {
-    const plugin = (name: string, installed: boolean) =>
-      ({ name, installed }) as Parameters<typeof compareMarketplacePlugins>[0];
-    const ordered = [
-      plugin("zeta", false),
-      plugin("canva", true),
-      plugin("beta", false),
-      plugin("app-69ea", true),
-    ].sort(compareMarketplacePlugins);
-    expect(ordered.map((item) => item.name)).toEqual(["app-69ea", "canva", "beta", "zeta"]);
   });
 });

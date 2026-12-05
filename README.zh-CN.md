@@ -102,12 +102,11 @@ Codex 与 Claude Code 并排管理：两个客户端各有自己的供应商页�
 ### Plugins 与 Skills
 
 - 列出已安装的 Codex 插件，查看版本、能力、内容、来源和安装路径。
-- 浏览内置及外部插件 Marketplace。
+- 已安装插件和已添加的第三方市场插件在同一页展示，未安装的第三方插件可直接安装。
 - 市场目录的安装状态与 Codex 桌面端保持一致，通过应用安装的插件桌面端可直接识别。
-- 已安装插件排在市场列表前方；支持仅按插件名搜索，快捷键 Ctrl/Cmd+K。
+- 支持 Ctrl/Cmd+K 搜索插件。
 - 安装需要登录授权的插件时，会提示前往 Codex 桌面端完成认证。
 - 从 GitHub 简写、Git、SSH 或本地 Marketplace 目录添加市场源。
-- 预览并从 GitHub 仓库安装插件，可选指定分支或子目录。
 - 检查并升级第三方 Marketplace 插件，也可以通过 Codex CLI 卸载插件。
 - 导入本地 Skill，预览 `SKILL.md`，检测更新和冲突，并启用、禁用或删除受 Agmux 管理的 Skill。
 - 扫描 `~/.codex/skills`、`~/.claude/skills` 和 `~/.agents/skills` 中的 Skill，同时将 Agmux Skill 注册表与插件内置 Skill 分开管理。

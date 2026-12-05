@@ -1,36 +1,27 @@
 import { RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../../api";
 import { useFeedback } from "../../app/Feedback";
-import { getCachedClaudePluginMarketplaces, loadClaudePluginMarketplaces } from "../../app/managementDataCache";
 import { LoadingSpinner } from "../../components/LoadingSpinner";
 import { TrashIcon } from "../../components/TrashIcon";
 import PluginMarketplaceSources, { PluginMarketplaceRow } from "./components/PluginMarketplaceSources";
-import { CLAUDE_OFFICIAL_MARKETPLACE } from "./claudePluginMeta";
+import { isClaudeOfficialMarketplace } from "./claudePluginMeta";
 import type { ClaudeMarketplace } from "../../types";
 
 /** 市场源管理弹层的内容：增删改 Claude Code 的插件市场来源。 */
-export default function ClaudePluginMarketplaceView({ onChanged }: {
+export default function ClaudePluginMarketplaceView({ marketplaces, loadError, onChanged }: {
+  marketplaces: ClaudeMarketplace[] | null;
+  loadError: string;
   onChanged: () => Promise<void>;
 }) {
   const feedback = useFeedback();
   const { t } = useTranslation("plugins");
-  const [marketplaces, setMarketplaces] = useState<ClaudeMarketplace[]>(() => getCachedClaudePluginMarketplaces() ?? []);
-  const [loaded, setLoaded] = useState(() => getCachedClaudePluginMarketplaces() !== null);
-  const [loadError, setLoadError] = useState("");
   const [busyMarket, setBusyMarket] = useState<string | null>(null);
-  const refresh = async (force = false) => {
-    try { setMarketplaces(await loadClaudePluginMarketplaces(force)); setLoadError(""); }
-    catch (error) { setLoadError(String(error)); }
-    finally { setLoaded(true); }
-  };
-  useEffect(() => { void refresh(); void refresh(true); }, []);
+  const thirdPartyMarketplaces = marketplaces?.filter((marketplace) => !isClaudeOfficialMarketplace(marketplace.name)) ?? [];
 
   const add = async (source: string) => {
     const marketplace = await api.claudeAddPluginMarketplace(source);
-    setMarketplaces(await loadClaudePluginMarketplaces(true));
-    setLoadError("");
     await onChanged();
     return marketplace;
   };
@@ -48,7 +39,6 @@ export default function ClaudePluginMarketplaceView({ onChanged }: {
     try {
       await api.claudeRemovePluginMarketplace(marketplace.name);
       feedback.success(t("claudePlugin.toast.marketRemoved", { name: marketplace.name }));
-      await refresh(true);
       await onChanged();
     } catch (error) {
       feedback.error(String(error));
@@ -62,7 +52,6 @@ export default function ClaudePluginMarketplaceView({ onChanged }: {
     setBusyMarket(marketplace.name);
     try {
       await api.claudeUpdatePluginMarketplace(marketplace.name);
-      await refresh(true);
       await onChanged();
       feedback.success(t("claudePlugin.toast.marketsRefreshed", { count: 1 }));
     } catch (error) {
@@ -75,11 +64,9 @@ export default function ClaudePluginMarketplaceView({ onChanged }: {
   return (
     <div className="space-y-4">
       {loadError ? <p className="muted text-sm">{loadError}</p> : null}
-      <PluginMarketplaceSources target="claude" marketplaces={marketplaces} loaded={loaded} busy={busyMarket !== null} onAdd={add}>
-        {marketplaces.map((marketplace) => (
-          <PluginMarketplaceRow key={marketplace.name} name={marketplace.name} source={marketplace.repo ?? marketplace.path ?? marketplace.installLocation ?? ""}
-            icon={marketplace.name === CLAUDE_OFFICIAL_MARKETPLACE ? <img src="/claude-code.svg" alt="" className="h-4 w-4 shrink-0" draggable="false" /> : null}
-          >
+      <PluginMarketplaceSources marketplaces={thirdPartyMarketplaces} loaded={marketplaces !== null || Boolean(loadError)} busy={busyMarket !== null} onAdd={add}>
+        {thirdPartyMarketplaces.map((marketplace) => (
+          <PluginMarketplaceRow key={marketplace.name} name={marketplace.name} source={marketplace.repo ?? marketplace.path ?? marketplace.installLocation ?? ""}>
             <button type="button" className="apple-icon-button" disabled={busyMarket !== null} title={t("claudePlugin.action.refreshMarkets")} aria-label={t("claudePlugin.refreshMarketAria", { name: marketplace.name })} onClick={() => void update(marketplace)}>
               {busyMarket === marketplace.name ? <LoadingSpinner /> : <RefreshCw size={16} strokeWidth={2} />}
             </button>

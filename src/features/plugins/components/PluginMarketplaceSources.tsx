@@ -3,24 +3,18 @@ import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useFeedback } from "../../../app/Feedback";
 import { LoadingSpinner } from "../../../components/LoadingSpinner";
-import type { ClientTarget } from "../../../components/ClientTargetSwitch";
-import { findConfiguredMarketplace, recommendedMarketplaces } from "../pluginMeta";
 import SourceLink from "./SourceLink";
 
 /** 市场名称、来源链接和右侧操作共用一套行布局。 */
-export function PluginMarketplaceRow({ name, source, icon, children }: {
+export function PluginMarketplaceRow({ name, source, children }: {
   name: string;
   source: string;
-  icon?: ReactNode;
   children?: ReactNode;
 }) {
   return (
     <div className="apple-list-row">
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5">
-          <span className="truncate font-semibold">{name}</span>
-          {icon}
-        </div>
+        <div className="truncate font-semibold">{name}</div>
         <div className="flex items-center gap-1">
           <SourceLink source={source} />
         </div>
@@ -30,9 +24,8 @@ export function PluginMarketplaceRow({ name, source, icon, children }: {
   );
 }
 
-/** 两端共用添加表单与推荐入口；市场行和 CLI 操作由各客户端提供。 */
-export default function PluginMarketplaceSources({ target, marketplaces, loaded, busy, onAdd, children }: {
-  target: ClientTarget;
+/** 两端共用市场源表单，市场行和 CLI 操作由各客户端提供。 */
+export default function PluginMarketplaceSources({ marketplaces, loaded, busy, onAdd, children }: {
   marketplaces: { name: string }[];
   loaded: boolean;
   busy: boolean;
@@ -43,9 +36,6 @@ export default function PluginMarketplaceSources({ target, marketplaces, loaded,
   const feedback = useFeedback();
   const [source, setSource] = useState("");
   const [adding, setAdding] = useState("");
-  const pending = recommendedMarketplaces.filter(
-    (item) => item.clients.some((client) => client === target) && !findConfiguredMarketplace(item, marketplaces),
-  );
   const add = async (value: string) => {
     const trimmed = value.trim();
     if (!trimmed || adding || busy) return;
@@ -74,23 +64,6 @@ export default function PluginMarketplaceSources({ target, marketplaces, loaded,
         {loaded ? <span className="apple-chip">{marketplaces.length}</span> : <LoadingSpinner />}
       </div>
       {marketplaces.length ? <div className="apple-group apple-list-card">{children}</div> : loaded ? <p className="muted text-sm">{t("claudePlugin.noMarkets")}</p> : null}
-      {loaded && pending.length ? (
-        <div className="apple-group apple-list-card">
-          {pending.map((item) => (
-            <div key={item.name} className="apple-list-row">
-              <div className="min-w-0 flex-1">
-                <div className="font-semibold">{item.displayName}</div>
-                <div className="muted mt-0.5 break-words text-sm">{t(item.descriptionKey)}</div>
-                <div className="mono muted meta-xs mt-0.5 truncate">{item.source}</div>
-              </div>
-              <button type="button" className="apple-action-button apple-action-button--small app-button--primary shrink-0" onClick={() => add(item.source)}>
-                {adding === item.source ? <LoadingSpinner /> : <Plus size={16} strokeWidth={2} />}
-                {t("sources.add")}
-              </button>
-            </div>
-          ))}
-        </div>
-      ) : null}
     </fieldset>
   );
 }
