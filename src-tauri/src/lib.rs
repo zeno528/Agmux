@@ -219,6 +219,7 @@ pub fn run() {
             commands::restart_codex,
             commands::set_window_theme,
             commands::set_tray_menu,
+            commands::take_main_window_destination,
             commands::main_window_ready,
             commands::auth_start_browser_login,
             commands::auth_poll_browser_login,

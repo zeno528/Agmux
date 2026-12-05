@@ -1299,8 +1299,13 @@ pub async fn set_tray_menu(app: AppHandle, language: String) -> AppResult<()> {
 }
 
 #[tauri::command]
-pub fn main_window_ready(app: AppHandle) -> Option<crate::main_window::Destination> {
-    crate::main_window::ready(&app)
+pub fn take_main_window_destination(app: AppHandle) -> Option<crate::main_window::Destination> {
+    crate::main_window::take_destination(&app)
+}
+
+#[tauri::command]
+pub fn main_window_ready(app: AppHandle, show: bool) -> bool {
+    crate::main_window::ready(&app, show)
 }
 
 #[tauri::command]

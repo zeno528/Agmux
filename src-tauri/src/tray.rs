@@ -9,7 +9,7 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager,
 };
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_log::log;
 
 use crate::{
@@ -29,7 +29,6 @@ struct TrayState {
     language: Mutex<String>,
     refresh: Mutex<()>,
     switching: AtomicBool,
-    confirming: AtomicBool,
     lightweight: CheckMenuItem<tauri::Wry>,
 }
 
@@ -175,7 +174,6 @@ pub fn setup(
         language: Mutex::new(language.clone()),
         refresh: Mutex::new(()),
         switching: AtomicBool::new(false),
-        confirming: AtomicBool::new(false),
         lightweight,
     });
     // 首帧前仍只构建菜单骨架，供应商在前端加载状态后填充。
@@ -268,60 +266,6 @@ pub fn show_error(app: &AppHandle, message: &str) {
         ))
         .kind(MessageDialogKind::Error)
         .show(|_| {});
-}
-
-fn login_blocks_release(app: &AppHandle, language: &str) -> bool {
-    if !app.state::<CodexOAuthState>().0.has_pending_browser_login() {
-        return false;
-    }
-    show_error(
-        app,
-        localized(
-            language,
-            "请先完成或取消正在进行的 ChatGPT 登录。",
-            "Finish or cancel the current ChatGPT sign-in first.",
-        ),
-    );
-    true
-}
-
-pub fn confirm_window_release(app: &AppHandle, release: fn(&AppHandle)) {
-    let tray = app.state::<TrayState>();
-    let language = tray.language.lock().unwrap().clone();
-    if tray.confirming.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    if login_blocks_release(app, &language) {
-        tray.confirming.store(false, Ordering::Release);
-        return;
-    }
-    let mut dialog = app.dialog()
-        .message(localized(
-            &language,
-            "主窗口将关闭，未保存的编辑将丢失。请先完成正在进行的操作。Agmux 会继续在托盘运行。",
-            "The main window will close and unsaved edits will be lost. Finish any work in progress first. Agmux will keep running in the system tray.",
-        ))
-        .title(localized(&language, "进入轻量模式？", "Enter lightweight mode?"))
-        .kind(MessageDialogKind::Warning)
-        .buttons(MessageDialogButtons::OkCancelCustom(
-            localized(&language, "进入轻量模式", "Enter lightweight mode").into(),
-            localized(&language, "取消", "Cancel").into(),
-        ));
-    if let Some(window) = app
-        .get_webview_window("main")
-        .filter(|window| window.is_visible().unwrap_or(false))
-    {
-        dialog = dialog.parent(&window);
-    }
-    let app = app.clone();
-    dialog.show(move |confirmed| {
-        if confirmed && !login_blocks_release(&app, &language) {
-            release(&app);
-        }
-        app.state::<TrayState>()
-            .confirming
-            .store(false, Ordering::Release);
-    });
 }
 
 #[derive(Serialize, Clone)]

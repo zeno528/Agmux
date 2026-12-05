@@ -637,10 +637,6 @@ impl CodexOAuthManager {
         Ok(Some(account))
     }
 
-    pub(crate) fn has_pending_browser_login(&self) -> bool {
-        self.browser_pending_lock().is_some()
-    }
-
     /// 取消进行中的浏览器登录：丢弃 receiver 使监听线程退出并释放回调端口。
     pub fn cancel_browser_login(&self) {
         if self.clear_pending_browser_login() {
