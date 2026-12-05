@@ -69,7 +69,10 @@ export default function ClaudePluginsView({ activationEpoch, popEpoch, query, se
   useEffect(() => { void refreshMarketplaces(); }, [activationEpoch]);
 
   const visibleInstalled = useMemo(
-    () => inventory.installed.filter((plugin) => matchesQuery({ name: claudePluginParts(plugin.id).name }, query)),
+    () => inventory.installed.filter((plugin) => {
+      const { name, marketplace } = claudePluginParts(plugin.id);
+      return marketplace !== "builtin" && matchesQuery({ name }, query);
+    }),
     [inventory.installed, query],
   );
   const available = useMemo(() => {

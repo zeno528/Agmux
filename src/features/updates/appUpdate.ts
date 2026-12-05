@@ -10,9 +10,6 @@ export interface AppUpdate {
   install: () => Promise<void>;
 }
 
-/** 旧版本把更新标记存 localStorage 的键：启动时兜底消费一次，覆盖升级过渡期 */
-export const UPDATED_VERSION_KEY = "budtty.updated-version";
-
 async function logUpdateEvent(event: UpdateLogEvent, version?: string) {
   await api.logUpdateEvent(event, version).catch(() => undefined);
 }
@@ -60,13 +57,13 @@ export async function checkForAppUpdate(): Promise<AppUpdate | null> {
   try {
     const metadata = await api.checkAppUpdate();
     if (!metadata) {
-      await logUpdateEvent("check_latest");
+      void logUpdateEvent("check_latest");
       return null;
     }
-    await logUpdateEvent("check_available", metadata.version);
+    void logUpdateEvent("check_available", metadata.version);
     return toAppUpdate(new Update(metadata));
   } catch (error) {
-    await logUpdateEvent("check_failure");
+    void logUpdateEvent("check_failure");
     throw error;
   }
 }

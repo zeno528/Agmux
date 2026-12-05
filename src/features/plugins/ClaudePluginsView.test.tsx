@@ -122,7 +122,10 @@ it("升级失败保留更新入口供重试", async () => {
   expect(hooks.load).not.toHaveBeenCalled();
 });
 
-it("同页显示已安装插件和待安装的第三方插件", () => {
+it("同页显示已安装插件和待安装的第三方插件，隐藏 CLI 内置项", () => {
+  hooks.inventory.installed.push({
+    ...hooks.inventory.installed[0], id: "cc-plugin-agents-md@builtin", enabled: false, version: "unknown",
+  });
   const plugin = (name: string, marketplaceName: string) => ({
     name, marketplaceName, pluginId: `${name}@${marketplaceName}`, description: null,
   });

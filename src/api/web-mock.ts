@@ -1759,6 +1759,8 @@ export async function webInvoke<T>(command: string, args?: Record<string, unknow
     // 浏览器调试无系统托盘，两端供应商菜单仅接受调用不产生副作用
     case "set_tray_menu":
       return undefined as T;
+    case "main_window_ready":
+      return null as T;
     case "auth_get_status":
       return webAuthStatus as T;
     case "auth_preview": {

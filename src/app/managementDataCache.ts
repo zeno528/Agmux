@@ -578,14 +578,18 @@ async function tickCliUpdateClient(client: CliClient): Promise<void> {
   await runCliUpdateCheckQuietly(client);
 }
 
-/// 全局懒计时器：首帧后 initialDelayMs 触发首轮，之后每小时醒一次——醒后先看
-/// 冷却闸，没到期只是读个时间戳就继续睡。app 层一次挂载活整个会话，不绑页面。
-export function armCliUpdateTicker(initialDelayMs: number): void {
+/// CLI 先探测本机安装，晚于应用更新检查启动。后续每小时检查一次冷却是否到期。
+export function armCliUpdateTicker(): () => void {
   const tick = () => { for (const client of CLI_UPDATE_CLIENTS) void tickCliUpdateClient(client); };
-  setTimeout(() => {
+  let interval: number | undefined;
+  const initial = window.setTimeout(() => {
     tick();
-    window.setInterval(tick, 60 * 60 * 1000);
-  }, initialDelayMs);
+    interval = window.setInterval(tick, 60 * 60 * 1000);
+  }, 1000);
+  return () => {
+    window.clearTimeout(initial);
+    window.clearInterval(interval);
+  };
 }
 
 // ==================== MCP 差异角标（侧栏 + MCP 页） ====================

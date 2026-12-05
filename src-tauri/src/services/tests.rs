@@ -441,6 +441,7 @@ experimental_bearer_token = "secret"
 
     let context = AppContext::new(paths).unwrap();
     let profile = context.codex_capture_profile("GLM High").unwrap();
+    assert_eq!(context.tray_profiles().unwrap()[0].1.active, None);
     std::fs::write(
         context.paths.codex_config(),
         r#"
@@ -467,6 +468,9 @@ experimental_bearer_token = "old"
         state.active_codex_profile_id.as_deref(),
         Some(profile.id.as_str())
     );
+    let [(_, codex_menu), _, _] = context.tray_profiles().unwrap();
+    assert_eq!(codex_menu.active.as_deref(), Some(profile.id.as_str()));
+    assert_eq!(codex_menu.items[0].name, "GLM High");
     assert!(text.contains("glm-5.3"));
     assert!(text.contains("https://api.example"));
     assert!(text.contains("[mcp_servers.keep]"));

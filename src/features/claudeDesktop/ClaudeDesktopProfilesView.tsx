@@ -38,28 +38,20 @@ function DesktopActionsMenu({ status, busy, restarting, onRestart, onRestore, on
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
-  const diagnosticsPending = useRef(false);
+  const afterMenuExit = useRef<(() => void) | null>(null);
   const position = useFixedMenuPosition(open, trigger.current, menu, "end");
   useMenuDismiss(open, trigger, menu, setOpen);
-  useMenuExit(open, menu);
+  useMenuExit(open, menu, afterMenuExit);
   const actions = [
     { label: t(status.running ? "status.restartButton" : "status.startButton"), icon: status.running ? RotateCw : Play, disabled: !status.installed || restarting, run: onRestart },
-    { label: t("diagnostics.title"), icon: Activity, disabled: false, run: () => {
-      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) onDiagnostics();
-      else diagnosticsPending.current = true;
-    } },
+    { label: t("diagnostics.title"), icon: Activity, disabled: false, run: () => { afterMenuExit.current = onDiagnostics; } },
     { label: t("status.restoreOfficial"), icon: Undo2, disabled: status.deployment_mode !== "3p", run: onRestore },
   ];
   return <>
-    <button ref={trigger} type="button" className="apple-action-button" aria-haspopup="menu" aria-expanded={open} disabled={busy || restarting} onClick={() => { diagnosticsPending.current = false; setOpen((value) => !value); }}>
+    <button ref={trigger} type="button" className="apple-action-button" aria-haspopup="menu" aria-expanded={open} disabled={busy || restarting} onClick={() => setOpen((value) => !value)}>
       {t("status.more")}<ChevronDown size={16} strokeWidth={2} aria-hidden="true" />
     </button>
-    {(open || position) ? createPortal(<div ref={menu} className="app-select-menu app-popover" data-open={open} data-popover-in={open ? "" : undefined} inert={!open} role="menu" aria-label={t("status.more")} style={position}
-      onAnimationEnd={(event) => {
-        if (event.target !== event.currentTarget || event.animationName !== "app-select-menu-out" || !diagnosticsPending.current) return;
-        diagnosticsPending.current = false;
-        onDiagnostics();
-      }}>
+    {(open || position) ? createPortal(<div ref={menu} className="app-select-menu app-popover profile-action-menu" data-open={open} data-popover-in={open ? "" : undefined} inert={!open} role="menu" aria-label={t("status.more")} style={position}>
       {actions.map(({ label, icon: Icon, disabled, run }) => <button key={label} type="button" role="menuitem" className="app-select-option app-selection-state disabled:cursor-not-allowed disabled:opacity-40" disabled={busy || disabled} onClick={() => { setOpen(false); run(); }}>
         <span className="flex items-center gap-2"><Icon size={16} strokeWidth={2} aria-hidden="true" />{label}</span>
       </button>)}

@@ -110,7 +110,7 @@ export function ProfileCardActions({ active, reapply = false, busy, testing, all
   const busyForDelete = busy && !allowInactiveDeleteWhileBusy;
   const FirstMenuIcon = firstMenuAction?.selected ? CircleCheck : Circle;
   const menu = (menuOpen || menuStyle) ? createPortal(
-    <div ref={menuRef} className="app-select-menu app-popover" data-open={menuOpen} data-popover-in={menuOpen ? "" : undefined} inert={!menuOpen} role="menu" aria-label={t("actions.more")} style={{ ...menuStyle, minWidth: "10rem" }}>
+    <div ref={menuRef} className="app-select-menu app-popover profile-action-menu" data-open={menuOpen} data-popover-in={menuOpen ? "" : undefined} inert={!menuOpen} role="menu" aria-label={t("actions.more")} style={{ ...menuStyle, minWidth: "10rem" }}>
       {firstMenuAction ? (
         <button type="button" role="menuitem" className="app-select-option app-selection-state disabled:cursor-not-allowed disabled:opacity-40" disabled={busy || firstMenuAction.selected} onClick={() => { setMenuOpen(false); firstMenuAction.onSelect(); }}>
           <span className="flex items-center gap-2"><FirstMenuIcon className="h-4 w-4" strokeWidth={2} aria-hidden="true" />{firstMenuAction.label}</span>

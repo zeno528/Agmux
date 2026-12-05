@@ -18,7 +18,9 @@ pub enum ClientId {
 }
 
 impl ClientId {
-    fn key(self) -> &'static str {
+    pub(crate) const ALL: [Self; 3] = [Self::Codex, Self::Claude, Self::ClaudeDesktop];
+
+    pub(crate) fn key(self) -> &'static str {
         match self {
             Self::Codex => "codex",
             Self::Claude => "claude",
@@ -29,7 +31,7 @@ impl ClientId {
     /// 日志里用的产品名。`{:?}` 打出来的是内部枚举名 `Claude`，
     /// 对着日志排查的人不直观——统一用产品名 `Claude Code` / `Codex`。
     /// 返回值带空格，落日志时按仓库规范用 `{:?}` 编码。
-    pub(super) fn label(&self) -> &'static str {
+    pub(crate) fn label(&self) -> &'static str {
         match self {
             Self::Codex => "Codex",
             Self::Claude => "Claude Code",

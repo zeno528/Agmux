@@ -177,8 +177,7 @@ describe("SettingsSections", () => {
     expect(settingsSectionsSource).not.toContain('t("about.updateNow")');
     expect(settingsSectionsSource).toContain('t("about.changelog")');
     expect(settingsSectionsSource).toContain("releaseNotesUrl(update?.version ?? version.trim())");
-    expect(settingsSectionsSource).toContain("if (found) {");
-    expect(settingsSectionsSource).toContain("setConfirming(true);");
+    expect(settingsSectionsSource).toContain("if (found) openNotes();");
     expect(settingsSectionsSource).toContain('feedback.success(t("about.upToDate"))');
     expect(settingsSectionsSource).toMatch(/t\("about\.updateTo"\)\}\s+v\{update\.version\}/);
     expect(settingsSectionsSource).not.toContain('className="app-version" title={t("about.updateAvailable"');
@@ -221,14 +220,8 @@ describe("SettingsSections", () => {
     const appShellSource = readFileSync(appShellPath, "utf8");
     // 完整 JSX 串由 appShellLayout.test.ts 独家断言；这里只验证开关由设置项驱动。
     expect(appShellSource).toContain("enabled={Boolean(state?.settings.auto_check_update)");
-    expect(settingsSectionsSource).toContain("if (found) {\n        setConfirming(true);");
+    expect(settingsSectionsSource).toContain("if (found) openNotes();");
     expect(settingsSectionsSource).not.toContain("useEffect(() => { void checkUpdate(); }, []);");
-  });
-
-  it("启动检查用 ref 防重入，避免 StrictMode 双跑导致重复通知", () => {
-    const providerSource = readFileSync(new URL("../updates/AppUpdateProvider.tsx", import.meta.url), "utf8");
-    expect(providerSource).toContain("if (!enabled || autoCheckedRef.current) return;");
-    expect(providerSource).toContain("if (checkingRef.current) return update;");
   });
 
   it("自动检查更新开关位于应用分区而非通用区", () => {

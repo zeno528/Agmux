@@ -5,21 +5,23 @@ pub mod commands;
 pub mod database;
 pub mod error;
 pub mod fsutil;
+mod main_window;
 pub mod models;
 mod network;
 pub mod paths;
 pub mod services;
+mod tray;
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{Emitter, Manager, WindowEvent};
+use tauri::{Manager, RunEvent, WindowEvent};
 use tauri_plugin_log::{
     log, FileOpenStrategy, RotationStrategy, Target, TargetKind, TimezoneStrategy,
 };
-use tauri_plugin_window_state::{Builder as WindowStateBuilder, StateFlags};
+use tauri_plugin_window_state::Builder as WindowStateBuilder;
+
+use crate::main_window::{Destination, MainWindow};
 
 use crate::{models::TrayClickAction, services::AppContext};
 
@@ -28,157 +30,10 @@ fn should_restore_main_window_on_reopen(has_visible_windows: bool) -> bool {
     !has_visible_windows
 }
 
-#[derive(serde::Deserialize)]
-pub struct TrayProfile {
-    pub id: String,
-    pub name: String,
-}
-
 /// 启动时钟：run() 入口的 Instant 交给命令层，前端里程碑折算到同一进程起点。
 pub struct StartupClock(std::time::Instant);
 
 pub struct TrayClickMode(pub AtomicBool);
-
-/// 托盘菜单文案。语言由前端解析后传入（Rust 侧无法得知 "system" 对应哪种系统语言）。
-fn tray_labels(
-    language: &str,
-) -> (
-    &'static str,
-    &'static str,
-    &'static str,
-    &'static str,
-    &'static str,
-) {
-    if language == "en-US" {
-        (
-            "Open main window",
-            "Switch provider",
-            "Accounts",
-            "Settings...",
-            "Quit",
-        )
-    } else {
-        ("打开主界面", "切换供应商", "账号", "设置…", "退出")
-    }
-}
-
-// ponytail: 三客户端的切换菜单各自一组 (profiles, active_id) 散参，语义并列不宜收拢
-#[allow(clippy::too_many_arguments)]
-pub fn tray_menu(
-    app: &tauri::AppHandle,
-    language: &str,
-    profiles: &[TrayProfile],
-    active_profile_id: Option<&str>,
-    claude_profiles: &[TrayProfile],
-    active_claude_profile_id: Option<&str>,
-    claude_desktop_profiles: &[TrayProfile],
-    active_claude_desktop_profile_id: Option<&str>,
-) -> tauri::Result<Menu<tauri::Wry>> {
-    let (show, switch, accounts, settings, quit) = tray_labels(language);
-    let show_item = MenuItem::with_id(app, "show", show, true, None::<&str>)?;
-    let mut switch_menus = Vec::new();
-    for (client, label, profiles, active_profile_id) in [
-        ("codex", "Codex", profiles, active_profile_id),
-        (
-            "claude",
-            "Claude Code",
-            claude_profiles,
-            active_claude_profile_id,
-        ),
-        (
-            "claude-desktop",
-            "Claude Desktop",
-            claude_desktop_profiles,
-            active_claude_desktop_profile_id,
-        ),
-    ] {
-        let active = profiles
-            .iter()
-            .find(|profile| Some(profile.id.as_str()) == active_profile_id);
-        let profile_title = active
-            .map(|profile| profile.name.replace('&', "&&"))
-            .unwrap_or_else(|| switch.to_string());
-        let switch_title = format!("{label} · {profile_title}");
-        #[cfg(target_os = "macos")]
-        let switch_menu = Submenu::with_id_and_native_icon(
-            app,
-            format!("switch:{client}"),
-            switch_title,
-            !profiles.is_empty(),
-            active.map(|_| tauri::menu::NativeIcon::MenuOnState),
-        )?;
-        #[cfg(not(target_os = "macos"))]
-        let switch_menu = Submenu::with_id(
-            app,
-            format!("switch:{client}"),
-            switch_title,
-            !profiles.is_empty(),
-        )?;
-        for profile in profiles {
-            let selected = Some(profile.id.as_str()) == active_profile_id;
-            switch_menu.append(&CheckMenuItem::with_id(
-                app,
-                format!("{client}-profile:{}", profile.id),
-                profile.name.replace('&', "&&"),
-                true,
-                selected,
-                None::<&str>,
-            )?)?;
-        }
-        switch_menus.push((switch_menu, active.is_some()));
-    }
-    let separator_one = PredefinedMenuItem::separator(app)?;
-    let separator_two = PredefinedMenuItem::separator(app)?;
-    let accounts_item = MenuItem::with_id(app, "accounts", accounts, true, None::<&str>)?;
-    let settings_item = MenuItem::with_id(app, "settings", settings, true, None::<&str>)?;
-    let quit_item = MenuItem::with_id(app, "quit", quit, true, None::<&str>)?;
-    let menu = Menu::with_items(
-        app,
-        &[
-            &show_item,
-            &separator_one,
-            &switch_menus[0].0,
-            &switch_menus[1].0,
-            &switch_menus[2].0,
-            &separator_two,
-            &accounts_item,
-            &settings_item,
-            &quit_item,
-        ],
-    )?;
-    #[cfg(windows)]
-    for (index, (_, active)) in switch_menus.iter().enumerate() {
-        if !active {
-            continue;
-        }
-        use tauri::menu::ContextMenu;
-        use windows::Win32::UI::WindowsAndMessaging::{
-            CheckMenuItem, HMENU, MF_BYPOSITION, MF_CHECKED,
-        };
-
-        // Tauri 的 Submenu 没有 checked 属性；直接设置原生菜单的勾选栏，保留文字缩进和子菜单箭头。
-        let result = unsafe {
-            CheckMenuItem(
-                HMENU(menu.hpopupmenu()? as _),
-                (2 + index) as u32,
-                MF_BYPOSITION.0 | MF_CHECKED.0,
-            )
-        };
-        if result == u32::MAX {
-            return Err(std::io::Error::last_os_error().into());
-        }
-    }
-    Ok(menu)
-}
-
-/// 唤出并聚焦主窗口，托盘左键与菜单多个入口共用。
-fn show_main_window(app: &tauri::AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-    }
-}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -294,11 +149,12 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(
             WindowStateBuilder::default()
-                .with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED)
+                .with_state_flags(main_window::STATE_FLAGS)
                 .build(),
         )
         .manage(context)
         .manage(oauth_state)
+        .manage(MainWindow::default())
         .invoke_handler(tauri::generate_handler![
             commands::get_state,
             commands::report_startup_mark,
@@ -363,6 +219,7 @@ pub fn run() {
             commands::restart_codex,
             commands::set_window_theme,
             commands::set_tray_menu,
+            commands::main_window_ready,
             commands::auth_start_browser_login,
             commands::auth_poll_browser_login,
             commands::auth_cancel_browser_login,
@@ -461,10 +318,8 @@ pub fn run() {
                 "[app.start] version=\"{}\" outcome=success msg=\"Agmux 启动\"",
                 env!("CARGO_PKG_VERSION")
             );
-            // macOS 上窗口配置 visible:false 不生效（创建后实际处于可见状态），
-            // 统一先隐藏一次；非静默启动时由前端在 settings 加载后 show()。
             if let Some(window) = app.get_webview_window("main") {
-                let _ = window.hide();
+                main_window::prepare(&window);
             }
 
             use tauri_plugin_autostart::ManagerExt;
@@ -472,7 +327,7 @@ pub fn run() {
             #[cfg(desktop)]
             app.handle()
                 .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-                    show_main_window(app);
+                    main_window::open(app, Destination::Main);
                 }))?;
 
             // 设置加载失败若静默回退默认值，用户配置「消失」且无迹可寻，必须留痕
@@ -485,6 +340,9 @@ pub fn run() {
                     Default::default()
                 }
             };
+            if settings.silent_start {
+                main_window::set_dock_visibility(app.handle(), false);
+            }
             network::set_proxy(settings.proxy_mode.clone(), settings.proxy_url.clone());
             // reg.exe / scutil 属于阻塞平台调用，只在后台记录一次实际网络走向。
             tauri::async_runtime::spawn_blocking(|| {
@@ -526,74 +384,7 @@ pub fn run() {
 
             // 启动时钟交给命令层：前端里程碑（state_ready / window_shown）折算到进程起点
             app.manage(StartupClock(startup_started));
-            let menu = tray_menu(
-                app.handle(),
-                &settings.language,
-                &[],
-                None,
-                &[],
-                None,
-                &[],
-                None,
-            )?;
-            #[cfg(target_os = "macos")]
-            let tray_icon_bytes = include_bytes!("../icons/tray-macos.png");
-            // Windows 不着色托盘图标，使用适合深浅任务栏的中灰版本。
-            #[cfg(not(target_os = "macos"))]
-            let tray_icon_bytes = include_bytes!("../icons/tray-windows.png");
-            TrayIconBuilder::with_id("main")
-                // DEV 与正式版可以同时跑（数据目录、bundle id 都分开），托盘上标出 DEV 免得分不清
-                .tooltip(if cfg!(debug_assertions) { "Agmux DEV" } else { "Agmux" })
-                .icon(
-                    tauri::image::Image::from_bytes(tray_icon_bytes).expect("托盘图标解码失败"),
-                )
-                .icon_as_template(cfg!(target_os = "macos"))
-                .menu(&menu)
-                .show_menu_on_left_click(show_tray_menu_on_left_click)
-                .on_tray_icon_event(|tray, event| {
-                    // 左键行为由设置控制；菜单模式下不再同时唤出主窗口。
-                    if let TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    } = event
-                    {
-                        if tray.app_handle().state::<TrayClickMode>().0.load(Ordering::Relaxed) {
-                            return;
-                        }
-                        show_main_window(tray.app_handle());
-                    }
-                })
-                .on_menu_event(|app, event| match event.id().as_ref() {
-                    "show" => show_main_window(app),
-                    "settings" => {
-                        show_main_window(app);
-                        let _ = app.emit("tray-open-settings", ());
-                    }
-                    "accounts" => {
-                        show_main_window(app);
-                        let _ = app.emit("tray-open-accounts", ());
-                    }
-                    "quit" => app.exit(0),
-                    id => {
-                        for client in ["codex", "claude", "claude-desktop"] {
-                            if let Some(profile_id) = id.strip_prefix(&format!("{client}-profile:")) {
-                                let _ = app.emit("tray-switch-profile", serde_json::json!({
-                                    "client": client, "id": profile_id,
-                                }));
-                                break;
-                            }
-                        }
-                    }
-                })
-                .build(app)?;
-
-            // Windows 运行中的任务栏图标沿用托盘的单色 32x32 PNG。
-            #[cfg(target_os = "windows")]
-            if let Some(main) = app.get_webview_window("main") {
-                let icon = tauri::image::Image::from_bytes(tray_icon_bytes).expect("窗口图标解码失败");
-                let _ = main.set_icon(icon);
-            }
+            tray::setup(app.handle(), settings.language, show_tray_menu_on_left_click)?;
 
             log::info!(
                 "[app.startup] stage=setup_end since_start_ms={} msg=\"Tauri setup 完成\"",
@@ -602,41 +393,40 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
-                let minimize_to_tray = window
-                    .app_handle()
-                    .state::<AppContext>()
-                    .settings()
-                    .map(|settings| settings.minimize_to_tray)
-                    .unwrap_or(false);
-                if minimize_to_tray {
+                let app = window.app_handle();
+                if app.state::<AppContext>().settings().is_ok_and(|settings| settings.minimize_to_tray) {
                     api.prevent_close();
-                    let _ = window.hide();
+                    match window.hide() {
+                        Ok(()) => main_window::set_dock_visibility(app, false),
+                        Err(error) => log::warn!("隐藏主窗口失败: {error}"),
+                    }
+                } else {
+                    app.state::<MainWindow>().allow_close();
                 }
             }
         })
         .build(tauri::generate_context!())
         .expect("error while building Agmux")
-        .run(|app, event| {
-            #[cfg(target_os = "macos")]
+        .run(|app, event| match event {
+            RunEvent::ExitRequested { code: None, api, .. }
+                if app.state::<MainWindow>().keep_alive() =>
             {
-                if let tauri::RunEvent::Reopen {
-                    has_visible_windows,
-                    ..
-                } = event
-                {
-                    if should_restore_main_window_on_reopen(has_visible_windows) {
-                        if let Some(window) = app.get_webview_window("main") {
-                            let _ = window.show();
-                            let _ = window.unminimize();
-                            let _ = window.set_focus();
-                        }
-                    }
-                }
+                api.prevent_exit();
             }
-
-            #[cfg(not(target_os = "macos"))]
-            let _ = (app, event);
+            RunEvent::WindowEvent { label, event: WindowEvent::Destroyed, .. } if label == "main" => {
+                main_window::destroyed(app);
+            }
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen { has_visible_windows, .. }
+                if should_restore_main_window_on_reopen(has_visible_windows) =>
+            {
+                main_window::open(app, Destination::Main);
+            }
+            _ => {}
         });
 }
 
@@ -644,12 +434,6 @@ pub fn run() {
 mod tests {
     use super::*;
     use crate::error::AppResult;
-
-    #[test]
-    fn tray_labels_include_accounts_in_both_languages() {
-        assert_eq!(tray_labels("en-US").2, "Accounts");
-        assert_eq!(tray_labels("zh-CN").2, "账号");
-    }
 
     #[cfg(target_os = "macos")]
     #[test]
