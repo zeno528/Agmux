@@ -36,7 +36,8 @@ interface ToastState {
 
 interface ConfirmationState extends ConfirmOptions {
   id: number;
-  resolve: ((confirmed: boolean) => void) | null;
+  resolve: (confirmed: boolean) => void;
+  result?: boolean;
 }
 
 const toastIcons = { success: Check, error: X, warning: TriangleAlert, info: Info } as const;
@@ -90,13 +91,9 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
     return new Promise<boolean>((resolve) => setConfirmation({ ...options, id, resolve }));
   }, []);
 
-  const closeConfirmation = useCallback((confirmed: boolean) => {
-    setConfirmation((current) => {
-      if (!current?.resolve) return current;
-      current.resolve(confirmed);
-      return { ...current, resolve: null };
-    });
-  }, []);
+  const closeConfirmation = (confirmed: boolean) => {
+    setConfirmation((current) => current && current.result === undefined ? { ...current, result: confirmed } : current);
+  };
 
   const [toastExpanded, setToastExpanded] = useState(false);
 
@@ -167,7 +164,7 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
 
       <AlertDialog.Root
         key={confirmation?.id}
-        open={Boolean(confirmation?.resolve)}
+        open={confirmation !== null && confirmation.result === undefined}
         onOpenChange={(open) => {
           if (!open) closeConfirmation(false);
         }}
@@ -184,7 +181,9 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
             onCloseAutoFocus={(event) => {
               event.preventDefault();
               if (!confirmActionRef.current) (document.activeElement as HTMLElement | null)?.blur();
-              setConfirmation((current) => current?.id === confirmation?.id && !current?.resolve ? null : current);
+              if (confirmation?.result === undefined) return;
+              setConfirmation((current) => current?.id === confirmation.id ? null : current);
+              confirmation.resolve(confirmation.result);
             }}
           >
             <AlertDialog.Title className="app-dialog-title flex items-center gap-1.5">
@@ -196,7 +195,7 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
               {confirmation?.description}
             </AlertDialog.Description>
             <div className="app-dialog-actions">
-              <AlertDialog.Cancel className="apple-action-button" onClick={() => closeConfirmation(false)}>
+              <AlertDialog.Cancel className="apple-action-button">
                 {confirmation?.cancelText ?? t("feedback.cancel")}
               </AlertDialog.Cancel>
               <AlertDialog.Action

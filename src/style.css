@@ -103,6 +103,7 @@
   --motion-fast: 150ms;
   --motion-sidebar: 240ms;
   --motion-layout: 360ms;
+  --motion-dialog: 180ms;
   /* 浮层（菜单/下拉/提示）统一的进场节奏：等比 scale + 淡入，200ms 强缓出。
      出场曲线曾用 antd 的 motionEaseInQuint（cubic-bezier(.755,.05,.855,.06)），
      但那条 200ms 里前 140ms 只走完 14%，可见动作全挤在最后 3 帧；
@@ -794,8 +795,7 @@ main:has(.apple-edit-page) {
 }
 
 /* 标题栏是透明交互层，固定悬浮在窗口顶端（Tauri 自定义标题栏的标准做法）：
-   工作区内容垫到它背后，正常态透过它看到的是同一片 sidebar 底色；弹窗遮罩（z 50）压暗+模糊的
-   也是这片真实内容，因此标题栏在弹窗开/关两态都与全窗无缝衔接，无需任何手绘补色。
+   工作区内容垫到它背后；弹窗打开时工作区虚化，遮罩（z 50）统一压暗底色。
    交互不受影响：z 51 + pointer-events auto（Radix 弹窗打开会给 body 禁指针事件，需显式恢复），
    拖动与窗口按钮在弹窗期间照常可用；弹窗内容层（z 52）在其上，小窗口重叠时弹窗优先。 */
 .apple-window-chrome {
@@ -814,6 +814,12 @@ main:has(.apple-edit-page) {
 .apple-workspace {
   padding-top: var(--window-chrome-height);
   background: var(--sidebar-bg);
+}
+
+/* 直接虚化已绘制的工作区，让遮罩进场时只合成一层半透明底色。 */
+body:has(.app-dialog-overlay[data-state="open"]) .apple-workspace {
+  filter: blur(4px);
+  transition-timing-function: ease-out;
 }
 
 /* 弹窗打开时窗口按钮被遮罩同色压暗：黑色 α 叠加在数值上恰等于 brightness 乘法
@@ -2615,11 +2621,6 @@ button:focus-visible {
   inset: 0;
   z-index: 50;
   background: rgb(0 0 0 / 0.1);
-  -webkit-backdrop-filter: blur(6px) saturate(100%);
-  backdrop-filter: blur(6px) saturate(100%);
-  /* 强制 GPU 合成层（社区标准解法，SO 57736567 等）：否则窗口 resize 连续重排时
-     backdrop-filter 逐帧重采样整窗模糊、快照滞后于实时布局，下层内容/字体会剧烈抖动 */
-  transform: translateZ(0);
 }
 
 :root.dark .app-dialog-overlay {
@@ -2627,14 +2628,19 @@ button:focus-visible {
 }
 
 .app-dialog-panel {
-  --dialog-motion-offset: -16px;
+  --dialog-hidden-transform: scale(0.95);
   position: fixed;
   left: 50%;
   top: 50%;
   z-index: 52;
   max-height: calc(100vh - 2rem);
   overflow-y: auto;
-  transform: translate(-50%, -50%);
+  translate: -50% -50%;
+}
+
+/* Radix 在退场期间保留遮罩及其内联 pointer-events: auto。 */
+:is(.app-dialog-overlay, .app-dialog-panel)[data-state="closed"] {
+  pointer-events: none !important;
 }
 
 .app-dialog-content {
@@ -2831,13 +2837,9 @@ button:focus-visible {
   --oauth-modal-shadow: 0 24px 80px rgba(19, 36, 67, 0.16);
   --oauth-feature-icon: #343438;
   width: min(620px, calc(100vw - 2rem));
-  /* translateZ(0) 合成层提升，理由同 .app-dialog-overlay：消除 resize 期间第二层模糊的重采样抖动 */
-  transform: translate(-50%, -50%) translateZ(0);
   border-radius: 30px;
   background: var(--oauth-modal-surface);
   border: 1px solid var(--oauth-modal-border);
-  -webkit-backdrop-filter: blur(18px);
-  backdrop-filter: blur(18px);
   box-shadow: var(--oauth-modal-shadow);
 }
 
@@ -3439,6 +3441,7 @@ button:focus-visible {
   .app-select-menu[data-popover-out] {
     animation: app-select-menu-out var(--motion-popover) cubic-bezier(0.68, 0, 0.77, 0);
   }
+  body:has(.app-dialog-overlay) .profile-action-menu[data-popover-out] { animation-duration: 0s; }
 
   @keyframes app-select-menu-out {
     from { visibility: visible; opacity: 1; transform: scale(1); }
@@ -3932,21 +3935,16 @@ textarea.app-input::-webkit-scrollbar { width: 0; height: 0; display: none; }
 .app-switch[data-state="checked"]:not(:disabled):is(:active, [data-pressed="true"]) .app-switch-thumb { left: calc(100% - var(--switch-button-width-pressed) - var(--switch-offset)); }
 
 @media (prefers-reduced-motion: no-preference) {
+  .apple-workspace { transition: filter var(--motion-dialog) ease-in; }
   :is(.app-dialog-panel, .app-dialog-overlay)[data-state="open"] {
-    animation: app-dialog-in 200ms ease-out;
+    animation: app-dialog-in var(--motion-dialog) ease-out both;
   }
   :is(.app-dialog-panel, .app-dialog-overlay)[data-state="closed"] {
-    animation: app-dialog-out 200ms ease-in forwards;
+    animation: app-dialog-out var(--motion-dialog) ease-in both;
   }
 
-  @keyframes app-dialog-in {
-    from { opacity: 0; translate: 0 var(--dialog-motion-offset, 0px); }
-    to { opacity: 1; translate: 0 0; }
-  }
-  @keyframes app-dialog-out {
-    from { opacity: 1; translate: 0 0; }
-    to { opacity: 0; translate: 0 var(--dialog-motion-offset, 0px); }
-  }
+  @keyframes app-dialog-in { from { opacity: 0; transform: var(--dialog-hidden-transform, none); } }
+  @keyframes app-dialog-out { to { opacity: 0; transform: var(--dialog-hidden-transform, none); } }
 
   @starting-style {
     .app-toast[data-state="open"] {
