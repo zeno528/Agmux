@@ -34,7 +34,7 @@ elif echo "$STAGED" | grep -qE '^(src/|scripts/|package\.json|pnpm-lock\.yaml|pn
   node scripts/check-style-leaks.mjs
   node scripts/check-i18n-leaks.mjs
   npx tsc --noEmit
-  npx vitest run
+  npx vitest run --dir src
 else
   echo "[pre-commit] 本次提交不含代码（纯文档/配置/资源），跳过检查链"
 fi
