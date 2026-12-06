@@ -314,6 +314,16 @@ let webActiveClaudeDesktopProfileId: string | null = null;
 let webDesktopMode: import("../types").ClaudeDesktopMode = "direct";
 let webDesktopMembers: string[] = [];
 let webDesktopSelectedMembers: string[] | null = null;
+let webAppliedDesktopSnapshot = "";
+
+function desktopSnapshot(ids: string[]) {
+  return JSON.stringify(ids.map((id) => {
+    const profile = webClaudeDesktopProfiles.find((item) => item.id === id);
+    if (!profile) return null;
+    const { name, base_url, api_key, auth_scheme, models } = profile;
+    return [name, base_url, api_key, auth_scheme, models];
+  }));
+}
 
 let webMarketplaces: PluginMarketplace[] = [
   {
@@ -1434,6 +1444,8 @@ export async function webInvoke<T>(command: string, args?: Record<string, unknow
         has_key: Boolean(profile.api_key),
         model: profile.models[0]?.name ?? null,
         requires_routing: desktopRequiresRouting(profile),
+        has_unapplied_changes: profile.id === webActiveClaudeDesktopProfileId &&
+          webAppliedDesktopSnapshot !== desktopSnapshot(webDesktopMode === "aggregate" ? webDesktopMembers : [profile.id]),
         kind: profile.kind,
         admin_url: profile.admin_url,
         icon: profile.icon,
@@ -1507,6 +1519,7 @@ export async function webInvoke<T>(command: string, args?: Record<string, unknow
         webDesktopSelectedMembers = [...profiles];
       }
       webActiveClaudeDesktopProfileId = String(args?.id);
+      webAppliedDesktopSnapshot = desktopSnapshot(profiles);
       return undefined as T;
     }
     case "claude_desktop_reorder_profiles": {
@@ -1526,6 +1539,7 @@ export async function webInvoke<T>(command: string, args?: Record<string, unknow
       // 与 claude_test_profile 同理：浏览器不模拟连通成功
       throw new Error("请在桌面版验证 Claude API 端点和密钥，浏览器调试不模拟连通成功");
     case "claude_desktop_get_diagnostics":
+    case "claude_desktop_set_gateway_port":
       throw new Error("接入概览需要在桌面版读取实际配置与请求记录，浏览器不模拟运行状态");
     case "claude_desktop_get_status":
       return { ...webState().claude_desktop, version: "1.2.3" } as T;

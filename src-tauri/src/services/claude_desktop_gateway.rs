@@ -3,35 +3,82 @@
 //! 让不认 Claude 模型名的上游（GLM/Kimi/MiniMax…）也能接入桌面端。
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc, Mutex,
-};
-use std::time::Instant;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::{Method, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::any;
+use axum::routing::{any, get};
 use serde_json::{json, Value};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
 use crate::error::{app_err, AppResult};
 use crate::models::{
-    ClaudeDesktopDiagnostics, ClaudeDesktopGatewayActivity, ClaudeDesktopModelUsage,
-    ClaudeDesktopRequestInfo, ClaudeDesktopRequestOutcome as Outcome, ClaudeDesktopRouteInfo,
-    ClaudeDesktopTokenUsage,
+    ClaudeDesktopGatewayActivity, ClaudeDesktopGatewayStatus as GatewayStatus,
+    ClaudeDesktopModelUsage, ClaudeDesktopRequestInfo, ClaudeDesktopRequestOutcome as Outcome,
+    ClaudeDesktopRouteInfo, ClaudeDesktopTokenUsage,
 };
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+const STATUS_PATH: &str = "/_agmux/claude-desktop";
+const BUILD_HEADER: &str = "agmux-gateway-build";
+const BUILD: (&str, GatewayStatus) = if cfg!(debug_assertions) {
+    ("dev", GatewayStatus::Dev)
+} else {
+    ("release", GatewayStatus::Release)
+};
+
+pub(super) fn probe(port: u16, local: bool) -> GatewayStatus {
+    if local {
+        return BUILD.1;
+    }
+    let timeout = Duration::from_millis(100);
+    if std::net::TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), timeout).is_err() {
+        return GatewayStatus::Offline;
+    }
+    tauri::async_runtime::block_on(async {
+        let response = crate::network::Network::new(None)
+            .ok()?
+            .builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .ok()?
+            .get(format!("http://127.0.0.1:{port}{STATUS_PATH}"))
+            .timeout(timeout)
+            .send()
+            .await
+            .ok()?;
+        if response.status() != StatusCode::NO_CONTENT {
+            return None;
+        }
+        match response.headers().get(BUILD_HEADER)?.to_str().ok()? {
+            "dev" => Some(GatewayStatus::Dev),
+            "release" => Some(GatewayStatus::Release),
+            _ => None,
+        }
+    })
+    .unwrap_or(GatewayStatus::PortOccupied)
+}
+
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GatewayRoute {
     pub base: String,
     pub key: String,
     pub scheme: String,
     pub model: String,
     pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub menu_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub menu_description: Option<String>,
     pub supports_1m: bool,
+}
+
+impl GatewayRoute {
+    pub(super) fn display_label(&self) -> &str {
+        self.menu_label.as_deref().unwrap_or(&self.label)
+    }
 }
 
 pub struct GatewayConfig {
@@ -43,13 +90,26 @@ struct GatewayState {
     config: GatewayConfig,
     client: reqwest::Client,
     activity: Mutex<GatewayActivity>,
-    running: AtomicBool,
+}
+
+impl GatewayState {
+    fn new(config: GatewayConfig, client: reqwest::Client) -> Self {
+        Self {
+            config,
+            client,
+            activity: Mutex::new(GatewayActivity {
+                started_at_ms: crate::paths::now_ms() as u64,
+                requests: VecDeque::new(),
+                models: BTreeMap::new(),
+            }),
+        }
+    }
 }
 
 pub struct GatewayHandle {
     pub port: u16,
     shutdown: oneshot::Sender<()>,
-    state: Arc<GatewayState>,
+    state: watch::Sender<Arc<GatewayState>>,
 }
 
 impl std::fmt::Debug for GatewayHandle {
@@ -63,20 +123,18 @@ impl std::fmt::Debug for GatewayHandle {
 
 impl GatewayHandle {
     pub fn is_running(&self) -> bool {
-        self.state.running.load(Ordering::Relaxed)
+        !self.state.is_closed()
     }
 
-    pub fn diagnostics(&self, data: &mut ClaudeDesktopDiagnostics) -> AppResult<()> {
-        data.routes = self
-            .state
-            .config
-            .routes
-            .iter()
-            .map(|(id, route)| route_info(id, route))
-            .collect();
+    pub fn replace_config(&self, config: GatewayConfig, client: reqwest::Client) {
+        self.state
+            .send_replace(Arc::new(GatewayState::new(config, client)));
+    }
+
+    pub fn activity(&self) -> AppResult<ClaudeDesktopGatewayActivity> {
+        let state = self.state.borrow().clone();
         let (started_at_ms, requests, models) = {
-            let activity = self
-                .state
+            let activity = state
                 .activity
                 .lock()
                 .map_err(|_| app_err!("网关诊断锁已损坏"))?;
@@ -86,15 +144,14 @@ impl GatewayHandle {
                 activity.models.values().cloned().collect(),
             )
         };
-        data.activity = ClaudeDesktopGatewayActivity {
+        Ok(ClaudeDesktopGatewayActivity {
             started_at_ms: Some(started_at_ms),
             requests: requests
                 .iter()
                 .filter_map(|entry| entry.lock().ok().map(|entry| entry.clone()))
                 .collect(),
             models,
-        };
-        Ok(())
+        })
     }
 
     pub fn stop(self) {
@@ -114,6 +171,7 @@ pub(super) fn route_info(id: &str, route: &GatewayRoute) -> ClaudeDesktopRouteIn
         })
         .unwrap_or_else(|| "-".into());
     ClaudeDesktopRouteInfo {
+        provider_id: None,
         desktop_model: id.to_string(),
         upstream_model: route.model.clone(),
         label: route.label.clone(),
@@ -411,7 +469,11 @@ fn authorized(headers: &axum::http::HeaderMap, token: &str) -> bool {
     bearer == Some(token) || api_key == Some(token)
 }
 
-async fn proxy(State(state): State<Arc<GatewayState>>, request: Request<Body>) -> Response {
+async fn proxy(
+    State(current): State<watch::Receiver<Arc<GatewayState>>>,
+    request: Request<Body>,
+) -> Response {
+    let state = current.borrow().clone();
     if !authorized(request.headers(), &state.config.token) {
         return (StatusCode::UNAUTHORIZED, "invalid gateway token").into_response();
     }
@@ -429,7 +491,11 @@ async fn proxy(State(state): State<Arc<GatewayState>>, request: Request<Body>) -
             .routes
             .iter()
             .map(|(name, route)| {
-                let mut model = json!({ "id": name, "type": "model", "display_name": route.label });
+                let mut model =
+                    json!({ "id": name, "type": "model", "display_name": route.display_label() });
+                if let Some(description) = &route.menu_description {
+                    model["description"] = json!(description);
+                }
                 if let Some(behavior) = super::claude_desktop::alias_behavior(name) {
                     model["behaves_as"] = json!(behavior);
                 }
@@ -470,7 +536,16 @@ async fn proxy(State(state): State<Arc<GatewayState>>, request: Request<Body>) -
     let Some((id, route)) = payload
         .get("model")
         .and_then(Value::as_str)
-        .and_then(|model| state.config.routes.get_key_value(model))
+        .and_then(|model| {
+            let one_m = model
+                .strip_suffix("[1m]")
+                .or_else(|| model.strip_suffix("[1M]"));
+            state
+                .config
+                .routes
+                .get_key_value(one_m.unwrap_or(model))
+                .filter(|(_, route)| one_m.is_none() || route.supports_1m)
+        })
     else {
         let mut tracker = RequestTracker::new(&state, parts.uri.path(), None, started);
         tracker.headers(400, false);
@@ -577,7 +652,7 @@ async fn proxy(State(state): State<Arc<GatewayState>>, request: Request<Body>) -
         })
 }
 
-/// 绑定随机端口并常驻后台；调用方持有 handle，drop 前主动 stop()。
+/// 端口为 0 时由系统分配；调用方持有 handle，drop 前主动 stop()。
 pub fn start_blocking(
     config: GatewayConfig,
     client: reqwest::Client,
@@ -586,34 +661,27 @@ pub fn start_blocking(
     tauri::async_runtime::block_on(async move {
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
             .await
-            .map_err(|error| app_err!("路由网关监听失败: {error}"))?;
+            .map_err(|error| app_err!("路由网关无法监听 127.0.0.1:{port}: {error}"))?;
         let port = listener
             .local_addr()
             .map_err(|error| app_err!("路由网关取端口失败: {error}"))?
             .port();
         let (shutdown, receiver) = oneshot::channel::<()>();
-        let state = Arc::new(GatewayState {
-            config,
-            client,
-            activity: Mutex::new(GatewayActivity {
-                started_at_ms: crate::paths::now_ms() as u64,
-                requests: VecDeque::new(),
-                models: BTreeMap::new(),
-            }),
-            running: AtomicBool::new(true),
-        });
+        let (state, current) = watch::channel(Arc::new(GatewayState::new(config, client)));
         let app = axum::Router::new()
+            .route(
+                STATUS_PATH,
+                get(|| async { (StatusCode::NO_CONTENT, [(BUILD_HEADER, BUILD.0)]) }),
+            )
             .fallback(any(proxy))
-            .with_state(state.clone());
+            .with_state(current);
         let server = axum::serve(listener, app).with_graceful_shutdown(async move {
             let _ = receiver.await;
         });
-        let serving = state.clone();
         tauri::async_runtime::spawn(async move {
             if server.await.is_err() {
                 tauri_plugin_log::log::warn!("[gateway.claude-desktop.serve] outcome=failure failure_kind=io_error msg=\"本地网关服务退出\"");
             }
-            serving.running.store(false, Ordering::Relaxed);
         });
         Ok(GatewayHandle {
             port,
@@ -639,6 +707,8 @@ mod tests {
                         scheme: "bearer".into(),
                         model: "actual-model".into(),
                         label: "Provider / Model".into(),
+                        menu_label: None,
+                        menu_description: None,
                         supports_1m: false,
                     },
                 )]),
@@ -649,7 +719,6 @@ mod tests {
                 requests: VecDeque::new(),
                 models: BTreeMap::new(),
             }),
-            running: AtomicBool::new(true),
         })
     }
 

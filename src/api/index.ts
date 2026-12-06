@@ -211,6 +211,7 @@ export const api = {
   claudeDesktopDuplicateProfile: (id: string) => call<ClaudeDesktopProfileDetail>("claude_desktop_duplicate_profile", { id }),
   claudeDesktopTestProfile: (id: string) => call<CodexProfileConnectionResult>("claude_desktop_test_profile", { id }),
   claudeDesktopGetDiagnostics: () => call<import("../types").ClaudeDesktopDiagnostics>("claude_desktop_get_diagnostics"),
+  claudeDesktopSetGatewayPort: (port: number) => call<boolean>("claude_desktop_set_gateway_port", { port }),
   claudeDesktopGetStatus: () => call<ClaudeDesktopAppStatus>("claude_desktop_get_status"),
   claudeDesktopRestoreOfficial: () => call<void>("claude_desktop_restore_official"),
   claudeDesktopRestart: () => call<void>("claude_desktop_restart"),

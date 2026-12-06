@@ -108,9 +108,11 @@ function ClaudeDesktopProfileCard({ profile, active, reapply, busy, testing, act
     cachedBalance: balanceCache[profile.id],
     source: "claude-desktop",
   });
+  const titleBadge = defaultMember ? tDesktop("modes.defaultProvider")
+    : onApply && active && profile.has_unapplied_changes ? tDesktop("modes.pending") : undefined;
   return (
     <SortableCard id={profile.id} active={active && Boolean(onApply)} onClick={onEdit} title={tProfiles("card.clickToEdit")} handleTitle={tProfiles("card.dragToReorder")}>
-      <ProfileCardContent profile={cardProfile(profile)} hideModel titleBadge={defaultMember ? tDesktop("modes.defaultProvider") : undefined} balanceInfos={balance.balanceInfos} balanceError={balance.balanceError} balanceRefreshing={balance.balanceRefreshing} onRefreshBalance={balance.refreshBalance} onOpenAdmin={() => void api.openUrl(profile.admin_url!).catch((error) => feedback.error(String(error)))} />
+      <ProfileCardContent profile={cardProfile(profile)} hideModel titleBadge={titleBadge} balanceInfos={balance.balanceInfos} balanceError={balance.balanceError} balanceRefreshing={balance.balanceRefreshing} onRefreshBalance={balance.refreshBalance} onOpenAdmin={() => void api.openUrl(profile.admin_url!).catch((error) => feedback.error(String(error)))} />
       <ProfileCardActions active={active} reapply={reapply} busy={busy} testing={testing}
         modelControl={onMember ? (
           <span className="inline-flex" title={tDesktop("modes.include")}>
@@ -150,7 +152,6 @@ export default function ClaudeDesktopProfilesView({ activeId, status, onChanged,
   const [mode, setMode] = useState<ClaudeDesktopMode>(status.mode);
   const [members, setMembers] = useState<string[]>(() => selectedAggregateMembers(status, activeId));
   const [defaultId, setDefaultId] = useState(activeId);
-  const [editedActiveId, setEditedActiveId] = useState<string | null>(null);
   useEffect(() => { setMode(status.mode); }, [status.mode]);
   useEffect(() => { setDefaultId(activeId); }, [activeId]);
   useEffect(() => { setMembers(selectedAggregateMembers(status, activeId)); }, [activeId, status.members.join("\0"), status.selected_members?.join("\0")]);
@@ -207,8 +208,7 @@ export default function ClaudeDesktopProfilesView({ activeId, status, onChanged,
     }
   };
 
-  const closeEdit = async (saved = false) => {
-    if (saved && editingProfile?.id === activeId) setEditedActiveId(activeId);
+  const closeEdit = async () => {
     setEditingProfile(null);
     setEditDetail(null);
     setCreatingProfile(false);
@@ -217,13 +217,15 @@ export default function ClaudeDesktopProfilesView({ activeId, status, onChanged,
   };
 
   const restartDesktop = async () => {
-    if (restarting) return;
+    if (restarting) return false;
     setRestarting(true);
     try {
       await api.claudeDesktopRestart();
       onChanged();
+      return true;
     } catch (error) {
       feedback.error(String(error));
+      return false;
     } finally {
       setRestarting(false);
     }
@@ -250,7 +252,7 @@ export default function ClaudeDesktopProfilesView({ activeId, status, onChanged,
     }
   };
 
-  if (diagnosticsOpen) return <ClaudeDesktopDiagnostics activeProfile={items.find((profile) => profile.id === activeId)} onBack={() => setDiagnosticsOpen(false)} />;
+  if (diagnosticsOpen) return <ClaudeDesktopDiagnostics profiles={items} activeId={activeId} restarting={restarting} onRestart={restartDesktop} onBack={() => setDiagnosticsOpen(false)} />;
 
   if (creatingProfile || editingProfile) {
     return (
@@ -258,7 +260,7 @@ export default function ClaudeDesktopProfilesView({ activeId, status, onChanged,
         profile={editingProfile}
         create={creatingProfile}
         initialDetail={editDetail}
-        onBack={(saved) => void closeEdit(saved)}
+        onBack={() => void closeEdit()}
       />
     );
   }
@@ -280,7 +282,6 @@ export default function ClaudeDesktopProfilesView({ activeId, status, onChanged,
         () => feedback.confirm({ title: t("writeback.overwriteTitle", { ns: "common" }), description: t("writeback.overwriteDescription", { ns: "common", file: "claude_desktop_config.json", name: profile.name }), confirmText: t("writeback.overwriteConfirm", { ns: "common" }), destructive: true }),
       );
       if (!applied) return;
-      setEditedActiveId(null);
       if (targetMode === "aggregate") setMembers(nextMembers);
       setMode(targetMode);
       feedback.success(t("status.applyRestartHint"));
@@ -374,7 +375,7 @@ export default function ClaudeDesktopProfilesView({ activeId, status, onChanged,
   const membershipChanged = members.length !== appliedMembers.length || members.some((id) => !appliedMembers.includes(id));
   const aggregate = mode === "aggregate";
   const selectedDefault = items.find((profile) => profile.id === defaultId && members.includes(profile.id));
-  const aggregateChanged = status.mode !== "aggregate" || defaultId !== activeId || membershipChanged || Boolean(editedActiveId);
+  const aggregateChanged = status.mode !== "aggregate" || defaultId !== activeId || membershipChanged || items.some((profile) => profile.id === activeId && profile.has_unapplied_changes);
   const aggregateApplied = !aggregateChanged && status.gateway_running;
   const modes = ["direct", "route", "aggregate"] as const;
   const icons = { direct: Plug, route: Route, aggregate: Layers2 };
@@ -453,7 +454,7 @@ export default function ClaudeDesktopProfilesView({ activeId, status, onChanged,
               ) : null}
               <SortableContext items={items.map((item) => item.id)} strategy={verticalListSortingStrategy}>
                 {items.map((profile) => <ClaudeDesktopProfileCard key={profile.id} profile={profile}
-                  active={profile.id === activeId} reapply={mode !== status.mode || profile.id === editedActiveId || (mode !== "direct" && !status.gateway_running)}
+                  active={profile.id === activeId} reapply={mode !== status.mode || profile.has_unapplied_changes || (mode !== "direct" && !status.gateway_running)}
                   busy={working} testing={testingId === profile.id} activationEpoch={activationEpoch} coldStart={coldStart} balanceCache={balanceCache}
                   member={members.includes(profile.id)} onMember={aggregate ? () => void toggleMember(profile.id) : undefined}
                   defaultMember={aggregate && selectedDefault?.id === profile.id} onDefaultMember={aggregate ? () => void toggleMember(profile.id, true) : undefined}

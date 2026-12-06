@@ -70,7 +70,7 @@ describe("供应商创建的两步流程", () => {
     };
     const save = vi.spyOn(api, "claudeDesktopSaveProfile").mockResolvedValue(detail);
     try {
-      const profile = { ...detail, has_key: true, model: null, requires_routing: false };
+      const profile = { ...detail, has_key: true, model: null, requires_routing: false, has_unapplied_changes: false };
       const editor = ClaudeDesktopProfileEdit({ profile, initialDetail: detail, onBack: vi.fn() });
       const render = () => {
         hooks.cursor = 0;

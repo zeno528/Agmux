@@ -270,6 +270,7 @@ pub fn run() {
             commands::claude_desktop_get_profile_balance,
             commands::claude_desktop_delete_profile,
             commands::claude_desktop_apply_profile,
+            commands::claude_desktop_set_gateway_port,
             commands::claude_desktop_set_members,
             commands::claude_desktop_reorder_profiles,
             commands::claude_desktop_duplicate_profile,

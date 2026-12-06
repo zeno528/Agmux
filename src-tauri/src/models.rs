@@ -574,6 +574,7 @@ pub struct ClaudeDesktopProfileSummary {
     /// 首个槽位的模型名（卡片快速识别用）。
     pub model: Option<String>,
     pub requires_routing: bool,
+    pub has_unapplied_changes: bool,
     pub kind: Option<String>,
     pub admin_url: Option<String>,
     pub icon: Option<String>,
@@ -634,6 +635,8 @@ pub struct ClaudeDesktopAppStatus {
 /// 接入诊断只输出路由元信息，不输出凭证、URL 查询参数和请求正文。
 #[derive(Debug, Clone, Serialize)]
 pub struct ClaudeDesktopRouteInfo {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_id: Option<String>,
     pub desktop_model: String,
     pub upstream_model: String,
     pub label: String,
@@ -693,11 +696,27 @@ pub struct ClaudeDesktopGatewayActivity {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct ClaudeDesktopLiveGateway {
+    pub port: u16,
+    pub status: ClaudeDesktopGatewayStatus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClaudeDesktopGatewayStatus {
+    Dev,
+    Release,
+    PortOccupied,
+    Offline,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct ClaudeDesktopDiagnostics {
     pub mode: ClaudeDesktopMode,
     pub active_name: Option<String>,
     pub gateway_running: bool,
-    pub gateway_url: Option<String>,
+    pub gateway_port: u16,
+    pub live_gateway: Option<ClaudeDesktopLiveGateway>,
     pub live_matches: bool,
     pub routes: Vec<ClaudeDesktopRouteInfo>,
     pub activity: ClaudeDesktopGatewayActivity,

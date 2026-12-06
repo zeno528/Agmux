@@ -210,6 +210,7 @@ export interface ClaudeDesktopProfileSummary {
   has_key: boolean;
   model: string | null;
   requires_routing: boolean;
+  has_unapplied_changes: boolean;
   kind: string | null;
   admin_url: string | null;
   icon: string | null;
@@ -247,6 +248,7 @@ export interface ClaudeDesktopAppStatus {
 }
 
 export interface ClaudeDesktopRouteInfo {
+  provider_id?: string;
   desktop_model: string;
   upstream_model: string;
   label: string;
@@ -287,7 +289,11 @@ export interface ClaudeDesktopDiagnostics {
   mode: ClaudeDesktopMode;
   active_name: string | null;
   gateway_running: boolean;
-  gateway_url: string | null;
+  gateway_port: number;
+  live_gateway: {
+    port: number;
+    status: "dev" | "release" | "port_occupied" | "offline";
+  } | null;
   live_matches: boolean;
   routes: ClaudeDesktopRouteInfo[];
   activity: {

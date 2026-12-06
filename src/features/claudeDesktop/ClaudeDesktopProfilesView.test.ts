@@ -30,7 +30,7 @@ describe("aggregate banner", () => {
   // mock 掉 createPortal 后 document.body 仍会作为参数求值，给个桩
   (globalThis as { document?: unknown }).document = { body: { nodeType: 1 } };
   const summary = (id: string, name: string): ClaudeDesktopProfileSummary => ({
-    id, name, base_url: "https://fixture.example", has_key: true, model: null, requires_routing: false,
+    id, name, base_url: "https://fixture.example", has_key: true, model: null, requires_routing: false, has_unapplied_changes: false,
     kind: null, admin_url: null, icon: null, show_balance: false, updated_at: "0",
   });
   const status = (overrides: Partial<ClaudeDesktopAppStatus>): ClaudeDesktopAppStatus => ({
@@ -63,6 +63,11 @@ describe("aggregate banner", () => {
     const pending = render("p1", status({ members: ["p1"], selected_members: ["p1", "p2"] }));
     expect(pending).toContain("有更改未应用");
     expect(applyButton(pending)).not.toContain('disabled=""');
+
+    setClaudeDesktopProfilesCache([{ ...summary("p1", "First"), has_unapplied_changes: true }, summary("p2", "Second")]);
+    const saved = render("p1", status({ members: ["p1", "p2"], selected_members: ["p1", "p2"] }));
+    expect(saved).toContain("有更改未应用");
+    expect(applyButton(saved)).not.toContain('disabled=""');
 
     // 没有默认供应商：按钮禁用并提示先选默认
     const empty = render(null, status({ members: [], selected_members: [], gateway_running: false }));

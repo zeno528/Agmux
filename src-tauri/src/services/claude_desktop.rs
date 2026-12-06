@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::claude_desktop_gateway::{self, GatewayConfig, GatewayRoute};
+use super::claude_desktop_gateway::{self, GatewayConfig, GatewayHandle, GatewayRoute};
 use super::sync;
 use super::AppContext;
 use crate::codex::process as codex_process;
@@ -22,9 +22,9 @@ use crate::database::StoredClaudeDesktopProfile;
 use crate::error::{app_err, AppResult, ProfileApplyError};
 use crate::fsutil::{atomic_write, backup_file};
 use crate::models::{
-    ClaudeDesktopAppStatus, ClaudeDesktopDiagnostics, ClaudeDesktopMode, ClaudeDesktopModelSlot,
-    ClaudeDesktopProfileDetail, ClaudeDesktopProfileInput, ClaudeDesktopProfileSummary,
-    ClaudeDesktopRouting,
+    ClaudeDesktopAppStatus, ClaudeDesktopDiagnostics, ClaudeDesktopLiveGateway, ClaudeDesktopMode,
+    ClaudeDesktopModelSlot, ClaudeDesktopProfileDetail, ClaudeDesktopProfileInput,
+    ClaudeDesktopProfileSummary, ClaudeDesktopRouting,
 };
 use crate::paths::now_ms;
 
@@ -67,15 +67,25 @@ pub(super) fn alias_behavior(name: &str) -> Option<&'static str> {
         .and_then(|slot| canonical_catalog(slot))
 }
 
+const AGGREGATE_MODEL_PREFIX: &str = "claude-sonnet-agmux-";
+
+fn aggregate_model_id(provider_id: &str, model: &str) -> String {
+    let digest = Sha256::digest(format!("{provider_id}\0{model}").as_bytes());
+    format!(
+        "{AGGREGATE_MODEL_PREFIX}{}",
+        digest[..8]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    )
+}
+
 // DeepSeek 官方端点按 Claude 前缀映射模型；Flash 不能用 Opus 前缀（会调用 Pro）。
-fn direct_model_id(
-    profile: &StoredClaudeDesktopProfile,
-    model: &ClaudeDesktopModelSlot,
-) -> Option<String> {
+fn direct_model_id(base_url: Option<&str>, model: &ClaudeDesktopModelSlot) -> Option<String> {
     if is_desktop_model_id(&model.name) {
         return Some(model.name.clone());
     }
-    let url = url::Url::parse(profile.base_url.as_deref()?).ok()?;
+    let url = url::Url::parse(base_url?).ok()?;
     if url.scheme() != "https"
         || url.host_str() != Some("api.deepseek.com")
         || url.path().trim_end_matches('/') != "/anthropic"
@@ -122,6 +132,15 @@ impl Desktop3pPaths {
 
     fn meta(&self) -> PathBuf {
         self.library.join(META_FILE_NAME)
+    }
+
+    fn applied_id(&self) -> AppResult<Option<String>> {
+        let config = read_json_object(&self.config, CONFIG_FILE_NAME)?;
+        if config.get("deploymentMode").and_then(Value::as_str) == Some("3p") {
+            Ok(read_meta(&self.meta())?.and_then(|meta| meta.applied_id))
+        } else {
+            Ok(None)
+        }
     }
 }
 
@@ -204,28 +223,16 @@ fn validate_desktop_api_key(key: Option<&str>) -> AppResult<()> {
 fn render_profile(
     profile: &StoredClaudeDesktopProfile,
     gateway: Option<(&str, &str, &BTreeMap<String, GatewayRoute>)>,
-) -> AppResult<Vec<u8>> {
-    let (base_url, api_key) = match gateway {
-        Some((url, token, _)) => (url.to_string(), token.to_string()),
+) -> AppResult<String> {
+    let (base_url, api_key, auth_scheme) = match gateway {
+        Some((url, token, _)) => (url, token, "bearer"),
         None => (
-            profile.base_url.clone().unwrap_or_default(),
-            profile.api_key.clone().unwrap_or_default(),
+            profile.base_url.as_deref().unwrap_or_default(),
+            profile.api_key.as_deref().unwrap_or_default(),
+            profile.auth_scheme.as_str(),
         ),
     };
-    let mut document = serde_json::Map::new();
-    document.insert("inferenceProvider".into(), json!("gateway"));
-    document.insert("inferenceCredentialKind".into(), json!("static"));
-    document.insert("inferenceGatewayBaseUrl".into(), json!(base_url));
-    document.insert("inferenceGatewayApiKey".into(), json!(api_key));
-    document.insert(
-        "inferenceGatewayAuthScheme".into(),
-        json!(if gateway.is_some() {
-            "bearer"
-        } else {
-            &profile.auth_scheme
-        }),
-    );
-    let mut models: Vec<Value> = match gateway {
+    let (mut models, discovery) = match gateway {
         Some((_, _, routes)) => {
             let mut entries: Vec<_> = routes.iter().collect();
             entries.sort_by_key(|(id, _)| {
@@ -234,26 +241,27 @@ fn render_profile(
                     .position(|slot| canonical_catalog(slot) == Some(id.as_str()))
                     .unwrap_or(SLOT_ORDER.len())
             });
-            entries
+            let models = entries
                 .into_iter()
                 .map(|(id, route)| {
-                    json!({
-                        "name":id, "labelOverride":route.label, "supports1m":route.supports_1m
-                    })
+                    let mut model = json!({
+                        "name":id, "labelOverride":route.display_label(), "supports1m":route.supports_1m
+                    });
+                    // 旧路由快照没有菜单元数据，当时也没有写 prefer1m。
+                    if route.supports_1m && route.menu_label.is_some() {
+                        model["prefer1m"] = json!(true);
+                    }
+                    model
                 })
-                .collect()
+                .collect();
+            (models, true)
         }
         None => {
-            let mut rendered = render_models(&profile.models);
-            for (entry, model) in rendered.iter_mut().zip(parse_models(&profile.models)) {
-                if let Some(id) = direct_model_id(profile, &model).filter(|id| id != &model.name) {
-                    entry["name"] = json!(id);
-                    if entry.get("labelOverride").is_none() {
-                        entry["labelOverride"] = json!(model.name);
-                    }
-                }
-            }
-            rendered
+            let slots = parse_models(&profile.models);
+            (
+                render_models(&slots, profile.base_url.as_deref()),
+                slots.is_empty(),
+            )
         }
     };
     for model in &mut models {
@@ -265,16 +273,20 @@ fn render_profile(
             model["behavesAs"] = json!(behavior);
         }
     }
+    let mut document = json!({
+        "inferenceProvider": "gateway",
+        "inferenceCredentialKind": "static",
+        "inferenceGatewayBaseUrl": base_url,
+        "inferenceGatewayApiKey": api_key,
+        "inferenceGatewayAuthScheme": auth_scheme,
+    });
     if !models.is_empty() {
-        document.insert("inferenceModels".into(), Value::Array(models));
+        document["inferenceModels"] = Value::Array(models);
     }
-    document.insert("coworkEgressAllowedHosts".into(), json!(["*"]));
-    document.insert("disableDeploymentModeChooser".into(), json!(true));
-    document.insert(
-        "modelDiscoveryEnabled".into(),
-        json!(gateway.is_some() || parse_models(&profile.models).is_empty()),
-    );
-    serde_json::to_vec_pretty(&Value::Object(document))
+    document["coworkEgressAllowedHosts"] = json!(["*"]);
+    document["disableDeploymentModeChooser"] = json!(true);
+    document["modelDiscoveryEnabled"] = json!(discovery);
+    serde_json::to_string_pretty(&document)
         .map_err(|error| app_err!("Claude Desktop 配置序列化失败: {error}"))
 }
 
@@ -307,20 +319,29 @@ fn parse_models(text: &Option<String>) -> Vec<ClaudeDesktopModelSlot> {
     models
 }
 
-fn render_models(models: &Option<String>) -> Vec<Value> {
-    parse_models(models)
-        .into_iter()
+fn render_models(models: &[ClaudeDesktopModelSlot], base_url: Option<&str>) -> Vec<Value> {
+    models
+        .iter()
         .filter(|slot| !slot.name.trim().is_empty())
         .map(|slot| {
-            let mut entry = serde_json::Map::new();
-            entry.insert("name".into(), json!(slot.name));
-            if let Some(label) = slot.label_override.filter(|label| !label.trim().is_empty()) {
-                entry.insert("labelOverride".into(), json!(label));
+            let mut entry = json!({"name": slot.name});
+            if let Some(label) = slot
+                .label_override
+                .as_deref()
+                .filter(|label| !label.trim().is_empty())
+            {
+                entry["labelOverride"] = json!(label);
             }
             if slot.supports_1m {
-                entry.insert("supports1m".into(), json!(true));
+                entry["supports1m"] = json!(true);
             }
-            Value::Object(entry)
+            if let Some(id) = direct_model_id(base_url, slot).filter(|id| id != &slot.name) {
+                entry["name"] = json!(id);
+                if entry.get("labelOverride").is_none() {
+                    entry["labelOverride"] = json!(slot.name);
+                }
+            }
+            entry
         })
         .collect()
 }
@@ -423,7 +444,7 @@ fn summary(profile: &StoredClaudeDesktopProfile) -> ClaudeDesktopProfileSummary 
     let models = parse_models(&profile.models);
     let requires_routing = models
         .iter()
-        .any(|model| direct_model_id(profile, model).is_none());
+        .any(|model| direct_model_id(profile.base_url.as_deref(), model).is_none());
     ClaudeDesktopProfileSummary {
         id: profile.id.clone(),
         name: profile.name.clone(),
@@ -434,6 +455,7 @@ fn summary(profile: &StoredClaudeDesktopProfile) -> ClaudeDesktopProfileSummary 
             .is_some_and(|key| !key.is_empty() && !is_desktop_encrypted_key(key)),
         model: models.into_iter().map(|model| model.name).next(),
         requires_routing,
+        has_unapplied_changes: false,
         kind: profile.kind.clone(),
         admin_url: profile.admin_url.clone(),
         icon: profile.icon.clone(),
@@ -461,13 +483,15 @@ fn detail(profile: StoredClaudeDesktopProfile) -> ClaudeDesktopProfileDetail {
 }
 
 impl AppContext {
-    /// 停掉当前路由网关（若有）。拿不到锁说明持锁线程在写，跳过等它自己收尾。
-    fn stop_desktop_gateway(&self) {
-        if let Ok(mut guard) = self.desktop_gateway.lock() {
-            if let Some(handle) = guard.take() {
-                handle.stop();
-            }
+    fn replace_desktop_gateway(&self, gateway: Option<GatewayHandle>) -> AppResult<()> {
+        let mut current = self
+            .desktop_gateway
+            .lock()
+            .map_err(|_| app_err!("路由网关状态锁已损坏"))?;
+        if let Some(previous) = std::mem::replace(&mut *current, gateway) {
+            previous.stop();
         }
+        Ok(())
     }
 
     /// 本机 3P 目录（根候选挂在 AppPaths，随测试注入 home）。
@@ -501,7 +525,7 @@ impl AppContext {
     }
 
     pub fn claude_desktop_diagnostics(&self) -> AppResult<ClaudeDesktopDiagnostics> {
-        let _guard = self
+        let guard = self
             .operation
             .lock()
             .map_err(|_| app_err!("操作锁已损坏"))?;
@@ -526,41 +550,39 @@ impl AppContext {
                 Some((url, &routing.token, &applied_routes)),
             )?)
         } else {
-            routing
-                .snapshot
-                .as_ref()
-                .map(|snapshot| snapshot.as_bytes().to_vec())
+            routing.snapshot
         };
         let paths = self.desktop3p();
-        let live_matches = if let (Some(profile), Some(expected)) = (&active, expected) {
-            let mode = read_json_object(&paths.config, CONFIG_FILE_NAME)?;
-            let ours = read_meta(&paths.meta())?
-                .and_then(|meta| meta.applied_id)
-                .as_deref()
-                == Some(profile.config_uuid.as_str());
-            let live = std::fs::read(paths.profile(&profile.config_uuid))
-                .ok()
-                .and_then(|raw| serde_json::from_slice::<ProfileFile>(&raw).ok());
-            let expected: ProfileFile = serde_json::from_slice(&expected)
+        let selected = paths.applied_id()?;
+        let live = selected
+            .as_deref()
+            .filter(|id| Path::new(id).file_name().is_some_and(|name| name == *id))
+            .and_then(|id| std::fs::read(paths.profile(id)).ok())
+            .and_then(|raw| serde_json::from_slice::<ProfileFile>(&raw).ok());
+        let ours = active
+            .as_ref()
+            .is_some_and(|profile| selected.as_deref() == Some(profile.config_uuid.as_str()));
+        let live_port = live
+            .as_ref()
+            .and_then(|live| url::Url::parse(live.base_url.as_deref()?).ok())
+            .filter(|url| url.scheme() == "http" && url.host_str() == Some("127.0.0.1"))
+            .and_then(|url| url.port());
+        let live_matches = if let Some(expected) = expected {
+            let expected: ProfileFile = serde_json::from_str(&expected)
                 .map_err(|error| app_err!("已应用快照无效: {error}"))?;
-            ours && mode.get("deploymentMode").and_then(Value::as_str) == Some("3p")
-                && live.is_some_and(|live| {
-                    live.base_url == expected.base_url
-                        && !expected
-                            .api_key
-                            .as_deref()
-                            .is_some_and(is_desktop_encrypted_key)
-                        && (live.api_key == expected.api_key
-                            || (live
+            let expected_key = expected.api_key.as_deref().unwrap_or_default();
+            ours && live.is_some_and(|live| {
+                live.base_url == expected.base_url
+                    && !is_desktop_encrypted_key(expected_key)
+                    && (live.api_key == expected.api_key
+                        || (!expected_key.is_empty()
+                            && live
                                 .api_key
                                 .as_deref()
-                                .is_some_and(is_desktop_encrypted_key)
-                                && expected.api_key.as_deref().is_some_and(|key| {
-                                    !key.is_empty() && !is_desktop_encrypted_key(key)
-                                })))
-                        && live.auth_scheme == expected.auth_scheme
-                        && live.inference_models == expected.inference_models
-                })
+                                .is_some_and(is_desktop_encrypted_key)))
+                    && live.auth_scheme == expected.auth_scheme
+                    && live.inference_models == expected.inference_models
+            })
         } else {
             false
         };
@@ -571,29 +593,75 @@ impl AppContext {
         let gateway_running = handle.as_ref().is_some_and(|gateway| gateway.is_running());
         let mut data = ClaudeDesktopDiagnostics {
             mode: routing.mode,
-            active_name: active.map(|profile| profile.name),
+            active_name: active.as_ref().map(|profile| profile.name.clone()),
             gateway_running,
-            gateway_url,
+            gateway_port: routing.port,
+            live_gateway: None,
             live_matches,
             routes: applied_routes
                 .iter()
-                .map(|(id, route)| claude_desktop_gateway::route_info(id, route))
+                .map(|(id, route)| {
+                    let mut info = claude_desktop_gateway::route_info(id, route);
+                    if routing.mode == ClaudeDesktopMode::Aggregate
+                        && id.starts_with(AGGREGATE_MODEL_PREFIX)
+                    {
+                        info.provider_id = routing
+                            .members
+                            .iter()
+                            .find(|provider| aggregate_model_id(provider, &route.model) == *id)
+                            .cloned();
+                    } else {
+                        info.provider_id = active.as_ref().map(|profile| profile.id.clone());
+                    }
+                    info
+                })
                 .collect(),
-            activity: Default::default(),
+            activity: handle
+                .as_ref()
+                .map(|gateway| gateway.activity())
+                .transpose()?
+                .unwrap_or_default(),
         };
-        if let Some(gateway) = handle.as_ref() {
-            gateway.diagnostics(&mut data)?;
-        }
+        drop(handle);
+        drop(guard);
+        data.live_gateway = live_port.map(|port| ClaudeDesktopLiveGateway {
+            port,
+            status: claude_desktop_gateway::probe(port, gateway_running && routing.port == port),
+        });
         Ok(data)
     }
 
     pub fn claude_desktop_list(&self) -> AppResult<Vec<ClaudeDesktopProfileSummary>> {
-        Ok(self
-            .database
-            .claude_desktop_profiles()?
+        let active = self.database.active_claude_desktop_profile()?;
+        let profiles = self.database.claude_desktop_profiles()?;
+        let mut summaries: Vec<_> = profiles.iter().map(summary).collect();
+        if let Some(index) = profiles
             .iter()
-            .map(summary)
-            .collect())
+            .position(|profile| Some(profile.id.as_str()) == active.as_deref())
+        {
+            let routing = self.database.claude_desktop_routing()?;
+            let profile = &profiles[index];
+            let matches = if routing.mode == ClaudeDesktopMode::Direct {
+                let draft = render_profile(profile, None)?;
+                routing.snapshot.as_ref() == Some(&draft)
+                    && !read_meta(&self.desktop3p().meta()).is_ok_and(|meta| {
+                        meta.is_some_and(|meta| {
+                            meta.entries.iter().any(|entry| {
+                                entry.id == profile.config_uuid && entry.name != profile.name
+                            })
+                        })
+                    })
+            } else {
+                let applied: Option<BTreeMap<String, GatewayRoute>> = routing
+                    .gateway_routes
+                    .as_deref()
+                    .and_then(|snapshot| serde_json::from_str(snapshot).ok());
+                self.desktop_gateway_config(profile, &routing)
+                    .is_ok_and(|draft| applied.as_ref() == Some(&draft))
+            };
+            summaries[index].has_unapplied_changes = !matches;
+        }
+        Ok(summaries)
     }
 
     pub fn claude_desktop_get(&self, id: &str) -> AppResult<ClaudeDesktopProfileDetail> {
@@ -772,7 +840,7 @@ impl AppContext {
             if routing.mode == ClaudeDesktopMode::Direct {
                 if models
                     .iter()
-                    .any(|model| direct_model_id(&profile, model).is_none())
+                    .any(|model| direct_model_id(profile.base_url.as_deref(), model).is_none())
                 {
                     return Err(app_err!("直连需要 Claude 角色模型 ID，请改用路由或聚合"));
                 }
@@ -787,19 +855,14 @@ impl AppContext {
                         .ok_or_else(|| app_err!("模型角色无效"))?
                         .to_string()
                 } else {
-                    let digest = Sha256::digest(format!("{id}\0{}", model.name).as_bytes());
-                    format!(
-                        "claude-sonnet-agmux-{}",
-                        digest[..8]
-                            .iter()
-                            .map(|byte| format!("{byte:02x}"))
-                            .collect::<String>()
-                    )
+                    aggregate_model_id(&id, &model.name)
                 };
                 let label = model
                     .label_override
                     .filter(|label| !label.trim().is_empty())
                     .unwrap_or_else(|| model.name.clone());
+                let context = if model.supports_1m { " · 1M" } else { "" };
+                let description = format!("{} · {}{context}", profile.name, model.name);
                 routes.insert(
                     route_id,
                     GatewayRoute {
@@ -808,6 +871,8 @@ impl AppContext {
                         scheme: profile.auth_scheme.clone(),
                         model: model.name,
                         label: format!("{} / {label}", profile.name),
+                        menu_label: Some(label),
+                        menu_description: Some(description),
                         supports_1m: model.supports_1m,
                     },
                 );
@@ -841,6 +906,11 @@ impl AppContext {
             return Ok(());
         };
         let _ = self.database.claude_desktop_profile(&id)?;
+        let handle = Self::start_applied_desktop_gateway(&routing)?;
+        self.replace_desktop_gateway(Some(handle))
+    }
+
+    fn start_applied_desktop_gateway(routing: &ClaudeDesktopRouting) -> AppResult<GatewayHandle> {
         let routes = serde_json::from_str(
             routing
                 .gateway_routes
@@ -852,19 +922,72 @@ impl AppContext {
             .map_err(|error| app_err!("{error}"))?
             .client()
             .map_err(|error| app_err!("{error}"))?;
-        let handle = claude_desktop_gateway::start_blocking(
+        claude_desktop_gateway::start_blocking(
             GatewayConfig {
-                token: routing.token,
+                token: routing.token.clone(),
                 routes,
             },
             client,
             routing.port,
-        )?;
-        *self
-            .desktop_gateway
+        )
+    }
+
+    /// 返回是否改写了当前 Live 地址，调用方据此提示重启。
+    pub fn claude_desktop_set_gateway_port(&self, port: u16) -> AppResult<bool> {
+        if port < 1024 {
+            return Err(app_err!("网关端口应在 1024–65535 之间"));
+        }
+        let _guard = self
+            .operation
             .lock()
-            .map_err(|_| app_err!("路由状态锁已损坏"))? = Some(handle);
-        Ok(())
+            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let mut routing = self.database.claude_desktop_routing()?;
+        if port == routing.port {
+            return Ok(false);
+        }
+        if routing.mode == ClaudeDesktopMode::Direct {
+            let _listener = std::net::TcpListener::bind(("127.0.0.1", port))
+                .map_err(|error| app_err!("路由网关无法监听 127.0.0.1:{port}: {error}"))?;
+            routing.port = port;
+            self.database.save_claude_desktop_routing(&routing)?;
+            return Ok(false);
+        }
+        let paths = self.desktop3p();
+        let active = self
+            .database
+            .active_claude_desktop_profile()?
+            .ok_or_else(|| app_err!("请先在当前 Agmux 应用路由配置"))?;
+        let stored = self.database.claude_desktop_profile(&active)?;
+        let path = paths.profile(&stored.config_uuid);
+        let old_url = format!("http://127.0.0.1:{}", routing.port);
+        let live = (paths.applied_id()?.as_deref() == Some(stored.config_uuid.as_str()))
+            .then(|| read_json_object(&path, "Claude Desktop Live"))
+            .transpose()?
+            .filter(|live| {
+                live.get("inferenceGatewayBaseUrl").and_then(Value::as_str)
+                    == Some(old_url.as_str())
+            });
+        routing.port = port;
+        let handle = Self::start_applied_desktop_gateway(&routing)?;
+        let changed_live = if let Some(mut live) = live {
+            live.insert(
+                "inferenceGatewayBaseUrl".into(),
+                json!(format!("http://127.0.0.1:{port}")),
+            );
+            let bytes = serde_json::to_vec_pretty(&live)
+                .map_err(|error| app_err!("Claude Desktop 配置序列化失败: {error}"))?;
+            backup_file(&path, &self.paths.config_backup, "claude-desktop-profile")?;
+            crate::fsutil::with_file_rollback(std::slice::from_ref(&path), || {
+                atomic_write(&path, &bytes)?;
+                self.database.save_claude_desktop_routing(&routing)
+            })?;
+            true
+        } else {
+            self.database.save_claude_desktop_routing(&routing)?;
+            false
+        };
+        self.replace_desktop_gateway(Some(handle))?;
+        Ok(changed_live)
     }
 
     /// 聚合开关只记住选择；不改 live、当前网关或激活供应商。
@@ -924,7 +1047,7 @@ impl AppContext {
         }
         let route = routing.mode != ClaudeDesktopMode::Direct;
         let config = self.desktop_gateway_config(&stored, &routing)?;
-        routing.gateway_routes = if route {
+        let gateway_routes = if route {
             Some(
                 serde_json::to_string(&config)
                     .map_err(|error| app_err!("网关快照序列化失败: {error}"))?,
@@ -933,35 +1056,41 @@ impl AppContext {
             None
         };
         let mut pending_gateway = None;
-        let mut gateway = None;
+        let mut gateway_update = None;
         if route {
-            if routing.token.is_empty() {
+            if routing.token.is_empty() || gateway_routes != routing.gateway_routes {
                 routing.token = new_gateway_token()?;
             }
             let client = tauri::async_runtime::block_on(crate::network::Network::current())
                 .map_err(|error| app_err!("{error}"))?
                 .client()
                 .map_err(|error| app_err!("{error}"))?;
-            // 切换使用新端口，旧网关保留到落盘成功；重启恢复才重用已保存端口。
-            let handle = claude_desktop_gateway::start_blocking(
-                GatewayConfig {
-                    token: routing.token.clone(),
-                    routes: config.clone(),
-                },
-                client,
-                0,
-            )?;
-            routing.port = handle.port;
-            gateway = Some((
-                format!("http://127.0.0.1:{}", handle.port),
-                routing.token.clone(),
-            ));
-            pending_gateway = Some(handle);
+            let gateway = GatewayConfig {
+                token: routing.token.clone(),
+                routes: config.clone(),
+            };
+            let reuse = self
+                .desktop_gateway
+                .lock()
+                .map_err(|_| app_err!("路由网关状态锁已损坏"))?
+                .as_ref()
+                .is_some_and(|current| current.port == routing.port && current.is_running());
+            if reuse {
+                gateway_update = Some((gateway, client));
+            } else {
+                let handle = claude_desktop_gateway::start_blocking(gateway, client, routing.port)?;
+                routing.port = handle.port;
+                pending_gateway = Some(handle);
+            }
         }
-        routing.snapshot = Some(
-            String::from_utf8(render_profile(&stored, None)?)
-                .map_err(|error| app_err!("配置编码失败: {error}"))?,
-        );
+        routing.gateway_routes = gateway_routes;
+        let snapshot = render_profile(&stored, None)?;
+        let gateway_profile = route
+            .then(|| {
+                let url = format!("http://127.0.0.1:{}", routing.port);
+                render_profile(&stored, Some((&url, &routing.token, &config)))
+            })
+            .transpose()?;
         let profile_path = paths.profile(&stored.config_uuid);
         let meta_path = paths.meta();
         let previous_path = self
@@ -1023,12 +1152,7 @@ impl AppContext {
             )?;
             atomic_write(
                 &profile_path,
-                &render_profile(
-                    &stored,
-                    gateway
-                        .as_ref()
-                        .map(|(url, token)| (url.as_str(), token.as_str(), &config)),
-                )?,
+                gateway_profile.as_deref().unwrap_or(&snapshot).as_bytes(),
             )?;
             let mut meta = read_meta(&meta_path)?.unwrap_or_default();
             meta.entries.retain(|entry| !our_uuids.contains(&entry.id));
@@ -1038,6 +1162,7 @@ impl AppContext {
             });
             meta.applied_id = Some(stored.config_uuid.clone());
             write_meta(&meta, &meta_path)?;
+            routing.snapshot = Some(snapshot);
             self.database.commit_claude_desktop_apply(
                 Some(id),
                 &routing,
@@ -1046,12 +1171,15 @@ impl AppContext {
             )
         });
         result?;
-        let mut current = self
-            .desktop_gateway
-            .lock()
-            .map_err(|_| app_err!("路由网关状态锁已损坏"))?;
-        if let Some(previous) = std::mem::replace(&mut *current, pending_gateway) {
-            previous.stop();
+        if let Some((config, client)) = gateway_update {
+            self.desktop_gateway
+                .lock()
+                .map_err(|_| app_err!("路由网关状态锁已损坏"))?
+                .as_ref()
+                .expect("apply holds the operation lock")
+                .replace_config(config, client);
+        } else {
+            self.replace_desktop_gateway(pending_gateway)?;
         }
         tauri_plugin_log::log::info!(
             "[apply.claude-desktop] profile_id={id} outcome=success msg=\"已写入 Claude Desktop 3P 配置，需完全重启桌面端生效\""
@@ -1101,6 +1229,7 @@ impl AppContext {
             meta_path.clone(),
         ];
         rollback_paths.extend(owned_files.iter().cloned());
+        let routing = self.database.claude_desktop_routing()?;
         let mut next_meta = meta;
         crate::fsutil::with_file_rollback(&rollback_paths, || {
             merge_deployment_mode(&paths.config, "1p")?;
@@ -1125,17 +1254,15 @@ impl AppContext {
             self.database.commit_claude_desktop_apply(
                 None,
                 &ClaudeDesktopRouting {
-                    selected_members: {
-                        let routing = self.database.claude_desktop_routing()?;
-                        routing.selected_members.or(Some(routing.members))
-                    },
+                    port: routing.port,
+                    selected_members: routing.selected_members.or(Some(routing.members)),
                     ..Default::default()
                 },
                 "official",
                 &now_ms().to_string(),
             )
         })?;
-        self.stop_desktop_gateway();
+        self.replace_desktop_gateway(None)?;
         tauri_plugin_log::log::info!(
             "[restore.claude-desktop] outcome=success msg=\"已恢复 Claude Desktop 官方模式，需完全重启桌面端生效\""
         );
@@ -1206,8 +1333,7 @@ impl AppContext {
             }
         };
         let mut routing = self.database.claude_desktop_routing()?;
-        let snapshot = String::from_utf8(render_profile(&stored, None)?)
-            .map_err(|error| app_err!("配置编码失败: {error}"))?;
+        let snapshot = render_profile(&stored, None)?;
         if routing.mode != ClaudeDesktopMode::Direct
             || routing
                 .snapshot
@@ -1243,7 +1369,9 @@ impl AppContext {
         let mut live_models = parse_live_models(&live.inference_models);
         if live.base_url == stored.base_url {
             for (live, expected) in live_models.iter_mut().zip(parse_models(&stored.models)) {
-                if direct_model_id(&stored, &expected).as_deref() == Some(live.name.as_str()) {
+                if direct_model_id(stored.base_url.as_deref(), &expected).as_deref()
+                    == Some(live.name.as_str())
+                {
                     if live.name != expected.name
                         && expected.label_override.is_none()
                         && live.label_override.as_deref() == Some(expected.name.as_str())
@@ -1287,10 +1415,7 @@ impl AppContext {
             serde_json::to_string(&input.models)
                 .map_err(|error| app_err!("模型序列化失败: {error}"))?,
         );
-        routing.snapshot = Some(
-            String::from_utf8(render_profile(&synced, None)?)
-                .map_err(|error| app_err!("配置编码失败: {error}"))?,
-        );
+        routing.snapshot = Some(render_profile(&synced, None)?);
         self.database.update_claude_desktop_profile(
             &id,
             &input,
@@ -1737,13 +1862,17 @@ mod tests {
         let mut input = deepseek_input();
         input.auth_scheme = None;
         input.base_url = Some("https://relay.example/anthropic".into());
-        input.models = Some(vec![ClaudeDesktopModelSlot {
-            slot: "sonnet".into(),
-            name: "deepseek-flash".into(),
-            label_override: None,
-            supports_1m: false,
-            upstream_model: None,
-        }]);
+        input.models = Some(
+            SLOT_ORDER
+                .map(|slot| ClaudeDesktopModelSlot {
+                    slot: slot.into(),
+                    name: "deepseek-flash".into(),
+                    label_override: (slot == "opus").then(|| "Flash".into()),
+                    supports_1m: true,
+                    upstream_model: None,
+                })
+                .into(),
+        );
         let created = context.claude_desktop_save(None, input).unwrap();
         let stored = context
             .database
@@ -1773,11 +1902,12 @@ mod tests {
             &std::fs::read(context.desktop3p().profile(&stored.config_uuid)).unwrap(),
         )
         .unwrap();
-        assert_eq!(live["inferenceModels"][0]["name"], "claude-sonnet-5-5");
-        assert_eq!(
-            live["inferenceModels"][0]["labelOverride"],
-            "DeepSeek / deepseek-flash"
-        );
+        let models = live["inferenceModels"].as_array().unwrap();
+        assert_eq!(models.len(), 4);
+        assert_eq!(models[0]["name"], "claude-sonnet-5-5");
+        assert_eq!(models[0]["labelOverride"], "deepseek-flash");
+        assert_eq!(models[1]["labelOverride"], "Flash");
+        assert!(models.iter().all(|model| model["prefer1m"] == true));
         assert_eq!(
             context.claude_desktop_get(&created.id).unwrap().models[0].name,
             "deepseek-flash"
@@ -1879,18 +2009,18 @@ mod tests {
             .database
             .claude_desktop_profile(&profile.id)
             .unwrap();
-        let routes = BTreeMap::from([(
-            "claude-sonnet-agmux-012345abcdef".into(),
-            GatewayRoute {
-                base: "https://upstream.example".into(),
-                key: "private-key".into(),
-                scheme: "bearer".into(),
-                model: "actual-model".into(),
-                label: "Provider / Model".into(),
-                supports_1m: false,
-            },
-        )]);
-        let profile: Value = serde_json::from_slice(
+        let routes: BTreeMap<String, GatewayRoute> = serde_json::from_value(json!({
+            "claude-sonnet-agmux-012345abcdef": {
+                "base": "https://upstream.example",
+                "key": "private-key",
+                "scheme": "bearer",
+                "model": "actual-model",
+                "label": "Provider / Model",
+                "supports_1m": true
+            }
+        }))
+        .unwrap();
+        let profile: Value = serde_json::from_str(
             &render_profile(
                 &stored,
                 Some(("http://127.0.0.1:12345", "local-token", &routes)),
@@ -1901,6 +2031,9 @@ mod tests {
         let model = &profile["inferenceModels"][0];
         assert_eq!(model["name"], "claude-sonnet-agmux-012345abcdef");
         assert_eq!(model["behavesAs"], "claude-sonnet-5-5");
+        assert_eq!(model["labelOverride"], "Provider / Model");
+        assert_eq!(model["supports1m"], true);
+        assert!(model.get("prefer1m").is_none());
         assert_eq!(
             routes["claude-sonnet-agmux-012345abcdef"].model,
             "actual-model"
@@ -1986,11 +2119,11 @@ mod tests {
             .all(|model| model.name == "deepseek-flash"));
         let mut pro = created.models[0].clone();
         pro.name = "deepseek-v4-pro".into();
-        assert!(direct_model_id(&stored, &pro)
+        assert!(direct_model_id(stored.base_url.as_deref(), &pro)
             .unwrap()
             .starts_with("claude-opus-"));
         pro.name = "unknown-model".into();
-        assert!(direct_model_id(&stored, &pro).is_none());
+        assert!(direct_model_id(stored.base_url.as_deref(), &pro).is_none());
     }
 
     #[test]
@@ -2046,7 +2179,7 @@ mod tests {
         let diagnostics = context.claude_desktop_diagnostics().unwrap();
         assert!(diagnostics.live_matches);
         assert!(!diagnostics.gateway_running);
-        assert!(diagnostics.gateway_url.is_none());
+        assert_eq!(diagnostics.gateway_port, 0);
         assert!(diagnostics.activity.started_at_ms.is_none());
         assert!(diagnostics.activity.models.is_empty());
         let mut modified = live;
@@ -2074,6 +2207,7 @@ mod tests {
             .unwrap();
         context.get_state().unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert!(context.claude_desktop_list().unwrap()[0].has_unapplied_changes);
         assert_eq!(
             context
                 .claude_desktop_get(&stored.id)
@@ -2083,8 +2217,16 @@ mod tests {
             Some("edited-key")
         );
         context.claude_desktop_apply(&stored.id).unwrap();
+        assert!(!context.claude_desktop_list().unwrap()[0].has_unapplied_changes);
         let live: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         assert_eq!(live["inferenceGatewayApiKey"], "edited-key");
+        let mut renamed = deepseek_input();
+        renamed.api_key = Some("edited-key".into());
+        renamed.name = "Renamed".into();
+        context
+            .claude_desktop_save(Some(&stored.id), renamed)
+            .unwrap();
+        assert!(context.claude_desktop_list().unwrap()[0].has_unapplied_changes);
     }
 
     #[test]
@@ -2139,7 +2281,7 @@ mod tests {
                                 slot: "sonnet".into(),
                                 name: model.into(),
                                 label_override: None,
-                                supports_1m: false,
+                                supports_1m: model == "glm-fixture",
                                 upstream_model: None,
                             }]),
                             ..Default::default()
@@ -2166,6 +2308,14 @@ mod tests {
             .unwrap()
             .unwrap();
             let routing = context.database.claude_desktop_routing().unwrap();
+            let pending = || {
+                context
+                    .claude_desktop_list()
+                    .unwrap()
+                    .iter()
+                    .any(|profile| profile.has_unapplied_changes)
+            };
+            assert!(!pending());
             let url = format!("http://127.0.0.1:{}", routing.port);
             let catalog: Value = client
                 .get(format!("{url}/v1/models"))
@@ -2178,10 +2328,25 @@ mod tests {
                 .unwrap();
             assert_eq!(catalog["data"].as_array().unwrap().len(), 2);
             for model in catalog["data"].as_array().unwrap() {
+                let first = model["display_name"] == "glm-fixture";
+                assert_eq!(
+                    model["description"],
+                    if first {
+                        "First · glm-fixture · 1M"
+                    } else {
+                        "Second · kimi-fixture"
+                    }
+                );
+                let id = model["id"].as_str().unwrap();
+                let requested = if first {
+                    format!("{id}[1m]")
+                } else {
+                    id.to_string()
+                };
                 let response: Value = client
                     .post(format!("{url}/v1/messages"))
                     .bearer_auth(&routing.token)
-                    .json(&json!({"model":model["id"],"messages":[],"thinking":{"type":"adaptive"},"output_config":{"effort":"max"}}))
+                    .json(&json!({"model":requested,"messages":[],"thinking":{"type":"adaptive"},"output_config":{"effort":"max"}}))
                     .send()
                     .await
                     .unwrap()
@@ -2197,11 +2362,7 @@ mod tests {
                 {
                     assert_eq!(model["behaves_as"], "claude-sonnet-5-5");
                 }
-                if model["display_name"]
-                    .as_str()
-                    .unwrap()
-                    .starts_with("First /")
-                {
+                if first {
                     assert_eq!(response["key"], "Bearer first-key");
                     assert_eq!(response["model"], "glm-fixture");
                 } else {
@@ -2231,6 +2392,14 @@ mod tests {
             assert!(diagnostics.live_matches);
             assert!(diagnostics.gateway_running);
             assert_eq!(diagnostics.routes.len(), 2);
+            for route in &diagnostics.routes {
+                let provider = if route.upstream_model == "glm-fixture" {
+                    &first
+                } else {
+                    &second
+                };
+                assert_eq!(route.provider_id.as_deref(), Some(provider.id.as_str()));
+            }
             assert_eq!(
                 diagnostics
                     .activity
@@ -2365,7 +2534,9 @@ mod tests {
                     .selected_members,
                 selected.selected_members
             );
-            // Saving doesn't mutate the applied snapshot; process recovery uses its old credential.
+            // An edited member leaves the active aggregate pending even across gateway recovery.
+            let mut models = second.models;
+            models[0].name = "updated-kimi".into();
             context
                 .claude_desktop_save(
                     Some(&second.id),
@@ -2373,22 +2544,14 @@ mod tests {
                         name: second.name.clone(),
                         base_url: Some(base),
                         api_key: Some("unapplied-edit".into()),
-                        models: Some(second.models),
+                        models: Some(models),
                         ..Default::default()
                     },
                 )
                 .unwrap();
-            context.stop_desktop_gateway();
-            // graceful shutdown releases the listener asynchronously.
-            for _ in 0..100 {
-                if tokio::net::TcpListener::bind(("127.0.0.1", routing.port))
-                    .await
-                    .is_ok()
-                {
-                    break;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-            }
+            assert!(pending());
+            context.replace_desktop_gateway(None).unwrap();
+            wait_for_listener_stop(routing.port).await;
             let recovering = context.clone();
             tauri::async_runtime::spawn_blocking(move || recovering.restore_desktop_gateway())
                 .await
@@ -2398,12 +2561,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .find(|model| {
-                    model["display_name"]
-                        .as_str()
-                        .unwrap()
-                        .starts_with("Second /")
-                })
+                .find(|model| model["display_name"] == "kimi-fixture")
                 .unwrap();
             let restored: Value = client
                 .post(format!("{url}/v1/messages"))
@@ -2416,10 +2574,20 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(restored["key"], "Bearer second-key");
+            assert_eq!(restored["model"], "kimi-fixture");
+            assert!(pending());
             let applying = context.clone();
+            let id = first.id.clone();
+            tauri::async_runtime::spawn_blocking(move || applying.claude_desktop_apply(&id))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(!pending());
+            let applying = context.clone();
+            let before_switch = context.database.claude_desktop_routing().unwrap();
             tauri::async_runtime::spawn_blocking(move || {
                 applying.claude_desktop_apply_confirmed(
-                    &first.id,
+                    &second.id,
                     false,
                     Some(ClaudeDesktopMode::Route),
                     None,
@@ -2428,25 +2596,129 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-            let routing = context.database.claude_desktop_routing().unwrap();
-            let catalog: Value = client
-                .get(format!("http://127.0.0.1:{}/v1/models", routing.port))
-                .bearer_auth(&routing.token)
-                .send()
+            let applied = context.database.claude_desktop_routing().unwrap();
+            assert_eq!(applied.port, before_switch.port);
+            let send = |token: &str| {
+                client
+                    .post(format!("{url}/v1/messages"))
+                    .bearer_auth(token)
+                    .json(&json!({"model":"claude-sonnet-5-5","messages":[]}))
+                    .send()
+            };
+            assert_eq!(send(&before_switch.token).await.unwrap().status(), 401);
+            let response: Value = send(&applied.token)
                 .await
+                .unwrap()
+                .error_for_status()
                 .unwrap()
                 .json()
                 .await
                 .unwrap();
-            assert_eq!(catalog["data"].as_array().unwrap().len(), 1);
+            assert_eq!(response["model"], "updated-kimi");
+            assert_eq!(response["key"], "Bearer unapplied-edit");
+            assert!(!pending());
             context.claude_desktop_restore_official().unwrap();
             assert!(!context.claude_desktop_status().unwrap().gateway_running);
-            assert_eq!(
-                context.database.claude_desktop_routing().unwrap().mode,
-                ClaudeDesktopMode::Direct
-            );
+            let restored = context.database.claude_desktop_routing().unwrap();
+            assert_eq!(restored.mode, ClaudeDesktopMode::Direct);
+            assert_eq!(restored.port, routing.port);
             server.abort();
         });
+    }
+
+    async fn wait_for_listener_stop(port: u16) {
+        for _ in 0..100 {
+            if tokio::net::TcpListener::bind(("127.0.0.1", port))
+                .await
+                .is_ok()
+            {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        panic!("gateway did not release port {port}");
+    }
+
+    #[test]
+    fn gateway_port_change_preserves_routes_and_probes_the_actual_listener() {
+        use crate::models::ClaudeDesktopGatewayStatus as GatewayStatus;
+
+        let (_home, context) = test_context();
+        let observer_home = tempfile::tempdir().unwrap();
+        let mut paths = crate::paths::from_home(observer_home.path()).unwrap();
+        paths.claude_desktop_base = context.paths.claude_desktop_base.clone();
+        let observer = AppContext::new(paths).unwrap();
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let configured_port = listener.local_addr().unwrap().port();
+        drop(listener);
+        assert!(!context
+            .claude_desktop_set_gateway_port(configured_port)
+            .unwrap());
+        assert!(!context.claude_desktop_status().unwrap().gateway_running);
+        let mut input = deepseek_input();
+        let profile = context.claude_desktop_save(None, input.clone()).unwrap();
+        context
+            .claude_desktop_apply_confirmed(
+                &profile.id,
+                false,
+                Some(ClaudeDesktopMode::Route),
+                None,
+            )
+            .unwrap();
+        let stored = context
+            .database
+            .claude_desktop_profile(&profile.id)
+            .unwrap();
+        let path = context.desktop3p().profile(&stored.config_uuid);
+        let before = std::fs::read(&path).unwrap();
+        let routing = context.database.claude_desktop_routing().unwrap();
+        assert_eq!(routing.port, configured_port);
+        input.models.as_mut().unwrap()[0].name = "unapplied-draft".into();
+        context
+            .claude_desktop_save(Some(&profile.id), input)
+            .unwrap();
+
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert!(context.claude_desktop_set_gateway_port(port).is_err());
+        assert_eq!(
+            context.database.claude_desktop_routing().unwrap().port,
+            routing.port
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        drop(listener);
+
+        assert!(context.claude_desktop_set_gateway_port(port).unwrap());
+        let applied = context.database.claude_desktop_routing().unwrap();
+        assert_eq!(applied.port, port);
+        assert_eq!(applied.gateway_routes, routing.gateway_routes);
+        let mut expected: Value = serde_json::from_slice(&before).unwrap();
+        expected["inferenceGatewayBaseUrl"] = json!(format!("http://127.0.0.1:{port}"));
+        let live: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(live, expected);
+        assert!(context.claude_desktop_list().unwrap()[0].has_unapplied_changes);
+        let diagnostics = context.claude_desktop_diagnostics().unwrap();
+        assert!(diagnostics.live_matches);
+        let live_gateway = || {
+            observer
+                .claude_desktop_diagnostics()
+                .unwrap()
+                .live_gateway
+                .unwrap()
+        };
+        let gateway = live_gateway();
+        assert_eq!(gateway.port, port);
+        assert_eq!(gateway.status, diagnostics.live_gateway.unwrap().status);
+        assert!(matches!(
+            gateway.status,
+            GatewayStatus::Dev | GatewayStatus::Release
+        ));
+        context.replace_desktop_gateway(None).unwrap();
+        tauri::async_runtime::block_on(wait_for_listener_stop(port));
+        assert_eq!(live_gateway().status, GatewayStatus::Offline);
+        let _unrelated = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+        assert_eq!(live_gateway().status, GatewayStatus::PortOccupied);
+        context.claude_desktop_restore_official().unwrap();
     }
 
     fn applied_profile(context: &AppContext) -> StoredClaudeDesktopProfile {
@@ -2877,7 +3149,7 @@ mod tests {
 
     #[test]
     fn render_and_parse_models_round_trip_with_camel_case_file_keys() {
-        let models = serde_json::to_string(&vec![
+        let models = [
             ClaudeDesktopModelSlot {
                 slot: "sonnet".into(),
                 name: "claude-sonnet-5-5".into(),
@@ -2892,9 +3164,8 @@ mod tests {
                 supports_1m: false,
                 upstream_model: None,
             },
-        ])
-        .unwrap();
-        let rendered = render_models(&Some(models));
+        ];
+        let rendered = render_models(&models, None);
         assert_eq!(
             rendered[0],
             json!({"name": "claude-sonnet-5-5", "labelOverride": "DeepSeek V4 Flash", "supports1m": true})

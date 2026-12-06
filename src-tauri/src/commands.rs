@@ -473,6 +473,17 @@ pub async fn claude_desktop_apply_profile(
 }
 
 #[tauri::command]
+pub async fn claude_desktop_set_gateway_port(
+    port: u16,
+    state: State<'_, AppContext>,
+) -> AppResult<bool> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || state.claude_desktop_set_gateway_port(port))
+        .await
+        .map_err(|error| app_err!("更改桌面端网关端口任务失败: {error}"))?
+}
+
+#[tauri::command]
 pub fn claude_desktop_reorder_profiles(
     ids: Vec<String>,
     state: State<'_, AppContext>,
