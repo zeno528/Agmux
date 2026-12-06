@@ -87,7 +87,7 @@
   --brand-logo-size: 1.625rem; /* 26px CSS 像素，150% 缩放下约 39px 物理像素 */
   --control-height: 2.25rem;
   /* 标题栏内的按钮、搜索和状态胶囊统一高度；普通表单控件仍使用 --control-height。 */
-  --toolbar-control-height: calc(var(--control-height) + 2px);
+  --toolbar-control-height: var(--control-height);
   /* 输入类控件（.app-input/.app-select）最小高：行高 1.6 + 上下 padding + 边框，允许换行到两行 */
   --input-min-height: calc(1.6em + 1rem + 2px);
   /* 短文件的共享占位预算；长文档自然撑高。 */
@@ -1935,14 +1935,14 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
 }
 
 /* 数字角标（全局唯一定义）：Skill 可导入数 / MCP 待处理差异数共用。
-   宿主是药丸按钮（高 38px → 半径 19px），药丸的可见角比外接矩形角往里收
-   19 × (1 - cos45°) ≈ 5.6px；偏移 = 尺寸/2 - 5.6px 时角标中心正好落在药丸边缘上，
+   宿主是药丸按钮（高 36px → 半径 18px），药丸的可见角比外接矩形角往里收
+   18 × (1 - cos45°) ≈ 5.3px；偏移 = 尺寸/2 - 5.3px 时角标中心正好落在药丸边缘上，
    看上去一半压在按钮、一半露在外面。改尺寸要连偏移一起按这个公式重算 */
 .apple-count-badge {
   position: absolute;
   left: auto;
-  right: -3.4px;
-  top: -3.4px;
+  right: -3.7px;
+  top: -3.7px;
   display: grid;
   min-width: 1.125rem;
   height: 1.125rem;
@@ -2614,6 +2614,11 @@ button:focus-visible {
   margin-top: 0;
 }
 
+.app-dialog-actions .apple-action-button {
+  height: 2rem;
+  border-radius: 0.625rem;
+}
+
 .app-dialog-content.update-dialog {
   width: min(clamp(520px, 54vw, 600px), calc(100vw - 2rem));
 }
@@ -2849,10 +2854,10 @@ button:focus-visible {
 .oauth-auth-btn,
 .oauth-reopen-btn {
   appearance: none;
-  height: 38px;
+  height: 2rem;
   padding: 0 16px;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: 0.625rem;
   cursor: pointer;
   font: inherit;
   font-size: 14px;
