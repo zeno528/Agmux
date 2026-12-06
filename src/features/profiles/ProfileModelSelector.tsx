@@ -4,7 +4,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useFeedback } from "../../app/Feedback";
-import { ReasoningEffortSlider } from "../../components/ReasoningEffortSlider";
+import { effortAccent, ReasoningEffortSlider } from "../../components/ReasoningEffortSlider";
 import { useFixedMenuPosition } from "../../components/useFixedMenuPosition";
 import { useMenuDismiss } from "../../components/useMenuDismiss";
 
@@ -165,8 +165,7 @@ export default function ProfileModelSelector({ model, effort, levels, disabled, 
         title={modelHint ?? t("modelSelection.title")} aria-haspopup="dialog" aria-expanded={view !== null} aria-busy={busy} onClick={() => void open()}>
         {supportsFastMode && displayedSelection.fast && <Zap size={14} fill="currentColor" className="shrink-0" role="img" aria-label={t("modelSelection.fastMode")} />}
         <span className="profile-card-action-meta__model">{modelLabel(shownModel || (supportsFastMode ? "" : defaultModelLabel), formatModelLabel)}</span>
-        {(!supportsFastMode || (displayedSelection.model && displayedSelection.effort)) && <span aria-hidden="true">·</span>}
-        <span style={{ textTransform: "capitalize", color: displayedSelection.effort === "ultra" ? "var(--reasoning-ultra)" : undefined }}>
+        <span className="muted font-normal" style={{ textTransform: "capitalize", color: effortAccent(displayedSelection.effort) }}>
           {displayedSelection.effort || (supportsFastMode ? "" : defaultModelLabel)}</span>
         {view && <span className="profile-model-trigger__prompt muted">{t("modelSelection.chooseModel")}</span>}
       </button>
@@ -178,7 +177,7 @@ export default function ProfileModelSelector({ model, effort, levels, disabled, 
             onReset={options.defaults ? () => void reset() : undefined}
             fast={supportsFastMode && !!draft.fast}
             leading={supportsFastMode ? <button type="button" className="apple-icon-button profile-model-fast"
-              style={{ color: draft.fast && effective.effort === "ultra" ? "var(--reasoning-ultra)" : undefined }}
+              style={{ color: draft.fast && effective.effort === "ultra" ? "var(--reasoning-purple)" : undefined }}
               disabled={busy || disabled} aria-pressed={!!draft.fast} title={t("modelSelection.fastModeHint")} aria-label={t("modelSelection.fastMode")}
               onClick={() => apply({ ...draft, fast: !draft.fast })}><Zap size={18} fill={draft.fast ? "currentColor" : "none"} aria-hidden="true" /></button> : undefined}
             onChange={(value) => setDraft({ ...draft, effort: value })}>

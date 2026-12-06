@@ -58,10 +58,10 @@ it("模型名与快速模式图标直接显示在关闭的配置卡片上，无�
   const i18n = createInstance();
   void i18n.init({ lng: "en", resources: { en: { profiles: { modelSelection: { fastMode: "Fast mode" } } } }, initAsync: false });
   const onLoad = vi.fn(async () => ({ model: "fixture", effort: "high", models: [] }));
-  const render = (fast: boolean, supportsFastMode = true, model = "fixture", formatModelLabel?: (value: string) => string) => renderToStaticMarkup(
+  const render = (fast: boolean, supportsFastMode = true, model = "fixture", formatModelLabel?: (value: string) => string, effort = "high") => renderToStaticMarkup(
     createElement(I18nextProvider, { i18n }, createElement(FeedbackProvider, {
       children: createElement(ProfileModelSelector, {
-        model, effort: "high", levels: ["high"], disabled: false,
+        model, effort, levels: ["high", "max"], disabled: false,
         fast, supportsFastMode, formatModelLabel, onLoad, onSave: async () => {},
       }),
     })),
@@ -74,5 +74,9 @@ it("模型名与快速模式图标直接显示在关闭的配置卡片上，无�
   expect(claude).toContain(">glm-5.3</span>");
   expect(claude).not.toContain("[1m]");
   expect(render(false, false, "fixture[1m]")).toContain(">fixture[1m]</span>");
+  for (const supportsFastMode of [true, false]) {
+    expect(render(false, supportsFastMode, "fixture", undefined, "max")).toContain('color:var(--reasoning-purple)">max</span>');
+  }
+  expect(render(false, true, "fixture", undefined, "ultra")).toContain('color:var(--reasoning-ultra)">ultra</span>');
   expect(onLoad).not.toHaveBeenCalled();
 });

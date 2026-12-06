@@ -20,10 +20,11 @@ use crate::{
     TrayClickMode,
 };
 
+// macOS 菜单栏只接受单色模板图标；Windows 任务栏与托盘都按彩色渲染，用应用图标。
 #[cfg(target_os = "macos")]
 pub const ICON: &[u8] = include_bytes!("../icons/tray-macos.png");
 #[cfg(not(target_os = "macos"))]
-pub const ICON: &[u8] = include_bytes!("../icons/tray-windows.png");
+pub const ICON: &[u8] = include_bytes!("../icons/128x128.png");
 
 struct TrayState {
     language: Mutex<String>,
