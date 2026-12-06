@@ -2,7 +2,7 @@
 export default {
   commonTemplate: {
     title: "Common template",
-    description: "The template stores only common fields; endpoint, credentials, model mappings and app-controlled fields are excluded. Filling overwrites the profile's common fields in full",
+    description: "The template excludes the endpoint, credentials, model preferences, model mappings, and app-controlled settings. Applying it uses the template's common fields.",
     extract: "Extract current common fields",
     fill: "Fill",
     edit: "Edit",
@@ -21,9 +21,14 @@ export default {
     subagent: "Subagent",
     customOption: "Custom model",
   },
+  modelPreference: {
+    saved: "Saved default for this provider: {{model}}",
+    changed: "The main model setting changed. Reopen the picker to choose a model.",
+    default_env: "Configured default candidate for new sessions: {{model}}",
+  },
   // Wording follows the official env-vars / model-config / settings-reference docs
   modelMappingHints: {
-    current: "Main model for the session; after switching providers, use /model in the current terminal to select the new model",
+    current: "Main model for the session. Leave blank to use this profile's preference and Claude Code defaults. Use /model to adjust an open session.",
     subagent: "Default model for subagents (Task, agent teams); a subagent can override it with its own model field",
     customOption: "Adds one custom model option to the /model picker",
   },

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { patchBuiltinWebTools, patchBypassPermissions } from "./profileEnvText";
 import { CLAUDE_MANAGED_ENV_KEYS, CLAUDE_MODEL_MAPPING_KEYS, CLAUDE_MODEL_DISPLAY_KEYS, extractClaudeCommonSettings, fillClaudeCommonSettings } from "./profileEnvText";
-import { buildSettingsText, formatJsonText, hasOneMillionModelSuffix, patchEnvFields, patchEnvValue, patchGitAttribution, patchModelDisplayNames, patchModelMappings, readAdvancedSettings, readEnvFields, readEnvValue, readGitAttributionDisabled, readModelDisplayNames, readModelMappings, resolveOneMillionByDeclaration, setOneMillionModelSuffix, splitEnvExtras } from "./profileEnvText";
+import { buildSettingsText, formatJsonText, hasOneMillionModelSuffix, patchClaudeModelSelection, patchEnvFields, patchEnvValue, patchGitAttribution, patchModelDisplayNames, patchModelMappings, readAdvancedSettings, readClaudeModelSelection, readEnvFields, readEnvValue, readGitAttributionDisabled, readModelDisplayNames, readModelMappings, setOneMillionModelSuffix, splitEnvExtras } from "./profileEnvText";
 
 describe("排版按钮的四种结局", () => {
   it("空文本、坏 JSON、已排好、需要写回各自可辨", () => {
@@ -36,11 +36,10 @@ describe("Claude 通用模板", () => {
       hooks: { Stop: [{ hooks: [{ type: "command", command: "echo fixture" }] }] },
       permissions: { allow: ["Read"] },
       attribution: { sessionUrl: "https://example.test/session" },
-      model: "manual-top-level-model",
       unknown: { nested: [1, false, null] },
     };
     expect(JSON.parse(extractClaudeCommonSettings(JSON.stringify({
-      ...common, env: { ...env, ...common.env },
+      ...common, model: "manual-top-level-model", env: { ...env, ...common.env },
       attribution: { ...common.attribution, commit: "", pr: "" }, includeCoAuthoredBy: false,
     }))!)).toEqual(common);
     expect(extractClaudeCommonSettings('{"env":{"ANTHROPIC_AUTH_TOKEN":"secret"},"attribution":{"commit":"","pr":""}}')).toBe("{}");
@@ -52,7 +51,7 @@ describe("Claude 通用模板", () => {
       permissions: { allow: [], deny: ["Write"] },
       hooks: { Stop: [{ hooks: [{ command: "current" }] }], PostToolUse: [{ matcher: "Write|Edit", hooks: [{ command: "lint" }] }] },
       enabledPlugins: { shared: false, local: true },
-      nullable: null, disabled: false, empty: "",
+      model: "sonnet", nullable: null, disabled: false, empty: "",
     };
     const template = {
       env: { ANTHROPIC_AUTH_TOKEN: "template-token", DISABLE_AUTO_COMPACT: "1", KEEP: "template", EXTRA: "new" },
@@ -61,8 +60,9 @@ describe("Claude 通用模板", () => {
       hooks: { Stop: [{ hooks: [{ command: "summary", timeout: 10 }] }], SessionStart: [],
         PostToolUse: [{ matcher: "Write|Edit", hooks: [{ command: "lint" }] }, { matcher: "Write|Edit|MultiEdit|NotebookEdit", hooks: [{ command: "count", timeout: 10 }] }] },
       enabledPlugins: { shared: true },
-      nullable: { nested: true }, disabled: true, empty: "fallback", unknown: [1],
+      model: "old-provider", nullable: { nested: true }, disabled: true, empty: "fallback", unknown: [1],
     };
+    expect(fillClaudeCommonSettings("{}", '{"model":"old-provider"}')).toBe("{}");
     const filled = fillClaudeCommonSettings(JSON.stringify(current), JSON.stringify(template))!;
     expect(JSON.parse(filled)).toEqual({
       ...current, env: { ...current.env, KEEP: "template", EXTRA: "new" },
@@ -326,14 +326,30 @@ describe("settings.json 全文与表单同步", () => {
     expect(setOneMillionModelSuffix("", true)).toBe("");
   });
 
-  it("卡片选主会话模型按本配置既有声明决定 1M 后缀", () => {
-    const text = '{"env":{"ANTHROPIC_MODEL":"glm-5.3[1M]","ANTHROPIC_DEFAULT_OPUS_MODEL":"m3[1M]","ANTHROPIC_DEFAULT_SONNET_MODEL":"glm-5.3-flash"}}';
-    expect(resolveOneMillionByDeclaration(text, "m3")).toBe("m3[1M]");
-    expect(resolveOneMillionByDeclaration(text, "glm-5.3")).toBe("glm-5.3[1M]");
-    expect(resolveOneMillionByDeclaration(text, "glm-5.3-flash")).toBe("glm-5.3-flash");
-    expect(resolveOneMillionByDeclaration(text, "glm-4.6")).toBe("glm-4.6");
-    expect(resolveOneMillionByDeclaration(text, "")).toBe("");
-    expect(resolveOneMillionByDeclaration("not json", "m3")).toBe("m3");
+  it("显式主会话列当前模型和已配置映射，保存只修改主会话", () => {
+    const env = { ANTHROPIC_MODEL: "pro", ANTHROPIC_DEFAULT_OPUS_MODEL: "pro", ANTHROPIC_DEFAULT_SONNET_MODEL: "flash[1M]", CLAUDE_CODE_SUBAGENT_MODEL: "worker" };
+    const text = JSON.stringify({ model: "opus", env });
+    const selection = readClaudeModelSelection(text);
+    expect(selection.model).toBe("pro");
+    expect(selection.choices.map(({ value }) => value)).toEqual(["", "pro", "flash[1M]"]);
+    expect(JSON.parse(patchClaudeModelSelection(text, "flash[1M]", true)!))
+      .toEqual({ model: "opus", env: { ...env, ANTHROPIC_MODEL: "flash[1M]" } });
+    const { ANTHROPIC_MODEL: _, ...mappings } = env;
+    expect(JSON.parse(patchClaudeModelSelection(text, "", true)!)).toEqual({ model: "opus", env: mappings });
+    expect(patchClaudeModelSelection(text, "opus", false)).toBeNull();
+    expect(readClaudeModelSelection('{"env":{"ANTHROPIC_MODEL":"pro"}}').choices.map(({ value }) => value)).toEqual(["", "pro"]);
+  });
+
+  it("主会话留空时切换档位，即使两个档位映射到同一模型", () => {
+    const env = { ANTHROPIC_DEFAULT_OPUS_MODEL: "relay", ANTHROPIC_DEFAULT_SONNET_MODEL: "relay", ANTHROPIC_CUSTOM_MODEL_OPTION: "custom" };
+    const text = JSON.stringify({ model: "sonnet[1M]", env });
+    expect(readClaudeModelSelection(text)).toEqual({ model: "sonnet[1M]", explicit: false, effort: "", choices: [
+      { value: "opus", label: "relay", alias: "opus" },
+      { value: "sonnet[1M]", label: "relay[1M]", alias: "sonnet" },
+      { value: "custom", label: "custom" },
+    ] });
+    expect(JSON.parse(patchClaudeModelSelection(text, "opus", false)!)).toEqual({ model: "opus", env });
+    expect(patchClaudeModelSelection(text, "relay", true)).toBeNull();
   });
 
   it("读取和保存模型选择器显示名称，保留其他 env", () => {

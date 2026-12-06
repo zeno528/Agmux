@@ -10,8 +10,11 @@
 :root {
   color-scheme: light;
   --accent: #007aff;
-  /* Ultra 推理档位的标题与轨道共用紫色，按浅深主题适配。 */
-  --reasoning-ultra: #af52de;
+  /* Max 使用紫色，Ultra 文字取自滑轨的蓝紫渐变。 */
+  --reasoning-purple: #af52de;
+  --ultra-track-indigo: #634be6;
+  --ultra-track-lavender: #9279ff;
+  --reasoning-ultra: var(--ultra-track-indigo);
   --primary-button-bg: #2d2d2b;
   --primary-button-hover-bg: #1c1c1e;
   --primary-button-text: #ffffff;
@@ -127,7 +130,8 @@
   color-scheme: dark;
   /* VS Code Dark+：编辑区/侧栏/标题栏/输入框/选中项/主按钮 */
   --accent: #007aff;
-  --reasoning-ultra: #bf5af2;
+  --reasoning-purple: #bf5af2;
+  --reasoning-ultra: var(--ultra-track-lavender);
   --primary-button-bg: #f0f0ee;
   --primary-button-hover-bg: #d6d6d3;
   --primary-button-text: #1c1c1e;
@@ -996,29 +1000,21 @@ body:has(.app-dialog-overlay) .window-control-button {
 .profile-model-current:focus-visible::after { outline: 2px solid var(--accent); }
 .profile-model-option { padding-block: 0.25rem; }
 
-/* 原生 range 负责拖动/键盘，圆头与填色复用主题分段控件的动效 token。 */
-.reasoning-effort-slider { --effort-thumb-size: 1.75rem; --effort-track-height: 1.5rem; min-width: 0; }
+/* 滑钮和填色同步减速落位，端点不得过冲。 */
+.reasoning-effort-slider { --effort-thumb-size: 1.75rem; --effort-track-height: 1.5rem; --effort-snap: 280ms cubic-bezier(0.22, 1, 0.36, 1); min-width: 0; }
 .reasoning-effort-slider__header { display: grid; grid-template-columns: var(--icon-button-size) minmax(0, 1fr) var(--icon-button-size); align-items: start; gap: 0.25rem; margin-bottom: calc(var(--gap-section) * 0.5); }
 .reasoning-effort-slider__heading { position: relative; display: flex; flex-direction: column; align-items: center; min-width: 0; gap: 0.125rem; padding: 0.125rem; border-radius: var(--radius-control); transition: background-color var(--motion-fast) ease-out; }
 .reasoning-effort-slider__heading:is(:hover, :focus-within) { background: var(--secondary-button-hover-bg); }
-.reasoning-effort-slider strong { color: var(--effort-color); }
-/* 等级文字按顺序上下滚动并淡化；所有档位共用一格，宽度稳定且连续拖动可中途转向。 */
-.reasoning-effort-slider__label { display: grid; overflow: hidden; }
-.reasoning-effort-slider__label-step {
-  grid-area: 1 / 1;
-  opacity: 0;
-  filter: blur(2px);
-  transition:
-    transform var(--motion-layout) var(--motion-popover-in),
-    opacity var(--motion-layout) var(--motion-popover-in),
-    filter var(--motion-layout) var(--motion-popover-in);
-}
-.reasoning-effort-slider__label-step[data-current="true"] { opacity: 1; filter: blur(0); }
+/* 换档时旧词先线性模糊到峰值，在峰值处换成新词再线性变清晰；不叠透明度，任一时刻只显示一个词。 */
+.reasoning-effort-slider__label { display: grid; text-align: center; }
+.reasoning-effort-slider__label-step { grid-area: 1 / 1; filter: blur(0); transition: filter 100ms linear; }
+.reasoning-effort-slider__label-step[data-blurring="true"] { filter: blur(0.18em); transition-duration: 40ms; }
 .reasoning-effort-slider__header .apple-icon-button { color: var(--text-secondary); }
 .reasoning-effort-slider__header .profile-model-fast[aria-pressed="true"] { color: var(--accent); }
 .reasoning-effort-slider__track {
   container-type: inline-size;
   position: relative;
+  --effort-position-motion: transform var(--effort-snap), translate var(--effort-pull-motion, var(--effort-snap));
   height: var(--effort-track-height);
   border-radius: 999px;
   background: var(--secondary-button-bg);
@@ -1026,11 +1022,25 @@ body:has(.app-dialog-overlay) .window-control-button {
   isolation: isolate;
 }
 .reasoning-effort-slider__quota-hint { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--reasoning-ultra); font-size: 13px; font-weight: 550; white-space: nowrap; opacity: 0; pointer-events: none; }
-.reasoning-effort-slider:has(.reasoning-effort-slider__quota-hint):has(input:active) .reasoning-effort-slider__quota-hint { opacity: 1; }
-.reasoning-effort-slider:has(.reasoning-effort-slider__quota-hint):has(input:active) .reasoning-effort-slider__heading > :not(.reasoning-effort-slider__quota-hint),
-.reasoning-effort-slider:has(.reasoning-effort-slider__quota-hint):has(input:active) .reasoning-effort-slider__leading,
-.reasoning-effort-slider:has(.reasoning-effort-slider__quota-hint):has(input:active) .reasoning-effort-slider__header > .apple-icon-button { visibility: hidden; }
-.reasoning-effort-slider__fill { position: absolute; inset: 0; border-radius: inherit; background: var(--effort-color); clip-path: inset(0 calc((1 - var(--effort-progress)) * (100cqw - var(--effort-thumb-size)) + var(--effort-thumb-size) / 2) 0 0); transition: clip-path var(--motion-segment-slide); pointer-events: none; }
+.reasoning-effort-slider:has(.reasoning-effort-slider__quota-hint):has(.reasoning-effort-slider__track[data-dragging=""]) .reasoning-effort-slider__quota-hint { opacity: 1; }
+.reasoning-effort-slider:has(.reasoning-effort-slider__quota-hint):has(.reasoning-effort-slider__track[data-dragging=""]) .reasoning-effort-slider__heading > :not(.reasoning-effort-slider__quota-hint),
+.reasoning-effort-slider:has(.reasoning-effort-slider__quota-hint):has(.reasoning-effort-slider__track[data-dragging=""]) .reasoning-effort-slider__leading,
+.reasoning-effort-slider:has(.reasoning-effort-slider__quota-hint):has(.reasoning-effort-slider__track[data-dragging=""]) .reasoning-effort-slider__header > .apple-icon-button { visibility: hidden; }
+.reasoning-effort-slider__track[data-pulling] { --effort-pull-motion: 75ms ease-out; }
+.reasoning-effort-slider__track > :is(.reasoning-effort-slider__fill-clip, .reasoning-effort-slider__thumb-rail) { --effort-pull-distance: calc(var(--effort-pull, 0) * (100cqw - var(--effort-thumb-size))); }
+.reasoning-effort-slider__fill, .reasoning-effort-slider__thumb-rail { translate: var(--effort-pull-distance); }
+.reasoning-effort-slider__fill-clip { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; pointer-events: none; }
+.reasoning-effort-slider__fill {
+  --effort-fill-offset: calc((1 - var(--effort-progress)) * (100cqw - var(--effort-thumb-size)) + var(--effort-thumb-size) / 2);
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--effort-color);
+  transform: translate3d(calc(-1 * var(--effort-fill-offset)), 0, 0);
+  transition: var(--effort-position-motion), background-color var(--motion-popover) ease, opacity var(--motion-popover) ease;
+}
+/* 抵消填色层的移动，让粒子与光带留在原有轨道坐标上。 */
+.reasoning-effort-slider__fill > span { transform: translate3d(var(--effort-fill-offset), 0, 0); translate: calc(-1 * var(--effort-pull-distance)); }
 .reasoning-effort-slider[data-selected="false"] .reasoning-effort-slider__fill { opacity: 0; }
 .reasoning-effort-slider:has(input:focus-visible) strong { text-decoration: underline; text-underline-offset: 0.2em; }
 .reasoning-effort-slider__track input {
@@ -1044,104 +1054,82 @@ body:has(.app-dialog-overlay) .window-control-button {
   margin: 0;
   opacity: 0;
   cursor: pointer;
+  touch-action: none;
 }
 .reasoning-effort-slider__track input::-webkit-slider-thumb { appearance: none; width: var(--effort-thumb-size); height: var(--effort-thumb-size); }
 .reasoning-effort-slider__track input::-moz-range-thumb { width: var(--effort-thumb-size); height: var(--effort-thumb-size); border: 0; }
 .reasoning-effort-slider__thumb-rail {
   position: absolute;
   top: calc((var(--effort-track-height) - var(--effort-thumb-size)) / 2);
-  left: calc(var(--effort-progress) * (100cqw - var(--effort-thumb-size)));
+  left: 0;
   z-index: 3;
   width: var(--effort-thumb-size);
   height: var(--effort-thumb-size);
-  transition: left var(--motion-segment-slide);
+  transform: translate3d(calc(var(--effort-progress) * (100cqw - var(--effort-thumb-size))), 0, 0);
+  transition: var(--effort-position-motion);
   pointer-events: none;
 }
-.reasoning-effort-slider__thumb { display: block; width: var(--effort-thumb-size); height: var(--effort-thumb-size); border-radius: 50%; background: #fff; box-shadow: var(--card-edge-shadow); transition: transform var(--motion-segment-slide); }
-/* 悬停圆头或拖动时保持放大，结束后沿同一过渡回落；不拦截原生 range 的拖动。 */
-.reasoning-effort-slider__track:is([data-thumb-hover], :has(input:active)):not(:has(input[aria-disabled="true"])) .reasoning-effort-slider__thumb { transform: scale(1.1); }
-/* 仅在拖动直写期间（track 带内联 --effort-progress）停播过渡，圆头逐帧贴住指针；
-   按下原生跳档、点击圆点与松手滑入都不带内联变量，照常平滑。 */
-.reasoning-effort-slider__track[style*="--effort-progress"] .reasoning-effort-slider__thumb-rail,
-.reasoning-effort-slider__track[style*="--effort-progress"] .reasoning-effort-slider__fill { transition: none; }
-/* 等级圆点可直接点选；当前圆点让出事件，使白色圆头仍由原生 range 拖动。 */
+.reasoning-effort-slider__thumb { display: block; width: 100%; height: 100%; border-radius: 50%; background: #fff; box-shadow: var(--card-edge-shadow); transition: transform var(--motion-segment-slide); pointer-events: auto; cursor: pointer; touch-action: none; }
+.reasoning-effort-slider__track[data-dragging] .reasoning-effort-slider__thumb { transform: scale(1.1); }
+@media (hover: hover) {
+  .reasoning-effort-slider__thumb:hover { transform: scale(1.1); }
+}
 .reasoning-effort-slider__stops { position: absolute; inset: 0; pointer-events: none; }
 .reasoning-effort-slider__stop { position: absolute; top: calc((var(--effort-track-height) - var(--effort-thumb-size)) / 2); left: calc(var(--effort-progress) * (100cqw - var(--effort-thumb-size))); z-index: 2; display: grid; place-items: center; width: var(--effort-thumb-size); height: var(--effort-thumb-size); border-radius: 50%; pointer-events: auto; cursor: pointer; }
 .reasoning-effort-slider__stop span { width: 0.25rem; height: 0.25rem; border-radius: 50%; background: var(--text-secondary); opacity: 0.4; transition: transform var(--motion-fast) ease-out, opacity var(--motion-fast) ease-out; }
 .reasoning-effort-slider__stop[data-filled="true"] span { background: #fff; }
 .reasoning-effort-slider__stop:is(:hover, :focus-visible) span { transform: scale(1.75); opacity: 1; }
 .reasoning-effort-slider__stop:focus-visible { outline: 2px solid var(--accent); }
-/* 选中不提前隐藏圆点，由移动中的圆头自然盖住；仅让出原生拖动事件。 */
+/* 当前圆点仍保留，命中交给上方的滑钮。 */
 .reasoning-effort-slider__stop[aria-pressed="true"] { pointer-events: none; }
-.reasoning-effort-slider__gradient { position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(90deg, transparent 0%, rgb(255 255 255 / 0.04) 22%, rgb(255 255 255 / 0.14) 50%, rgb(255 255 255 / 0.04) 78%, transparent 100%); background-size: 220% 100%; filter: blur(1px); animation: effort-gradient-flow 1.6s linear infinite; pointer-events: none; }
-.reasoning-effort-slider__particles { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; pointer-events: none; opacity: var(--effort-energy); }
-.reasoning-effort-slider__particles::before, .reasoning-effort-slider__particles::after {
-  --effort-particle-span: 17rem;
-  content: "";
+.reasoning-effort-slider__gradient {
   position: absolute;
-  /* 预留上下漂浮幅度和粒子半径，两种模式共用位置，切换不跳位。 */
-  inset: 6px calc(-1 * var(--effort-particle-span));
-  background-image:
-    radial-gradient(circle at 12% 17%, rgb(255 255 255 / 0.8) 1px, transparent 2px),
-    radial-gradient(circle at 21% 42%, rgb(255 255 255 / 0.6) 0.7px, transparent 1.7px),
-    radial-gradient(circle at 29% 71%, rgb(255 255 255 / 0.6) 0.7px, transparent 1.7px),
-    radial-gradient(circle at 43% 43%, rgb(255 255 255 / 0.7) 1.2px, transparent 2.2px),
-    radial-gradient(circle at 56% 84%, rgb(255 255 255 / 0.5) 0.6px, transparent 1.6px),
-    radial-gradient(circle at 63% 60%, rgb(255 255 255 / 0.7) 0.8px, transparent 1.8px),
-    radial-gradient(circle at 72% 29%, rgb(255 255 255 / 0.8) 1.4px, transparent 2.4px),
-    radial-gradient(circle at 84% 62%, rgb(255 255 255 / 0.6) 0.9px, transparent 1.9px),
-    radial-gradient(circle at 96% 51%, rgb(255 255 255 / 0.5) 0.6px, transparent 1.6px);
-  background-size: var(--effort-particle-span) 100%;
-  background-repeat: repeat-x;
-  animation: effort-particle-drift calc(var(--effort-particle-duration) * 2) linear infinite,
-    effort-particle-float 9.5s ease-in-out infinite;
+  inset: 0 calc(var(--effort-thumb-size) / 2) 0 0;
+  background:
+    radial-gradient(ellipse at 49% 62%, rgb(185 149 255 / 0.25), transparent 52%),
+    linear-gradient(96deg, #153bce 0%, #4a57e8 17%, #7c70ff 32%, var(--ultra-track-lavender) 46%, #9f76ff 56%, #835af9 70%, var(--ultra-track-indigo) 86%, #6556ef 100%);
+  opacity: 0;
+  transition: var(--effort-position-motion), opacity var(--motion-popover) ease;
+}
+.reasoning-effort-slider__gradient[data-visible="true"] { opacity: 1; }
+.reasoning-effort-slider__particles { position: absolute; inset: 0; overflow: hidden; pointer-events: none; opacity: var(--effort-energy); transition: var(--effort-position-motion); }
+/* 每个粒子一条独立的向左直线漂移：三条轨道宽的条带让粒子按轨道宽度环绕时无缝衔接，参数取自录屏实测。
+   圆点实心到半径减 0.5px 再收边，避免线性衰减造成的发虚。 */
+.reasoning-effort-slider__particles > i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--p-x) - 150%);
+  width: 300%;
+  background: radial-gradient(circle at 50% var(--p-y), rgb(255 255 255 / var(--p-a)) calc(var(--p-r) * var(--effort-track-height) - 0.5px), transparent calc(var(--p-r) * var(--effort-track-height))) 0 0 / calc(100% / 3) 100% repeat-x;
+  animation: effort-particle-drift var(--p-dur) linear infinite, effort-particle-float 7s ease-in-out infinite;
   animation-play-state: running, paused;
 }
-.reasoning-effort-slider__particles::after {
-  --effort-particle-span: 13rem;
-  background-image:
-    radial-gradient(circle at 7% 58%, rgb(255 255 255 / 0.6) 1px, transparent 2px),
-    radial-gradient(circle at 23% 72%, rgb(255 255 255 / 0.6) 0.7px, transparent 1.7px),
-    radial-gradient(circle at 38% 24%, rgb(255 255 255 / 0.8) 0.6px, transparent 1.6px),
-    radial-gradient(circle at 48% 54%, rgb(255 255 255 / 0.6) 0.7px, transparent 1.7px),
-    radial-gradient(circle at 61% 78%, rgb(255 255 255 / 0.5) 0.8px, transparent 1.8px),
-    radial-gradient(circle at 74% 16%, rgb(255 255 255 / 0.6) 0.7px, transparent 1.7px),
-    radial-gradient(circle at 89% 39%, rgb(255 255 255 / 0.7) 1.2px, transparent 2.2px),
-    radial-gradient(circle at 96% 68%, rgb(255 255 255 / 0.5) 0.6px, transparent 1.6px);
-  opacity: 0.6;
-  animation-duration: calc(var(--effort-particle-duration) * 2.7), 15.5s;
-  animation-delay: -3s, 0s;
-}
-/* 保留两段动画的当前位置，Fast 切换只暂停/继续；两层漂浮节奏错开。 */
-.reasoning-effort-slider__particles[data-floating="true"]::before,
-.reasoning-effort-slider__particles[data-floating="true"]::after { animation-play-state: paused, running; }
-.reasoning-effort-slider[data-selected="false"] .reasoning-effort-slider__particles::before,
-.reasoning-effort-slider[data-selected="false"] .reasoning-effort-slider__particles::after { animation-play-state: paused; }
+/* 保留两段动画的当前位置，Fast 切换只暂停/继续。 */
+.reasoning-effort-slider__particles[data-floating="true"] > i { animation-play-state: paused, running; }
+.reasoning-effort-slider[data-selected="false"] .reasoning-effort-slider__particles > i { animation-play-state: paused; }
 /* 禁用光标只给滑轨；档位圆点在保存 busy 的一瞬也会短暂禁用，标 not-allowed 会让点击处闪红色光标。 */
+.reasoning-effort-slider__track:has(input[aria-disabled="true"]) .reasoning-effort-slider__thumb { pointer-events: none; }
 .reasoning-effort-slider input[aria-disabled="true"] { cursor: not-allowed; }
 /* 圆点豁免全局禁用光标：busy 瞬间的短暂禁用不该在点击处闪红。 */
 .reasoning-effort-slider__stop:disabled { cursor: pointer; }
 /* 保存 busy 期间浮卡整体静默：点选后的圆点会让出事件、指针落到 aria-disabled 的滑轨上，
    瞬态禁用一律不显示禁用光标；浮卡之外真正禁用的场景不受影响。 */
 .profile-model-popover[aria-busy="true"] :is(button:disabled, [aria-disabled="true"]) { cursor: pointer; }
-@keyframes effort-particle-drift { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(calc(-1 * var(--effort-particle-span)), 0, 0); } }
+@keyframes effort-particle-drift { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(calc(-100% / 3), 0, 0); } }
 @keyframes effort-particle-float {
-  0%, 100% { translate: 0 0; }
-  13% { translate: 2px -3px; }
-  37% { translate: -1px 3px; }
-  58% { translate: 2px 1px; }
-  79% { translate: -2px -2px; }
+  0%, 100% { translate: 0; }
+  35% { translate: 2px -2px; }
+  70% { translate: -1px 1px; }
 }
-@keyframes effort-gradient-flow { from { background-position: -100% 0; } to { background-position: 100% 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .reasoning-effort-slider__thumb-rail, .reasoning-effort-slider__thumb, .reasoning-effort-slider__fill, .reasoning-effort-slider__quota-hint, .reasoning-effort-slider__label-step { transition: none; }
-  .reasoning-effort-slider__gradient,
-  .reasoning-effort-slider__particles::before, .reasoning-effort-slider__particles::after { animation: none; }
+  .reasoning-effort-slider__thumb-rail, .reasoning-effort-slider__thumb, .reasoning-effort-slider__fill, .reasoning-effort-slider__fill > span, .reasoning-effort-slider__label-step { transition: none; }
+  .reasoning-effort-slider__particles > i { animation: none; }
 }
 
 /* 实际拖拽开始后统一抓手光标并禁止文本选中，结束时恢复。 */
-body.drag-active,
-body.drag-active * {
+body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-effort-slider__track[data-dragging="true"])),
+body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-effort-slider__track[data-dragging="true"])) * {
   cursor: grabbing !important;
   user-select: none !important;
   -webkit-user-select: none !important;
@@ -1523,126 +1511,40 @@ body.drag-active * {
 
 /* Claude Desktop 诊断：共享页框内依次呈现实际链路、会话汇总与按需明细。 */
 .desktop-diagnostics .apple-page-bar { display: flex; justify-content: space-between; gap: var(--gap-actions); }
-.desktop-diagnostics__content { display: flex; flex-direction: column; gap: calc(var(--gap-section) * 1.5); }
-.desktop-diagnostics__freshness,
-.desktop-diagnostics__section-heading { display: flex; align-items: center; gap: 0.5rem; }
-.desktop-diagnostics__freshness { color: var(--text-secondary); font-size: 12px; }
-.desktop-diagnostics__section-heading { justify-content: space-between; flex-wrap: wrap; }
-.desktop-diagnostics__meta { color: var(--text-secondary); font-size: 12px; font-weight: 400; line-height: 1.6; }
-.desktop-diagnostics__activity { padding: var(--gap-card); }
+.desktop-diagnostics__content { --diagnostics-model-column: 34%; --diagnostics-divider: color-mix(in srgb, var(--panel-divider) 60%, transparent); display: flex; flex-direction: column; gap: var(--gap-section); }
+.desktop-diagnostics__panel { display: flex; flex-direction: column; min-width: 0; gap: var(--gap-actions); padding: var(--gap-section) var(--gap-card) var(--gap-actions); }
+.desktop-diagnostics__heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--gap-actions); }
+.desktop-diagnostics__meta { color: var(--text-secondary); font-size: 12px; line-height: 1.6; }
+.desktop-diagnostics__facts { display: grid; grid-template-columns: var(--diagnostics-model-column) minmax(0, 1fr); row-gap: var(--gap-actions); }
+.desktop-diagnostics__facts:has(> div:nth-child(3)) { grid-template-columns: var(--diagnostics-model-column) repeat(2, minmax(0, 1fr)); }
+.desktop-diagnostics__facts > div { min-width: 0; padding-inline-end: 0.75rem; }
+.desktop-diagnostics__facts dt,
+.desktop-diagnostics__totals dt,
+.desktop-diagnostics__filter { color: var(--text-secondary); font-size: 12px; }
+.desktop-diagnostics__facts dd { margin-top: 0.25rem; overflow-wrap: anywhere; }
+.desktop-diagnostics__fact-value { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; min-height: 1.5rem; }
+.desktop-diagnostics__restart { border-inline-start: 2px solid var(--warning); padding-inline-start: var(--gap-actions); }
 .desktop-diagnostics__activity .settings-tab-bar { background: transparent; }
-.desktop-diagnostics__connection-heading { align-items: flex-start; margin-bottom: var(--gap-section); }
-.desktop-diagnostics__connection-heading p { margin-top: 0.25rem; }
-.desktop-diagnostics__flow-frame { container-type: inline-size; }
-.desktop-diagnostics__flow {
-  --wire: color-mix(in srgb, var(--accent) 55%, var(--text-secondary));
-  --flow-cycle: 2.6s;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(4.25rem, 0.35fr) minmax(0, 1fr) minmax(4.25rem, 0.35fr) minmax(0, 1fr);
-  padding-block: var(--gap-card);
-  border-radius: var(--radius-control);
-  background: radial-gradient(circle, color-mix(in srgb, var(--text-secondary) 19%, transparent) 0.6px, transparent 0.9px) 0 0 / 14px 14px, var(--main-surface-bg);
-}
-.desktop-diagnostics__flow[data-direct] { grid-template-columns: minmax(0, 1fr) minmax(4.25rem, 0.35fr) minmax(0, 1fr); }
-.desktop-diagnostics__flow[data-state="observed"] { --wire: var(--success); }
-.desktop-diagnostics__node {
-  position: relative;
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 0.375rem;
-  padding: 0.75rem;
-  overflow-wrap: anywhere;
-}
-.desktop-diagnostics__node--gateway { outline: 1px solid color-mix(in srgb, var(--accent) 50%, transparent); outline-offset: -1px; }
-.desktop-diagnostics__node-title { display: flex; align-items: center; gap: 0.5rem; font-size: 14px; font-weight: 600; line-height: 1.25; }
-.desktop-diagnostics__node-icon { display: grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: 0.5rem; flex-shrink: 0; background: var(--tile-bg); color: var(--text-secondary); }
-.desktop-diagnostics__node--gateway .desktop-diagnostics__node-icon { color: var(--accent); background: var(--selection-bg); }
-.desktop-diagnostics__node > span { font-size: 12px; }
-.desktop-diagnostics__link { position: relative; min-width: 0; }
-.desktop-diagnostics__link > span:first-child { position: absolute; inset: auto 0 calc(50% + 0.375rem); color: var(--text-secondary); font-size: 11px; line-height: 1.25; text-align: center; overflow-wrap: anywhere; }
-.desktop-diagnostics__wire { position: absolute; inset: calc(50% - 1px) 0 auto; height: 2px; background: var(--wire); }
-@media (prefers-reduced-motion: no-preference) {
-  .desktop-diagnostics__flow[data-state="processing"] .desktop-diagnostics__wire::after {
-    content: "";
-    position: absolute;
-    inset: -4px 0;
-    background: linear-gradient(90deg, transparent, var(--accent) 62%, color-mix(in srgb, var(--accent) 25%, white)) right center / clamp(12px, 30%, 30px) 2px no-repeat;
-    filter: drop-shadow(0 0 3px var(--accent));
-    animation: desktop-beam-to-gateway var(--flow-cycle) linear infinite;
-  }
-  .desktop-diagnostics__flow[data-state="processing"] .desktop-diagnostics__wire { clip-path: inset(-4px 0); }
-  .desktop-diagnostics__flow[data-state="processing"] .desktop-diagnostics__node--gateway + .desktop-diagnostics__link .desktop-diagnostics__wire::after { animation-name: desktop-beam-to-upstream; }
-  .desktop-diagnostics__flow[data-state="processing"] .desktop-diagnostics__node--gateway::before,
-  .desktop-diagnostics__flow[data-state="processing"] .desktop-diagnostics__node--gateway::after {
-    content: "";
-    position: absolute;
-    top: calc(50% - 5px);
-    width: 2px;
-    height: 10px;
-    background: var(--accent);
-    box-shadow: 0 0 6px var(--accent);
-    pointer-events: none;
-    opacity: 0;
-  }
-  .desktop-diagnostics__flow[data-state="processing"] .desktop-diagnostics__node--gateway::before { left: 0; animation: desktop-gateway-in var(--flow-cycle) ease-out infinite; }
-  .desktop-diagnostics__flow[data-state="processing"] .desktop-diagnostics__node--gateway::after { right: 0; animation: desktop-gateway-out var(--flow-cycle) ease-out infinite; }
-}
-@keyframes desktop-beam-to-gateway {
-  0% { transform: translateX(-100%); opacity: 0; }
-  7%, 30% { opacity: 1; }
-  36%, 100% { transform: translateX(30%); opacity: 0; }
-}
-@keyframes desktop-beam-to-upstream {
-  0%, 40% { transform: translateX(-100%); opacity: 0; }
-  47%, 70% { opacity: 1; }
-  76%, 100% { transform: translateX(30%); opacity: 0; }
-}
-@keyframes desktop-gateway-in { 0%, 26%, 45%, 100% { opacity: 0; } 32% { opacity: 1; } }
-@keyframes desktop-gateway-out { 0%, 37%, 54%, 100% { opacity: 0; } 41% { opacity: 1; } }
-@container (max-width: 40rem) {
-  .desktop-diagnostics__flow,
-  .desktop-diagnostics__flow[data-direct] { grid-template-columns: minmax(0, 1fr); }
-  .desktop-diagnostics__link { height: 2.25rem; }
-  .desktop-diagnostics__link > span:first-child { inset: 50% auto auto 2.5rem; transform: translateY(-50%); }
-  .desktop-diagnostics__wire { inset: 0 auto auto 1.5rem; width: 2.25rem; transform: rotate(90deg); transform-origin: left center; }
-  .desktop-diagnostics__flow[data-state="processing"] .desktop-diagnostics__node--gateway::before,
-  .desktop-diagnostics__flow[data-state="processing"] .desktop-diagnostics__node--gateway::after { left: calc(1.5rem - 5px); width: 10px; height: 2px; }
-  .desktop-diagnostics__flow[data-state="processing"] .desktop-diagnostics__node--gateway::before { top: 0; }
-  .desktop-diagnostics__flow[data-state="processing"] .desktop-diagnostics__node--gateway::after { top: auto; bottom: 0; }
-}
-.desktop-diagnostics__metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; padding-bottom: 0.75rem; }
-.desktop-diagnostics__metrics dt { color: var(--text-secondary); font-size: 12px; }
-.desktop-diagnostics__metrics dd { margin-block: 0.25rem; font-size: 26px; line-height: 1.3; font-weight: 500; letter-spacing: -0.025em; font-variant-numeric: tabular-nums; }
-.desktop-diagnostics__metrics dd.desktop-diagnostics__unavailable { color: var(--text-secondary); font-size: 18px; line-height: 1.8778; }
-.desktop-diagnostics__metrics div > span { color: var(--text-secondary); font-size: 12px; }
-.desktop-diagnostics__metrics div > span.chip-warn { color: var(--warning); }
-.desktop-diagnostics__table-scroll { width: 100%; overflow-x: auto; }
-.desktop-diagnostics__table { width: 100%; min-width: 32rem; border-collapse: collapse; text-align: left; font-size: 13px; }
-.desktop-diagnostics__table th { padding: 0.75rem 0.75rem 0.75rem 0; color: var(--text-secondary); font-size: 12px; font-weight: 400; white-space: nowrap; }
-.desktop-diagnostics__table td { padding: 0.875rem 0.75rem 0.875rem 0; vertical-align: top; border-top: 1px solid var(--panel-divider); }
-.desktop-diagnostics__table th:last-child,
-.desktop-diagnostics__table td:last-child { padding-right: 0; }
-.desktop-diagnostics__table .desktop-diagnostics__numeric { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.desktop-diagnostics__identity { max-width: 24rem; overflow-wrap: anywhere; font-weight: 500; }
-.desktop-diagnostics__table .apple-chip { white-space: nowrap; }
-.desktop-diagnostics__time { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--text-secondary); }
-.desktop-diagnostics__number { font-variant-numeric: tabular-nums; }
-.desktop-diagnostics__empty { display: grid; gap: 0.25rem; padding-block: var(--gap-section); }
-.desktop-diagnostics__empty h3 { font-size: 14px; font-weight: 500; }
-.desktop-diagnostics__empty p { max-width: 26rem; color: var(--text-secondary); font-size: 13px; line-height: 1.6; }
-.desktop-diagnostics__routes { padding-top: 0.5rem; }
-.desktop-diagnostics__route { display: grid; grid-template-columns: minmax(0, 1fr) 16px minmax(0, 1fr); align-items: center; gap: var(--gap-section); padding-block: 0.75rem; font-size: 13px; }
-.desktop-diagnostics__route code { font-size: 12px; overflow-wrap: anywhere; }
-.desktop-diagnostics__route svg { color: var(--text-secondary); }
-.desktop-diagnostics__direct-note { display: flex; gap: 0.75rem; padding-block: 0.5rem; }
-.desktop-diagnostics__direct-note > svg { color: var(--text-secondary); flex-shrink: 0; }
-.desktop-diagnostics__direct-note p { max-width: 36rem; margin-top: 0.375rem; }
+.desktop-diagnostics__filter { display: inline-flex; align-items: center; gap: 0.375rem; }
+.desktop-diagnostics__totals { display: flex; flex-wrap: wrap; gap: var(--gap-actions) var(--gap-card); padding-block: var(--gap-actions); }
+.desktop-diagnostics__totals dd { margin-top: 0.125rem; font-variant-numeric: tabular-nums; }
+.desktop-diagnostics__table-scroll { min-width: 0; overflow-x: auto; }
+.desktop-diagnostics__table { width: 100%; min-width: 32rem; border-collapse: collapse; text-align: start; font-size: 13px; }
+.desktop-diagnostics__table th { padding: 0.5rem 0.75rem 0.5rem 0; color: var(--text-secondary); font-size: 12px; font-weight: 400; white-space: nowrap; text-align: start; }
+.desktop-diagnostics__table td { padding: 0.625rem 0.75rem 0.625rem 0; vertical-align: top; }
+.desktop-diagnostics__table :is(th, td):last-child { padding-inline-end: 0; }
+.desktop-diagnostics__table .desktop-diagnostics__numeric { text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.desktop-diagnostics__identity { overflow-wrap: anywhere; font-weight: 500; }
+.desktop-diagnostics__time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.desktop-diagnostics__footnote { margin-top: var(--gap-actions); }
+.desktop-diagnostics__routes.apple-disclosure--open .apple-disclosure__body { padding-top: 0; }
+.desktop-diagnostics__mapping { min-width: 0; table-layout: fixed; }
+.desktop-diagnostics__mapping th:first-child { width: var(--diagnostics-model-column); }
+.desktop-diagnostics__mapping :is(th, td) { padding-block: 0.375rem; white-space: normal; overflow-wrap: anywhere; }
+.desktop-diagnostics__mapping td { vertical-align: middle; }
+.desktop-diagnostics__mapping code { user-select: text; }
+.desktop-diagnostics__source { display: flex; align-items: center; gap: 0.5rem; }
 .desktop-diagnostics__error { display: flex; align-items: center; justify-content: space-between; gap: var(--gap-section); border: 1px solid var(--panel-border); border-radius: var(--radius-control); padding: 0.75rem; font-size: 13px; overflow-wrap: anywhere; }
-@media (max-width: 700px) {
-  .desktop-diagnostics__metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 1rem; }
-  .desktop-diagnostics__freshness > span { display: none; }
-}
 
 /* 平铺网格默认随可用宽度自适应（auto-fill），供应商选择按下方窗口状态规则固定列数。
    图标选择页与供应商网格共用基础行距；列宽策略集中在此，页面不内联重写。 */

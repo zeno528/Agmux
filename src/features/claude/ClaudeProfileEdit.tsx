@@ -18,7 +18,7 @@ import ProfileIconEdit from "../profiles/ProfileIconEdit";
 import { confirmSaveWithoutKey, missingProviderFields, connectionErrorMessage, connectionExceptionMessage } from "../profiles/connectionText";
 import ClaudeCommonTemplateEdit from "./ClaudeCommonTemplateEdit";
 import { extractClaudeCommonSettings, fillClaudeCommonSettings, patchBuiltinWebTools, patchBypassPermissions } from "./profileEnvText";
-import { buildSettingsText, formatJsonText, hasOneMillionModelSuffix, patchEnvFields, patchEnvValue, patchGitAttribution, patchModelDisplayNames, patchModelMappings, readAdvancedSettings, readEnvFields, readEnvValue, readGitAttributionDisabled, readModelDisplayNames, readModelMappings, setOneMillionModelSuffix, splitEnvExtras, type ClaudeModelDisplayKey, type ClaudeModelDisplayNames, type ClaudeModelMappingKey, type ClaudeModelMappings } from "./profileEnvText";
+import { CLAUDE_MAIN_MODEL_SLOTS, buildSettingsText, formatJsonText, hasOneMillionModelSuffix, patchEnvFields, patchEnvValue, patchGitAttribution, patchModelDisplayNames, patchModelMappings, readAdvancedSettings, readEnvFields, readEnvValue, readGitAttributionDisabled, readModelDisplayNames, readModelMappings, setOneMillionModelSuffix, splitEnvExtras, type ClaudeModelDisplayKey, type ClaudeModelDisplayNames, type ClaudeModelMappingKey, type ClaudeModelMappings } from "./profileEnvText";
 import type { ClaudeProfileDetail, ClaudeProfileSummary } from "../../types";
 
 function sameModelMappings(left: ClaudeModelMappings, right: ClaudeModelMappings) {
@@ -157,10 +157,7 @@ function ClaudeProfileEditor({
     }
   };
   const modelMappingLabels = [
-    ["ANTHROPIC_DEFAULT_FABLE_MODEL", "fable"],
-    ["ANTHROPIC_DEFAULT_OPUS_MODEL", "opus"],
-    ["ANTHROPIC_DEFAULT_SONNET_MODEL", "sonnet"],
-    ["ANTHROPIC_DEFAULT_HAIKU_MODEL", "haiku"],
+    ...CLAUDE_MAIN_MODEL_SLOTS,
     ["CLAUDE_CODE_SUBAGENT_MODEL", "subagent"],
   ] as const;
   const applyModelToMappings = (value: string) => {

@@ -4,19 +4,21 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useFeedback } from "../../app/Feedback";
-import { ReasoningEffortSlider } from "../../components/ReasoningEffortSlider";
+import { effortAccent, ReasoningEffortSlider } from "../../components/ReasoningEffortSlider";
 import { useFixedMenuPosition } from "../../components/useFixedMenuPosition";
 import { useMenuDismiss } from "../../components/useMenuDismiss";
 
 interface ModelSelection { model: string; effort: string; fast?: boolean }
+interface ModelChoice { value: string; label: string; alias?: string }
 export interface ModelSelectionOptions extends ModelSelection {
-  models: string[];
+  models?: string[];
+  choices?: ModelChoice[];
   efforts?: Record<string, string[] | undefined>;
   defaults?: Record<string, string>;
 }
 
 export function resolveModelSelection(selection: ModelSelection, options: ModelSelectionOptions | null): ModelSelection {
-  const model = selection.model || (options?.defaults ? options.models[0] ?? "" : "");
+  const model = selection.model || (options?.defaults ? options.models?.[0] ?? "" : "");
   return { ...selection, model, effort: selection.effort || options?.defaults?.[model] || "" };
 }
 
@@ -30,6 +32,7 @@ export function resolveEffortLevels(model: string, efforts: ModelSelectionOption
 
 const modelLabel = (value: string, format?: (value: string) => string) => (format ? format(value) : value).replace(/^gpt-/i, "GPT-")
   .replace(/-(sol|astra|luna|terra)$/i, (_, name: string) => " " + name[0].toUpperCase() + name.slice(1));
+const defaultModelLabel = "Default";
 
 export function getModelChoices(model: string, models: readonly string[], format?: (value: string) => string) {
   const choices = new Map<string, string>();
@@ -40,7 +43,7 @@ export function getModelChoices(model: string, models: readonly string[], format
   return [...choices.values()];
 }
 
-export default function ProfileModelSelector({ model, effort, levels, disabled, supportsFastMode = false, fast = false, formatModelLabel, onLoad, onSave }: {
+export default function ProfileModelSelector({ model, effort, levels, disabled, supportsFastMode = false, fast = false, formatModelLabel, modelName, modelHint, onLoad, onSave }: {
   model: string | null;
   effort: string | null;
   levels: readonly string[];
@@ -48,6 +51,8 @@ export default function ProfileModelSelector({ model, effort, levels, disabled, 
   supportsFastMode?: boolean;
   fast?: boolean;
   formatModelLabel?: (value: string) => string;
+  modelName?: string;
+  modelHint?: string;
   onLoad: (refreshDefaults?: boolean) => Promise<ModelSelectionOptions>;
   onSave: (changes: Partial<ModelSelection>) => Promise<void>;
 }) {
@@ -68,7 +73,10 @@ export default function ProfileModelSelector({ model, effort, levels, disabled, 
   const menuStyle = useFixedMenuPosition(view !== null, triggerRef.current, menuRef, "end", menuWidth);
   useLayoutEffect(() => {
     if (!view) return;
-    const target = menuRef.current?.querySelector<HTMLElement>(view === "models" ? '[aria-selected="true"]' : 'input[type="range"]');
+    const menu = menuRef.current;
+    const target = view === "models"
+      ? menu?.querySelector<HTMLElement>('[aria-selected="true"]') ?? menu?.querySelector<HTMLElement>('[role="option"]')
+      : menu?.querySelector<HTMLElement>('input[type="range"]');
     target?.focus({ preventScroll: true });
     if (view === "models") target?.scrollIntoView({ block: "nearest" });
   }, [view]);
@@ -118,7 +126,7 @@ export default function ProfileModelSelector({ model, effort, levels, disabled, 
     try {
       // 旧缓存仅在用户主动恢复默认时补齐元数据，不阻塞每次打开。
       const loaded = Object.keys(options.defaults ?? {}).length ? options : await onLoad(true);
-      if (!loaded.models.length) throw new Error(t("modelSelection.noModels"));
+      if (!loaded.models?.length) throw new Error(t("modelSelection.noModels"));
       setOptions(loaded);
       apply({ ...draft, model: "", effort: "" });
     } catch (error) { feedback.error(String(error)); }
@@ -144,17 +152,21 @@ export default function ProfileModelSelector({ model, effort, levels, disabled, 
   }, [pendingSelection, savedSelection.model, savedSelection.effort, savedSelection.fast]);
   const displayedSelection = view ? effective : pendingSelection ?? savedSelection;
   const availableLevels = resolveEffortLevels(effective.model, options?.efforts, levels);
-  const models = getModelChoices(options?.model ?? "", options?.models ?? [], formatModelLabel);
+  const choices: ModelChoice[] = menuView === "models"
+    ? options?.choices ?? ["", ...getModelChoices(options?.model ?? "", options?.models ?? [], formatModelLabel)].map((value) => ({ value, label: value }))
+    : [];
+  const selectionName = (value: string) =>
+    options?.choices?.find((choice) => choice.value === value)?.label || (value === model ? modelName : undefined) || value;
+  const shownModel = view || pendingSelection ? selectionName(displayedSelection.model) : modelName ?? displayedSelection.model;
   return (
     <div className="contents" onClick={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()}
       onKeyDown={(event) => { if (event.key === "Enter") event.stopPropagation(); }}>
       <button ref={triggerRef} type="button" className="profile-card-action-meta profile-model-trigger" style={view && triggerWidth ? { width: `${triggerWidth}px` } : undefined} disabled={disabled || busy}
-        title={t("modelSelection.title")} aria-haspopup="dialog" aria-expanded={view !== null} aria-busy={busy} onClick={() => void open()}>
+        title={modelHint ?? t("modelSelection.title")} aria-haspopup="dialog" aria-expanded={view !== null} aria-busy={busy} onClick={() => void open()}>
         {supportsFastMode && displayedSelection.fast && <Zap size={14} fill="currentColor" className="shrink-0" role="img" aria-label={t("modelSelection.fastMode")} />}
-        <span className="profile-card-action-meta__model">{modelLabel(displayedSelection.model || (supportsFastMode ? "" : t("modelSelection.default")), formatModelLabel)}</span>
-        {(!supportsFastMode || (displayedSelection.model && displayedSelection.effort)) && <span aria-hidden="true">·</span>}
-        <span style={{ textTransform: "capitalize", color: displayedSelection.effort === "ultra" ? "var(--reasoning-ultra)" : undefined }}>
-          {displayedSelection.effort || (supportsFastMode ? "" : t("modelSelection.default"))}</span>
+        <span className="profile-card-action-meta__model">{modelLabel(shownModel || (supportsFastMode ? "" : defaultModelLabel), formatModelLabel)}</span>
+        <span className="muted font-normal" style={{ textTransform: "capitalize", color: effortAccent(displayedSelection.effort) }}>
+          {displayedSelection.effort || (supportsFastMode ? "" : defaultModelLabel)}</span>
         {view && <span className="profile-model-trigger__prompt muted">{t("modelSelection.chooseModel")}</span>}
       </button>
       {menuView && options && createPortal(
@@ -165,13 +177,13 @@ export default function ProfileModelSelector({ model, effort, levels, disabled, 
             onReset={options.defaults ? () => void reset() : undefined}
             fast={supportsFastMode && !!draft.fast}
             leading={supportsFastMode ? <button type="button" className="apple-icon-button profile-model-fast"
-              style={{ color: draft.fast && effective.effort === "ultra" ? "var(--reasoning-ultra)" : undefined }}
+              style={{ color: draft.fast && effective.effort === "ultra" ? "var(--reasoning-purple)" : undefined }}
               disabled={busy || disabled} aria-pressed={!!draft.fast} title={t("modelSelection.fastModeHint")} aria-label={t("modelSelection.fastMode")}
               onClick={() => apply({ ...draft, fast: !draft.fast })}><Zap size={18} fill={draft.fast ? "currentColor" : "none"} aria-hidden="true" /></button> : undefined}
             onChange={(value) => setDraft({ ...draft, effort: value })}>
-            <button type="button" className="profile-model-current field-label" disabled={busy || disabled}
+            <button type="button" className="profile-model-current field-label" disabled={busy || disabled || options.choices?.length === 0}
               aria-haspopup="listbox" onClick={() => setView("models")}>
-              <span className={effective.model ? undefined : "profile-model-default"}>{modelLabel(effective.model || t("modelSelection.default"), formatModelLabel)}</span><ChevronRight size={14} aria-hidden="true" />
+              <span className={effective.model ? undefined : "profile-model-default"}>{modelLabel(selectionName(effective.model) || defaultModelLabel, formatModelLabel)}</span><ChevronRight size={14} aria-hidden="true" />
             </button>
           </ReasoningEffortSlider> : <>
             <div role="listbox" aria-label={t("modelSelection.chooseModel")} onKeyDown={(event) => {
@@ -182,16 +194,16 @@ export default function ProfileModelSelector({ model, effort, levels, disabled, 
               buttons[event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
                 : (index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length]?.focus();
             }}>
-              {["", ...models].map((value) => {
-                const name = value.replace(/\[1m\]\s*$/i, "");
+              {choices.map(({ value, label, alias }) => {
+                const name = label.replace(/\[1m\]\s*$/i, "");
                 return (
                   <button key={value} type="button" role="option" aria-selected={draft.model === value} disabled={busy || disabled}
                     className="app-select-option app-selection-state profile-model-option" onClick={() => pickModel(value)}>
-                    {/* 选中与保存用原值（所选即所写）；显示层把 [1M] 尾缀从名字里拆成右侧小标签，只改排版。 */}
                     <span className="min-w-0">
                       <span className="flex items-center gap-1.5">
-                        <span className="min-w-0 truncate">{modelLabel(name || t("modelSelection.default"))}</span>
-                        {name !== value && <span className="meta-xs muted shrink-0">1M</span>}
+                        <span className="min-w-0 truncate">{modelLabel(name || defaultModelLabel)}</span>
+                        {alias && <span className="meta-xs muted shrink-0 capitalize">{alias}</span>}
+                        {name !== label && <span className="meta-xs muted shrink-0">1M</span>}
                       </span>
                     </span>
                     {draft.model === value && <Check size={18} strokeWidth={2.5} className="text-(--text-primary)" aria-hidden="true" />}

@@ -5,7 +5,10 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_log::log;
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 
-use crate::error::{app_err, AppResult};
+use crate::{
+    auth::CodexOAuthState,
+    error::{app_err, AppResult},
+};
 
 pub const STATE_FLAGS: StateFlags = StateFlags::SIZE
     .union(StateFlags::POSITION)
@@ -57,6 +60,23 @@ impl Lifecycle {
         };
         Some(self.phase)
     }
+
+    fn finish_startup(&mut self) -> Option<(bool, Option<Destination>)> {
+        if !matches!(self.phase, Phase::Starting | Phase::Rebuilding) {
+            return None;
+        }
+        let rebuilding = self.phase == Phase::Rebuilding;
+        self.phase = Phase::Ready;
+        Some((rebuilding, self.destination.take()))
+    }
+
+    fn take_destination(&mut self) -> Option<Destination> {
+        if matches!(self.phase, Phase::Starting | Phase::Rebuilding) {
+            self.destination.take()
+        } else {
+            None
+        }
+    }
 }
 
 impl MainWindow {
@@ -97,33 +117,59 @@ pub fn prepare(window: &WebviewWindow) {
     if let Err(error) = window.hide() {
         log::warn!("初始化窗口可见性失败: {error}");
     }
+    prepare_icon(window);
+}
+
+fn prepare_icon(_window: &WebviewWindow) {
     #[cfg(windows)]
     {
         let icon = tauri::image::Image::from_bytes(crate::tray::ICON).expect("窗口图标解码失败");
-        if let Err(error) = window.set_icon(icon) {
+        if let Err(error) = _window.set_icon(icon) {
             log::warn!("设置窗口图标失败: {error}");
         }
     }
 }
 
-pub fn ready(app: &AppHandle) -> Option<Destination> {
-    let main = app.state::<MainWindow>();
-    let mut state = main.0.lock().unwrap();
-    if matches!(state.phase, Phase::Destroying | Phase::TrayOnly) {
-        return None;
+pub fn take_destination(app: &AppHandle) -> Option<Destination> {
+    app.state::<MainWindow>()
+        .0
+        .lock()
+        .unwrap()
+        .take_destination()
+}
+
+fn present(app: &AppHandle, destination: Option<Destination>) -> bool {
+    let Some(window) = app.get_webview_window("main") else {
+        return false;
+    };
+    set_dock_visibility(app, true);
+    if let Err(error) = window.show() {
+        log::warn!("显示主窗口失败: {error}");
+        return false;
     }
-    let rebuilding = state.phase == Phase::Rebuilding;
-    state.phase = Phase::Ready;
-    let destination = state.destination.take();
-    drop(state);
-    if destination.is_some() {
-        set_dock_visibility(app, true);
+    if let Err(error) = window.unminimize().and_then(|()| window.set_focus()) {
+        log::warn!("恢复主窗口焦点失败: {error}");
     }
+    if let Some(page @ (Destination::Settings | Destination::Accounts)) = destination {
+        let _ = window.emit_to("main", "tray-open-page", page);
+    }
+    true
+}
+
+pub fn ready(app: &AppHandle, show: bool) -> bool {
+    let completed = app.state::<MainWindow>().0.lock().unwrap().finish_startup();
+    let Some((rebuilding, destination)) = completed else {
+        return false;
+    };
+    let destination = destination.or(rebuilding.then_some(Destination::Main));
+    let shown = (show || destination.is_some()) && present(app, destination);
     if rebuilding {
         crate::tray::set_lightweight_checked(app, false);
-        log::info!("[app.lightweight] outcome=success action=restore");
+        if shown {
+            log::info!("[app.lightweight] outcome=success action=restore");
+        }
     }
-    destination
+    shown
 }
 
 pub fn open(app: &AppHandle, destination: Destination) {
@@ -132,19 +178,7 @@ pub fn open(app: &AppHandle, destination: Destination) {
     match state.phase {
         Phase::Ready => {
             drop(state);
-            if let Some(window) = app.get_webview_window("main") {
-                set_dock_visibility(app, true);
-                let result = window
-                    .show()
-                    .and_then(|()| window.unminimize())
-                    .and_then(|()| window.set_focus());
-                if let Err(error) = result {
-                    log::warn!("恢复主窗口失败: {error}");
-                }
-                if destination != Destination::Main {
-                    let _ = window.emit_to("main", "tray-open-page", destination);
-                }
-            }
+            present(app, Some(destination));
         }
         Phase::TrayOnly => {
             state.queue(destination);
@@ -169,9 +203,9 @@ fn rebuild(app: &AppHandle) {
                 .find(|config| config.label == "main")
                 .ok_or_else(|| app_err!("主窗口配置缺失"))?;
             let window = WebviewWindowBuilder::from_config(&app, config)
-                .and_then(|builder| builder.build())
+                .and_then(|builder| builder.visible(false).focused(false).build())
                 .map_err(|error| app_err!("重建主窗口失败: {error}"))?;
-            prepare(&window);
+            prepare_icon(&window);
             Ok(())
         })();
         if let Err(error) = result {
@@ -191,7 +225,7 @@ pub fn toggle_lightweight(app: &AppHandle) {
     if phase == Phase::TrayOnly {
         open(app, Destination::Main);
     } else if phase == Phase::Ready {
-        crate::tray::confirm_window_release(app, release);
+        release(app);
     }
 }
 
@@ -230,6 +264,8 @@ pub fn destroyed(app: &AppHandle) {
     let main = app.state::<MainWindow>();
     let phase = main.0.lock().unwrap().finish_destruction();
     if let Some(phase) = phase {
+        // 登录回调的轮询随 WebView 销毁，关闭它占用的监听端口。
+        app.state::<CodexOAuthState>().0.cancel_browser_login();
         set_dock_visibility(app, false);
         crate::tray::set_lightweight_checked(app, true);
         log::info!("[app.lightweight] outcome=success action=release");
@@ -269,5 +305,25 @@ mod tests {
         releasing.queue(Destination::Accounts);
         assert_eq!(releasing.finish_destruction(), Some(Phase::Rebuilding));
         assert_eq!(releasing.destination, Some(Destination::Accounts));
+    }
+
+    #[test]
+    fn reading_the_destination_keeps_a_rebuilding_window_closed_to_reopen_requests() {
+        let mut lifecycle = Lifecycle {
+            phase: Phase::Rebuilding,
+            destination: Some(Destination::Settings),
+        };
+
+        assert_eq!(lifecycle.take_destination(), Some(Destination::Settings));
+        assert_eq!(lifecycle.phase, Phase::Rebuilding);
+        lifecycle.queue(Destination::Accounts);
+        lifecycle.queue(Destination::Main);
+
+        assert_eq!(
+            lifecycle.finish_startup(),
+            Some((true, Some(Destination::Accounts)))
+        );
+        assert_eq!(lifecycle.phase, Phase::Ready);
+        assert_eq!(lifecycle.finish_startup(), None);
     }
 }

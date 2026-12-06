@@ -16,7 +16,7 @@ interface ClaudeDesktopProfileEditProps {
   profile: ClaudeDesktopProfileSummary | null;
   create?: boolean;
   initialDetail?: ClaudeDesktopProfileDetail | null;
-  onBack: (saved?: boolean) => void;
+  onBack: () => void;
 }
 
 type SlotState = { name: string; label: string; supports1m: boolean };
@@ -28,9 +28,16 @@ export function slotsFromModels(models: ClaudeDesktopModelSlot[]): Record<SlotKe
   const slots = { sonnet: empty(), opus: empty(), haiku: empty(), fable: empty() };
   for (const model of models) {
     const key = SLOTS.find((entry) => entry === model.slot);
-    if (key) slots[key] = { name: model.name, label: model.label_override ?? "", supports1m: model.supports_1m };
+    const label = model.label_override ?? "";
+    if (key) slots[key] = { name: model.name, label: label === model.name ? "" : label, supports1m: model.supports_1m };
   }
   return slots;
+}
+
+export function updateModelSlot(slot: SlotState, patch: Partial<SlotState>): SlotState {
+  const next = { ...slot, ...patch };
+  if (next.name !== slot.name) next.label = "";
+  return next;
 }
 
 export default function ClaudeDesktopProfileEdit(props: ClaudeDesktopProfileEditProps) {
@@ -74,7 +81,7 @@ function ClaudeDesktopEditor({ profile, create = false, initialDetail = null, on
   const [saving, setSaving] = useState(false);
 
   const updateSlot = (key: SlotKey, patch: Partial<SlotState>) => {
-    setSlots((current) => ({ ...current, [key]: { ...current[key], ...patch } }));
+    setSlots((current) => ({ ...current, [key]: updateModelSlot(current[key], patch) }));
   };
 
   const fetchModelList = async () => {
@@ -99,7 +106,7 @@ function ClaudeDesktopEditor({ profile, create = false, initialDetail = null, on
     setSlots((current) => {
       const next = { ...current };
       for (const key of SLOTS) {
-        next[key] = { ...next[key], name: selected };
+        next[key] = updateModelSlot(current[key], { name: selected });
       }
       return next;
     });
@@ -111,7 +118,7 @@ function ClaudeDesktopEditor({ profile, create = false, initialDetail = null, on
     value: slots[key].name,
     onChange: (value: string) => updateSlot(key, { name: value }),
     displayValue: slots[key].label,
-    displayPlaceholder: t("edit.modelLabel"),
+    displayPlaceholder: slots[key].name.trim() || t("edit.modelLabel"),
     onDisplayChange: (value: string) => updateSlot(key, { label: value }),
     oneMillion: slots[key].supports1m,
     onToggleOneMillion: (enabled: boolean) => updateSlot(key, { supports1m: enabled }),
@@ -160,7 +167,7 @@ function ClaudeDesktopEditor({ profile, create = false, initialDetail = null, on
         fetchedModels: fetchedModels.length ? fetchedModels : null,
       });
       feedback.success(create ? tProfiles("edit.providerAdded") : tProfiles("edit.providerUpdated"));
-      onBack(true);
+      onBack();
     } catch (error) {
       feedback.error(String(error));
     } finally {

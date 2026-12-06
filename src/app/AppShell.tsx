@@ -302,14 +302,15 @@ export default function AppShell() {
       await trayNavigation;
       if (cancelled) return;
       const trayPage = isTauri
-        ? await api.mainWindowReady().catch((error: unknown) => {
-          console.warn("main_window_ready", error);
+        ? await api.takeMainWindowDestination().catch((error: unknown) => {
+          console.warn("take_main_window_destination", error);
           return null;
         })
         : null;
       if (cancelled) return;
       if (trayPage === "settings" || trayPage === "accounts") openTrayPage(trayPage);
-      if (isTauri && (trayPage || !stateRef.current?.settings.silent_start)) {
+      const showWindow = Boolean(trayPage) || !stateRef.current?.settings.silent_start;
+      if (isTauri && showWindow) {
         // 等首绘（双 rAF ≈ 一帧完成）再显示，窗口出现即完整内容；
         // 更新重启等热启动下加载极快，不等首绘会闪出空白窗口。
         // 隐藏窗口里 rAF 可能被节流，150ms 兜底保证窗口必定显示。
@@ -321,16 +322,18 @@ export default function AppShell() {
           new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => { rafPath = "raf"; resolve(null); }))),
           new Promise((resolve) => window.setTimeout(resolve, 150)),
         ]);
+        if (cancelled) return;
         void api
           .reportStartupMark("window_pre_show", Math.round(performance.now()), `${rafPath} wait_ms=${Math.round(performance.now() - waitStart)}`)
           .catch(() => undefined);
-        try {
-          await appWindow?.show();
-          await appWindow?.setFocus();
-        } catch {
-          // 内容初始化不依赖窗口显示成功。
-        }
-        void api.reportStartupMark("window_shown", Math.round(performance.now())).catch(() => undefined);
+      }
+      if (isTauri) {
+        const shown = await api.mainWindowReady(showWindow).catch((error: unknown) => {
+          console.warn("main_window_ready", error);
+          return false;
+        });
+        if (cancelled) return;
+        if (shown) void api.reportStartupMark("window_shown", Math.round(performance.now())).catch(() => undefined);
       }
       setStartupReady(true);
       delayedAuth = window.setTimeout(() => {

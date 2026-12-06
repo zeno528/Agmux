@@ -1,5 +1,5 @@
 import { balanceQueryProviders, claudeBalanceQueryKinds, claudePresetByKind, codexBuiltinHasCatalog, codexPresetByKind, presetConnectionName, type ClientPreset } from "../presets";
-import { buildSettingsText, patchEnvFields, readAdvancedSettings, splitEnvExtras } from "../features/claude/profileEnvText";
+import { CLAUDE_MAIN_MODEL_SLOTS, buildSettingsText, hasOneMillionModelSuffix, patchEnvFields, setOneMillionModelSuffix, splitEnvExtras } from "../features/claude/profileEnvText";
 import { patchModelValue, readCatalogOptions, readModelValue } from "../features/codex/profileEditText";
 import type {
   AppState,
@@ -14,6 +14,7 @@ import type {
   ClaudeAvailablePlugin,
   ClaudeDesktopProfileDetail,
   ClaudeMarketplace,
+  ClaudeModelPreference,
   ClaudePluginEntry,
   ClaudeProfileDetail,
   SkillSummary,
@@ -276,6 +277,26 @@ const webClaudeProfiles: ClaudeProfileDetail[] = ["claude-account", "zhipu", "de
     updated_at: "1700000000000",
   };
 });
+function claudeModelSummary(profile: ClaudeProfileDetail) {
+  const { model, env, effortLevel } = JSON.parse(buildSettingsText(profile)) as {
+    model?: unknown; env?: Record<string, unknown>; effortLevel?: unknown;
+  };
+  const saved = typeof model === "string" ? model.trim() : "";
+  const configured = env?.ANTHROPIC_DEFAULT_MODEL;
+  const fallback = typeof configured === "string" ? configured.trim() : "";
+  const candidate = saved || (!["default", "inherit", "opusplan", "haiku"].includes(fallback) ? fallback : "");
+  const slot = CLAUDE_MAIN_MODEL_SLOTS.find(([, alias]) => alias === setOneMillionModelSuffix(candidate, false))?.[0];
+  const mapped = slot && env?.[slot];
+  const mappedModel = typeof mapped === "string" ? mapped.trim() : "";
+  const preference: ClaudeModelPreference | null = candidate
+    ? { model: candidate, mapped_model: mappedModel && mappedModel !== candidate
+      ? hasOneMillionModelSuffix(candidate) ? setOneMillionModelSuffix(mappedModel, true) : mappedModel
+      : null, saved: Boolean(saved) } : null;
+  const configuredEffort = env?.CLAUDE_CODE_EFFORT_LEVEL;
+  const effort = typeof configuredEffort === "string" && configuredEffort ? configuredEffort : effortLevel;
+  return { model_preference: preference, reasoning_effort: typeof effort === "string" && effort && effort !== "auto" ? effort : null };
+}
+
 let webActiveClaudeProfileId: string | null = webClaudeProfiles[0].id;
 let webClaudeCommonSettings: string | null = null;
 
@@ -314,6 +335,16 @@ let webActiveClaudeDesktopProfileId: string | null = null;
 let webDesktopMode: import("../types").ClaudeDesktopMode = "direct";
 let webDesktopMembers: string[] = [];
 let webDesktopSelectedMembers: string[] | null = null;
+let webAppliedDesktopSnapshot = "";
+
+function desktopSnapshot(ids: string[]) {
+  return JSON.stringify(ids.map((id) => {
+    const profile = webClaudeDesktopProfiles.find((item) => item.id === id);
+    if (!profile) return null;
+    const { name, base_url, api_key, auth_scheme, models } = profile;
+    return [name, base_url, api_key, auth_scheme, models];
+  }));
+}
 
 let webMarketplaces: PluginMarketplace[] = [
   {
@@ -1294,7 +1325,7 @@ export async function webInvoke<T>(command: string, args?: Record<string, unknow
         base_url: profile.base_url,
         has_token: Boolean(profile.auth_token),
         model: profile.model,
-        reasoning_effort: readAdvancedSettings(buildSettingsText(profile)).effortLevel || null,
+        ...claudeModelSummary(profile),
         description: profile.description,
         icon: profile.icon,
         admin_url: profile.admin_url,
@@ -1417,7 +1448,7 @@ export async function webInvoke<T>(command: string, args?: Record<string, unknow
     }
     case "claude_fetch_models": {
       // 与后端一致：Anthropic 兼容 /v1/models，无 Token 直接拒绝
-      if (!String(args?.authToken ?? "").trim()) throw new Error("请先填写 API Token 再获取模型列表");
+      if (!String(args?.authToken ?? "").trim()) throw new Error("请先填写 API Token 再获取可用模型");
       return ["glm-5.3", "glm-5.3-air", "glm-5.3[1m]"] as T;
     }
     case "claude_test_connection": {
@@ -1434,6 +1465,8 @@ export async function webInvoke<T>(command: string, args?: Record<string, unknow
         has_key: Boolean(profile.api_key),
         model: profile.models[0]?.name ?? null,
         requires_routing: desktopRequiresRouting(profile),
+        has_unapplied_changes: profile.id === webActiveClaudeDesktopProfileId &&
+          webAppliedDesktopSnapshot !== desktopSnapshot(webDesktopMode === "aggregate" ? webDesktopMembers : [profile.id]),
         kind: profile.kind,
         admin_url: profile.admin_url,
         icon: profile.icon,
@@ -1507,6 +1540,7 @@ export async function webInvoke<T>(command: string, args?: Record<string, unknow
         webDesktopSelectedMembers = [...profiles];
       }
       webActiveClaudeDesktopProfileId = String(args?.id);
+      webAppliedDesktopSnapshot = desktopSnapshot(profiles);
       return undefined as T;
     }
     case "claude_desktop_reorder_profiles": {
@@ -1526,6 +1560,7 @@ export async function webInvoke<T>(command: string, args?: Record<string, unknow
       // 与 claude_test_profile 同理：浏览器不模拟连通成功
       throw new Error("请在桌面版验证 Claude API 端点和密钥，浏览器调试不模拟连通成功");
     case "claude_desktop_get_diagnostics":
+    case "claude_desktop_set_gateway_port":
       throw new Error("接入概览需要在桌面版读取实际配置与请求记录，浏览器不模拟运行状态");
     case "claude_desktop_get_status":
       return { ...webState().claude_desktop, version: "1.2.3" } as T;
@@ -1759,8 +1794,10 @@ export async function webInvoke<T>(command: string, args?: Record<string, unknow
     // 浏览器调试无系统托盘，两端供应商菜单仅接受调用不产生副作用
     case "set_tray_menu":
       return undefined as T;
-    case "main_window_ready":
+    case "take_main_window_destination":
       return null as T;
+    case "main_window_ready":
+      return Boolean(args?.show) as T;
     case "auth_get_status":
       return webAuthStatus as T;
     case "auth_preview": {

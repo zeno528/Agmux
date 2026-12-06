@@ -600,7 +600,7 @@ function CodexProfileEditor({
   const effortField = <div className="min-w-0 w-28">
     <div className="field-label mb-1.5 flex h-6 items-center">{t("modelSelection.effort")}</div>
     <AppSelect value={selection.effort} disabled={saving || !effortLevels.length}
-      options={[{ value: "", label: t("modelSelection.default") }, ...effortLevels.map((level) => ({ value: level, label: level }))]}
+      options={[{ value: "", label: "Default" }, ...effortLevels.map((level) => ({ value: level, label: level }))]}
       placeholder={t("modelSelection.effort")}
       onChange={(value) => setConfigText((current) => patchModelValue(current, value, "model_reasoning_effort"))} />
   </div>;

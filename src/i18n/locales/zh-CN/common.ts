@@ -9,8 +9,10 @@ export default {
     position: "（第 {{line}} 行，第 {{column}} 列）",
     protected: "数据库配置已保留。",
     parseAction: "数据库配置已保留，可修复文件或切换供应商。",
+    modelConflictAction: "退出其他供应商的 Claude Code 会话，然后重新应用当前配置。",
     reason: {
       live_parse_error: "{{file}}：{{format}} 格式错误{{position}}，相关设置未生效。",
+      model_source_conflict: "无法确认终端写入的模型偏好属于哪个 Claude Code 供应商，已保留原有模型偏好。",
       live_unreadable: "无法读取 {{file}}，请检查文件权限、是否被占用，以及路径是否为有效文件。",
       write_failed: "无法将实时配置写入数据库，请检查磁盘空间、数据库权限及诊断日志。",
       internal: "读取或保存数据库配置时发生错误，请查看诊断日志以定位原因。",

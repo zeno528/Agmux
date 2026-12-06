@@ -161,7 +161,7 @@ describe("AppShell 布局", () => {
 
   it("托盘账号项恢复窗口后打开账号页", () => {
     const listener = source.indexOf('"tray-open-page"');
-    const ready = source.indexOf("await api.mainWindowReady()");
+    const ready = source.indexOf("await api.takeMainWindowDestination()");
     expect(listener).toBeGreaterThan(-1);
     expect(ready).toBeGreaterThan(listener);
     expect(source).toContain('if (trayPage === "settings" || trayPage === "accounts") openTrayPage(trayPage);');
@@ -185,7 +185,7 @@ describe("AppShell 布局", () => {
     expect(source).toMatch(/if \(!startupReady\) return;\s+return armCliUpdateTicker\(\);/);
     expect(updater).toContain("proxyMode={state?.settings.proxy_mode}");
     expect(updater).toContain("proxyUrl={state?.settings.proxy_url}");
-    expect(startup.indexOf("setStartupReady(true);")).toBeGreaterThan(startup.indexOf("await appWindow?.show();"));
+    expect(startup.indexOf("setStartupReady(true);")).toBeGreaterThan(startup.indexOf("await api.mainWindowReady(showWindow)"));
   });
 
   it("启动里程碑上报：state_ready 在数据就绪时、pre_show 带留痕、window_shown 在出窗后", () => {
@@ -195,8 +195,10 @@ describe("AppShell 布局", () => {
     expect(source).toContain('reportStartupMark("window_pre_show"');
     expect(source).toContain('let rafPath = "fallback";');
     // rAF 留痕必须在 show() 之前——探针在窗口可见后就杀进程，show 之后再报会被吃掉
-    expect(startup.indexOf("reportStartupMark(\"window_pre_show\"")).toBeLessThan(startup.indexOf("await appWindow?.show();"));
-    expect(startup.indexOf("reportStartupMark(\"window_shown\"")).toBeGreaterThan(startup.indexOf("await appWindow?.show();"));
+    const present = startup.indexOf("await api.mainWindowReady(showWindow)");
+    expect(present).toBeGreaterThan(-1);
+    expect(startup.indexOf("reportStartupMark(\"window_pre_show\"")).toBeLessThan(present);
+    expect(startup.indexOf("reportStartupMark(\"window_shown\"")).toBeGreaterThan(present);
   });
 
   it("认证快照由全局状态完成后再交给配置编辑页", () => {

@@ -50,6 +50,7 @@ function setup(onSave: (changes: unknown) => Promise<void>) {
   const props = { model: "old-model", effort: "high", fast: false, supportsFastMode: true,
     levels: ["low", "high"], disabled: false, onSave,
     formatModelLabel: undefined as ((value: string) => string) | undefined,
+    modelName: undefined as string | undefined,
     onLoad: async (): Promise<ModelSelectionOptions> => ({ model: "old-model", effort: "high", fast: false, models: ["recommended", "longer-new-model"],
       defaults: { recommended: "low" }, efforts: { "longer-new-model": ["low", "high"] } }),
   };
@@ -103,21 +104,35 @@ it.each(["longer-new-model", ""])("浮卡宽度固定，关闭同步显示新值
   expect(label(render())).toBe("external-model"); // 确认后释放预览，后续外部更新照常显示。
 });
 
-it("模型列表名字与 1M 标签拆开展示，选中保存仍用原值", async () => {
-  const { props, render, open } = setup(vi.fn(async () => {}));
-  props.onLoad = async () => ({ model: "fixture[1M]", effort: "high", fast: false, models: ["fixture[1M]", "plain"] });
-  props.formatModelLabel = (value: string) => setOneMillionModelSuffix(value, false);
+it("卡片显示映射模型名，菜单以档位选中和保存", async () => {
+  const onSave = vi.fn(async () => {});
+  const { props, render, open } = setup(onSave);
+  props.model = "sonnet";
+  props.supportsFastMode = false;
+  props.modelName = "fixture[1M]";
+  props.onLoad = async () => ({ model: "sonnet", effort: "high", choices: [
+    { value: "sonnet", label: "fixture[1M]", alias: "sonnet" },
+    { value: "opus", label: "latest-model[1M]", alias: "opus" },
+  ] });
+  props.formatModelLabel = (value) => setOneMillionModelSuffix(value, false);
   const tree = await open();
-  (find(tree, (node) => node.props.className === "profile-model-current field-label").props.onClick as () => void)();
+  (find(tree, (node) => node.props["aria-haspopup"] === "listbox").props.onClick as () => void)();
   const list = render();
-  const optionPart = (key: string, className: string) => find(
-    find(list, (node) => node.props.role === "option" && node.key === key),
-    (node) => node.props.className === className,
-  ).props.children;
-  expect(optionPart("fixture[1M]", "min-w-0 truncate")).toBe("fixture");
-  expect(optionPart("fixture[1M]", "meta-xs muted shrink-0")).toBe("1M");
-  expect(optionPart("plain", "min-w-0 truncate")).toBe("plain");
+  const option = (key: string) => find(list, (node) => node.props.role === "option" && node.key === key);
+  expect(option("sonnet").props["aria-selected"]).toBe(true);
+  expect(find(option("sonnet"), (node) => node.props.className === "min-w-0 truncate").props.children).toBe("fixture");
+  expect(find(option("sonnet"), (node) => node.props.children === "1M")).toBeDefined();
   expect(label(list)).toBe("fixture");
+  (option("opus").props.onClick as () => void)();
+  render();
+  hooks.close();
+  expect(label(render())).toBe("latest-model");
+  expect(onSave).toHaveBeenCalledExactlyOnceWith({ model: "opus" });
+  await vi.waitFor(() => expect(trigger(render()).props["aria-busy"]).toBe(false));
+  props.model = "opus"; props.modelName = "latest-model[1M]";
+  expect(label(render())).toBe("latest-model");
+  props.model = "sonnet"; props.modelName = "fixture[1M]";
+  expect(label(render())).toBe("fixture");
 });
 
 it("保存失败回退父级值并保留错误反馈", async () => {
@@ -131,4 +146,16 @@ it("保存失败回退父级值并保留错误反馈", async () => {
   await vi.waitFor(() => expect(trigger(render()).props["aria-busy"]).toBe(false));
   expect(find(render(), (node) => node.type === "span" && node.props.style !== undefined).props.children).toBe("high");
   expect(hooks.error).toHaveBeenCalledExactlyOnceWith("Error: save failed");
+});
+
+it("已保存的模型不在配置列表时，键盘焦点落到第一项", async () => {
+  const { props, render, open } = setup(vi.fn(async () => {}));
+  props.onLoad = async () => ({ model: "external-model", effort: "high", choices: [{ value: "opus", label: "relay" }] });
+  const tree = await open();
+  const first = { focus: vi.fn(), scrollIntoView: vi.fn() };
+  const menuRef = find(tree, (node) => node.props.role === "dialog").props.ref as { current: unknown };
+  menuRef.current = { querySelector: (selector: string) => selector === '[role="option"]' ? first : null };
+  (find(tree, (node) => node.props["aria-haspopup"] === "listbox").props.onClick as () => void)();
+  render();
+  expect(first.focus).toHaveBeenCalledWith({ preventScroll: true });
 });

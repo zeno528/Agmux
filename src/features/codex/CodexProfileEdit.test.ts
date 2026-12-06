@@ -29,7 +29,7 @@ it.each([{ models: [] }, { models: ["fetched-model"] }])("仅有缓存时可用�
       profile, initialDetail: detail, authStatus: state.auth_status, authStatusReady: true,
       onBack: () => {}, onChanged: () => {}, onManageChatgptAccounts: () => {},
     }));
-    const select = markup.match(/<button\b[^>]*aria-label="(?:请先获取模型列表|选择模型)"[^>]*>[\s\S]*?<\/button>/)?.[0];
+    const select = markup.match(/<button\b[^>]*aria-label="(?:请先获取可用模型|选择模型)"[^>]*>[\s\S]*?<\/button>/)?.[0];
     expect(select).toBeDefined();
     expect(select!.includes("manual-model")).toBe(models.length > 0);
     expect(select!.includes('disabled=""')).toBe(models.length === 0);
@@ -62,7 +62,7 @@ it.each([
       profile, initialDetail: detail, authStatus: state.auth_status, authStatusReady: true,
       onBack: () => {}, onChanged: () => {}, onManageChatgptAccounts: () => {},
     }));
-    const fetchButton = markup.match(/<button\b[^>]*>[\s\S]*?<\/button>/g)?.find((button) => button.includes("获取模型列表"));
+    const fetchButton = markup.match(/<button\b[^>]*>[\s\S]*?<\/button>/g)?.find((button) => button.includes("获取可用模型"));
     expect(fetchButton).toBeDefined();
     expect(fetchButton!.includes('disabled=""')).toBe(catalog !== null);
     if (catalog !== null) expect(markup).toContain("models.json");

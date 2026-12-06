@@ -75,10 +75,10 @@ Codex 与 Claude Code 并排管理：两个客户端各有自己的供应商页�
 - 第三方网关选择 `Anthropic 兼容`协议与国内或全球端点；密钥按模板写成 `ANTHROPIC_AUTH_TOKEN` 或 `ANTHROPIC_API_KEY`。
 - 把请求模型映射到 Claude Code 的模型角色 —— 主模型、Fable、Opus、Sonnet、Haiku 和子代理 —— 也可以追加自定义 `/model` 条目；`1M` 开关会在模型 ID 后追加 `[1m]`，请求百万 token 上下文。
 - `Claude Account` 使用 Claude Code 中已登录的账号：先在 Claude Code 里执行 `/login`。使用该配置会移除 `settings.json` 中第三方的接口与认证覆盖项，Agmux 既不读取也不保存登录凭据。
-- 连通测试用已保存的凭据请求真实调用路径 `/v1/messages`；获取模型列表是独立的可选步骤，没有模型目录的网关同样能通过连通测试。
+- 连通测试用已保存的凭据请求真实调用路径 `/v1/messages`；获取可用模型是独立的可选步骤，没有模型目录的网关同样能通过连通测试。
 - 可把共用字段保存为通用模板，再填入任意配置；接口地址、凭据、模型映射和应用托管字段不在模板范围内，模板改动也不会回写已有配置。
 - 在支持查询余额或用量的模板（目前是 DeepSeek 和 MiniMax）上，可按配置开关余额或用量指示条。
-- 可在指定项目目录为该供应商开一个独立终端：卡片上点终端图标选择目录（保留最近使用过的目录），Agmux 把该配置写成 `claude --settings` 的进程级覆盖后启动。覆盖文件只进应用自己的临时目录，不写 `~/.claude`，也不参与「使用」与实时回写 —— 终端会话因此与其他配置互不干扰。macOS 可在设置中选择用 Terminal.app 或 Ghostty。
+- 可从卡片打开指定项目目录的终端。当前使用的供应商沿用用户级配置，其他供应商通过 `claude --settings` 加载各自的进程级覆盖。会话仍共享 Claude Code 用户目录；如果无法确认 `/model` 保存的偏好属于哪个供应商，Agmux 会保留该供应商原有的模型偏好。macOS 可在设置中选择 Terminal.app 或 Ghostty。
 - 高级选项包括自动压缩及其窗口、effort 等级、agent teams、自动记忆、隐藏 AI 署名、跳过权限确认，以及显示 Shell 文件改动。
 
 ### ChatGPT 账号与用量

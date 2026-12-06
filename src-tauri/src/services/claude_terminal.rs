@@ -8,8 +8,8 @@
 //! `--settings` 同名字段按官方覆盖语义高于 project/local，不另造优先级规则。
 //! 非激活项的覆盖文件只影响该供应商终端；激活项的配置加载与更新交由 Claude Code 处理。
 //!
-//! 只读旁路：不碰 `~/.claude/settings.json`、不改 live、不切激活、不触发回写。
-//! 非激活项覆盖文件固定命名、每次覆写、不随进程删除；终端里会回显配置路径。
+//! 启动时不改 live 或激活位。非激活项写独立覆盖文件，终端会回显该路径。
+//! Claude Code 的 /model 仍会保存到共享的用户设置，启动记录用于识别潜在的回写冲突。
 
 use std::path::Path;
 #[cfg(any(windows, target_os = "macos"))]
@@ -18,10 +18,10 @@ use std::process::Command;
 #[cfg(target_os = "windows")]
 use base64::Engine;
 use serde_json::Value;
-#[cfg(any(windows, target_os = "macos"))]
+use std::io::{self, Write};
 use std::path::PathBuf;
 
-use super::claude::claude_settings_bytes;
+use super::claude::{claude_settings_bytes, read_json_object};
 use super::AppContext;
 #[cfg(test)]
 use crate::database::StoredClaudeProfile;
@@ -92,16 +92,14 @@ fn terminal_mcp_config(path: &Path) -> AppResult<Option<String>> {
     }
 }
 
-fn terminal_model(bytes: &[u8]) -> AppResult<String> {
+fn terminal_model_override(bytes: &[u8]) -> AppResult<String> {
     let settings: Value =
         serde_json::from_slice(bytes).map_err(|error| app_err!("终端配置解析失败: {error}"))?;
-    let model = [&settings["env"]["ANTHROPIC_MODEL"], &settings["model"]]
-        .into_iter()
-        .filter_map(Value::as_str)
+    Ok(settings["env"]["ANTHROPIC_MODEL"]
+        .as_str()
         .map(str::trim)
-        .find(|model| !model.is_empty())
-        .unwrap_or("default");
-    Ok(model.into())
+        .unwrap_or_default()
+        .to_owned())
 }
 
 /// 终端启动脚本与 AppleScript 都会二次求值，路径里的引号和换行直接拒收。
@@ -127,10 +125,108 @@ fn posix_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', r"'\''"))
 }
 
+fn missing_ok<T>(result: io::Result<T>) -> io::Result<Option<T>> {
+    match result {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        result => result.map(Some),
+    }
+}
+
+fn claude_writer_processes() -> Option<sysinfo::System> {
+    // 进程只用于清理异常退出的记录。
+    let system = crate::codex::process::process_system();
+    system.process(sysinfo::Pid::from_u32(std::process::id()))?;
+    let cli_name = |name: &std::ffi::OsStr| {
+        name.eq_ignore_ascii_case("claude") || name.eq_ignore_ascii_case("claude.exe")
+    };
+    let running = system.processes().values().any(|process| {
+        cli_name(process.name())
+            || process.cmd().iter().take(2).any(|arg| {
+                let path = Path::new(arg);
+                path.file_name().is_some_and(cli_name)
+                    || path.ends_with("@anthropic-ai/claude-code/cli.js")
+            })
+    });
+    (!running).then_some(system)
+}
+
 impl AppContext {
+    fn claude_terminal_writers_path(&self) -> PathBuf {
+        // DEV 和正式版都写同一份 Claude 用户设置，跟踪文件也随该目录共享。
+        self.paths.claude_home.join(".agmux-terminal-writers")
+    }
+
+    pub(super) fn record_claude_terminal_writer(&self, id: &str) -> AppResult<PathBuf> {
+        let directory = self.claude_terminal_writers_path();
+        let create = || -> io::Result<PathBuf> {
+            std::fs::create_dir_all(&directory)?;
+            let mut record = tempfile::Builder::new()
+                .prefix("session-")
+                .tempfile_in(directory)?;
+            writeln!(record, "{}:{id}", self.paths.root.display())?;
+            Ok(record.keep()?.1)
+        };
+        create().map_err(|error| app_err!("无法保存 Claude Code 终端记录: {error}"))
+    }
+
+    fn scan_claude_terminal_writers(
+        &self,
+        mut visit: impl FnMut(PathBuf, &str) -> bool,
+    ) -> AppResult<bool> {
+        let read_error = |error| app_err!("无法读取 Claude Code 终端记录: {error}");
+        let directory = std::fs::read_dir(self.claude_terminal_writers_path());
+        for entry in missing_ok(directory)
+            .map_err(read_error)?
+            .into_iter()
+            .flatten()
+        {
+            let entry = entry.map_err(read_error)?;
+            if !entry.file_name().to_string_lossy().starts_with("session-") {
+                continue;
+            }
+            let path = entry.path();
+            let record = missing_ok(std::fs::read_to_string(&path)).map_err(read_error)?;
+            if record.is_some_and(|record| visit(path, &record)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    pub(super) fn has_other_claude_terminal_writer(&self, id: &str) -> AppResult<bool> {
+        // 已退出的终端也可能留下尚未归属的写入。
+        let owner = format!("{}:{id}", self.paths.root.display());
+        self.scan_claude_terminal_writers(|_, record| {
+            let mut lines = record.lines();
+            let foreign = lines.next() != Some(&owner);
+            foreign && lines.next().is_some_and(|pid| pid.parse::<u32>().is_ok())
+        })
+    }
+
+    pub(super) fn finished_claude_terminal_writers(&self) -> AppResult<Vec<PathBuf>> {
+        let mut finished = Vec::new();
+        let system = std::cell::OnceCell::new();
+        self.scan_claude_terminal_writers(|path, record| {
+            let exited = || {
+                let pid = record.lines().nth(1)?.parse::<u32>().ok()?;
+                let processes = system.get_or_init(claude_writer_processes).as_ref()?;
+                Some(processes.process(sysinfo::Pid::from_u32(pid)).is_none())
+            };
+            if record.lines().last() == Some("done") || exited() == Some(true) {
+                finished.push(path);
+            }
+            false
+        })?;
+        Ok(finished)
+    }
+
     /// 激活项直接启动 Claude Code；非激活项写覆盖文件再启动终端。
     /// 目录缺失、终端起不来都返回 Err，由调用方透出给用户——这是用户主动点的操作。
     pub fn claude_open_terminal(&self, id: &str, cwd: Option<&str>) -> AppResult<()> {
+        let guard = self
+            .operation
+            .lock()
+            .map_err(|_| app_err!("操作锁已损坏"))?;
         let profile = self.database.claude_profile(id)?;
         let dir = checked_cwd(cwd)?;
 
@@ -141,10 +237,10 @@ impl AppContext {
             let settings = self.paths.terminal_settings(&profile.id);
             let bytes = claude_settings_bytes(
                 Some(&profile),
-                &live,
+                || read_json_object(&live, "settings.json"),
                 &self.claude_previous_extra_keys(id)?,
             )?;
-            let model = terminal_model(&bytes)?;
+            let model = terminal_model_override(&bytes)?;
             atomic_write(&settings, &bytes)?;
             let shared_skills = prepare_shared_skills(
                 &self.paths.terminal,
@@ -164,17 +260,27 @@ impl AppContext {
             ))
         })?;
 
+        #[cfg(any(target_os = "macos", windows))]
+        let record = self.record_claude_terminal_writer(id)?;
+        drop(guard);
         #[cfg(target_os = "windows")]
-        launch_windows(dir, &banner, &arguments)?;
+        let launched = launch_windows(dir, &banner, &arguments, &record);
         #[cfg(target_os = "macos")]
-        match self.settings()?.macos_terminal {
-            MacosTerminal::Ghostty => launch_ghostty(dir, &banner, &arguments)?,
-            MacosTerminal::Terminal => launch_macos(dir, &banner, &arguments)?,
-        }
+        let launched = self
+            .settings()
+            .and_then(|settings| match settings.macos_terminal {
+                MacosTerminal::Ghostty => launch_ghostty(dir, &banner, &arguments, &record),
+                MacosTerminal::Terminal => launch_macos(dir, &banner, &arguments, &record),
+            });
         #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         {
             let _ = (dir, &banner, &arguments);
             return Err(app_err!("当前平台不支持启动终端"));
+        }
+        #[cfg(any(target_os = "macos", windows))]
+        if let Err(error) = launched {
+            let _ = std::fs::remove_file(record);
+            return Err(error);
         }
 
         tauri_plugin_log::log::info!(
@@ -211,24 +317,37 @@ fn claude_arguments(
     use posix_quote as quote;
     #[cfg(windows)]
     use ps_quote as quote;
-    format!(
-        " --settings {} --setting-sources 'project,local' --add-dir {} {}--model {}",
+    let mut arguments = format!(
+        " --settings {} --setting-sources 'project,local' --add-dir {}",
         quote(settings),
-        quote(shared_skills),
-        mcp_config
-            .map(|path| format!("--mcp-config {} ", quote(path)))
-            .unwrap_or_default(),
-        quote(model)
-    )
+        quote(shared_skills)
+    );
+    if let Some(path) = mcp_config {
+        arguments.push_str(" --mcp-config ");
+        arguments.push_str(&quote(path));
+    }
+    if !model.is_empty() {
+        arguments.push_str(" --model ");
+        arguments.push_str(&quote(model));
+    }
+    arguments
 }
 
 /// ShellExecuteW 交给系统启动独立 PowerShell，不继承开发进程的控制台输入。
 /// 脚本用 UTF-16LE Base64 传入，避免 ShellExecuteW 再次拆分路径和引号。
 #[cfg(target_os = "windows")]
-fn launch_windows(dir: Option<&str>, banner: &str, arguments: &str) -> AppResult<()> {
+fn launch_windows(
+    dir: Option<&str>,
+    banner: &str,
+    arguments: &str,
+    record: &Path,
+) -> AppResult<()> {
     let shell = find_windows_shell().ok_or_else(|| app_err!("未找到 PowerShell"))?;
     let script = windows_launch_script(dir, banner, arguments);
-    shell_execute_script(&shell, &script)
+    let record = ps_quote(&record.to_string_lossy());
+    shell_execute_script(&shell, &format!(
+        "try {{ [IO.File]::AppendAllText({record}, \"${{PID}}`n\") }} catch {{ throw }}; try {{ {script} }} finally {{ [IO.File]::AppendAllText({record}, \"`ndone`n\") }}"
+    ))
 }
 
 #[cfg(target_os = "windows")]
@@ -327,6 +446,15 @@ fn claude_invocation(arguments: &str, executable: Option<&Path>) -> String {
     )
 }
 
+#[cfg(target_os = "macos")]
+fn tracked_invocation(command: String, record: &Path) -> String {
+    let record = posix_quote(&record.to_string_lossy());
+    let report_end = posix_quote(&format!("printf 'done\\n' >> {record}"));
+    let script =
+        format!("printf '%s\\n' \"$$\" >> {record} || exit; trap {report_end} EXIT; {command}");
+    format!("/bin/sh -c {}", posix_quote(&script))
+}
+
 /// Ghostty 走官方 CLI `-e`（文档 config/reference：common -e flag）：脚本交给
 /// 用户的登录 shell 加载 PATH。macOS 直接 exec 是独立新实例（无 GTK 式 IPC 转发），
 /// 进程 cwd 与脚本内 cd 双保险。spawn 发射不等待（与 Windows ShellExecuteW 同语义）。
@@ -411,7 +539,12 @@ fn ghostty_shell_script(shell: &Path, script: &str) -> String {
 }
 
 #[cfg(target_os = "macos")]
-fn launch_ghostty(dir: Option<&str>, banner: &str, arguments: &str) -> AppResult<()> {
+fn launch_ghostty(
+    dir: Option<&str>,
+    banner: &str,
+    arguments: &str,
+    record: &Path,
+) -> AppResult<()> {
     const GHOSTTY_BIN: &str = "/Applications/Ghostty.app/Contents/MacOS/ghostty";
     if !Path::new(GHOSTTY_BIN).is_file() {
         return Err(app_err!("未安装 Ghostty（/Applications/Ghostty.app）"));
@@ -433,6 +566,7 @@ fn launch_ghostty(dir: Option<&str>, banner: &str, arguments: &str) -> AppResult
         arguments,
         native.is_file().then_some(native.as_path()),
     );
+    let script = tracked_invocation(script, record);
     let mut command = Command::new(GHOSTTY_BIN);
     command
         .arg("-e")
@@ -451,8 +585,8 @@ fn launch_ghostty(dir: Option<&str>, banner: &str, arguments: &str) -> AppResult
 /// 冷启动必须先 `launch` 再 `do script`：冷 `activate` 会先开一个默认空窗口，
 /// 且 `do script` 可能落到 macOS 恢复的旧窗口上——命令丢失或开错位置。
 #[cfg(target_os = "macos")]
-fn launch_macos(dir: Option<&str>, banner: &str, arguments: &str) -> AppResult<()> {
-    let claude = claude_invocation(arguments, None);
+fn launch_macos(dir: Option<&str>, banner: &str, arguments: &str, record: &Path) -> AppResult<()> {
+    let claude = tracked_invocation(claude_invocation(arguments, None), record);
     let line = match dir {
         Some(dir) => format!("cd {} && {claude}", posix_quote(dir)),
         None => claude,
@@ -491,8 +625,7 @@ mod tests {
     use serde_json::Map;
 
     fn terminal_settings_document(profile: &StoredClaudeProfile) -> AppResult<Vec<u8>> {
-        let root = tempfile::tempdir().unwrap();
-        claude_settings_bytes(Some(profile), &root.path().join("settings.json"), &[])
+        claude_settings_bytes(Some(profile), || Ok(serde_json::json!({})), &[])
     }
 
     #[test]
@@ -567,10 +700,9 @@ mod tests {
         let before = std::fs::read(&live).unwrap();
         let mut target = profile(Some("deepseek"), Some("target"), None);
         target.raw_settings = Some("{}".into());
-        let document: Value = serde_json::from_slice(
-            &claude_settings_bytes(Some(&target), &live, &["OLD_EXTRA".into()]).unwrap(),
-        )
-        .unwrap();
+        let read_live = || read_json_object(&live, "settings.json");
+        let bytes = claude_settings_bytes(Some(&target), read_live, &["OLD_EXTRA".into()]).unwrap();
+        let document: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(document["env"]["ANTHROPIC_AUTH_TOKEN"], "target");
         assert!(document["env"].get("ANTHROPIC_API_KEY").is_none());
         assert!(document["env"].get("OLD_EXTRA").is_none());
@@ -578,7 +710,7 @@ mod tests {
         assert!(document["hooks"].get("Stop").is_some());
         assert_eq!(std::fs::read(&live).unwrap(), before);
         std::fs::write(&live, "broken").unwrap();
-        assert!(claude_settings_bytes(Some(&target), &live, &[]).is_err());
+        assert!(claude_settings_bytes(Some(&target), read_live, &[]).is_err());
         assert_eq!(std::fs::read_to_string(&live).unwrap(), "broken");
     }
 
@@ -674,27 +806,32 @@ mod tests {
     }
 
     #[test]
-    fn terminal_model_uses_target_profile_instead_of_active_user_model() {
-        let model = |target: &StoredClaudeProfile| {
-            terminal_model(&terminal_settings_document(target).unwrap()).unwrap()
-        };
-        let mut target = profile(Some("deepseek"), Some("sk-x"), None);
-        target.model = None;
-        target.raw_settings = Some(r#"{"model":"sonnet"}"#.into());
-        assert!(!env_of(&target).contains_key("ANTHROPIC_MODEL"));
-        assert_eq!(model(&target), "sonnet");
+    fn only_the_explicit_model_is_passed_as_a_flag() {
+        let without_flag = r#"{"model":"sonnet","env":{"ANTHROPIC_DEFAULT_MODEL":"fixture"}}"#;
+        let model = terminal_model_override(without_flag.as_bytes()).unwrap();
+        assert!(!claude_arguments("settings.json", &model, None, "shared").contains("--model"));
+        let with_flag = r#"{"model":"sonnet","env":{"ANTHROPIC_MODEL":"relay[1M]"}}"#;
+        assert_eq!(
+            terminal_model_override(with_flag.as_bytes()).unwrap(),
+            "relay[1M]"
+        );
+    }
 
-        target.raw_settings = None;
-        assert_eq!(model(&target), "default");
-
-        target.model = Some("deepseek-flash[1M]".into());
-        assert_eq!(model(&target), "deepseek-flash[1M]");
-        target.extra_env =
-            Some(r#"{"ANTHROPIC_DEFAULT_SONNET_MODEL":"deepseek-flash[1M]"}"#.into());
-        assert_eq!(model(&target), "deepseek-flash[1M]");
-        assert_eq!(env_of(&target)["ANTHROPIC_MODEL"], "deepseek-flash[1M]");
-        target.raw_settings = Some(r#"{"env":{"ANTHROPIC_MODEL":"sonnet","ANTHROPIC_DEFAULT_SONNET_MODEL":"other-model[1M]"}}"#.into());
-        assert_eq!(model(&target), "sonnet");
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn tracked_invocation_records_exit_and_preserves_status() {
+        let root = tempfile::tempdir().unwrap();
+        let record = root.path().join("writer's record");
+        let command = tracked_invocation("exit 7".into(), &record);
+        assert_eq!(
+            Command::new("/bin/sh")
+                .args(["-c", &command])
+                .status()
+                .unwrap()
+                .code(),
+            Some(7)
+        );
+        assert!(std::fs::read_to_string(record).unwrap().ends_with("done\n"));
     }
 
     #[test]

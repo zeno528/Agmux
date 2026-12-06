@@ -88,7 +88,7 @@ export const api = {
   codexCheckCliUpdate: () => call<CliUpdate>("codex_check_cli_update"),
   codexInstallCli: () => call<CliStatus>("codex_install_cli"),
   codexUpdateCli: () => call<CliStatus>("codex_update_cli"),
-  getState: () => call<AppState>("get_state"),
+  getState: (coldStart = false) => call<AppState>("get_state", coldStart ? { coldStart } : undefined),
   // 启动里程碑：Rust 折算到进程起点，出窗后在后台恢复桌面端网关
   reportStartupMark: (stage: string, frontendElapsedMs: number, detail?: string) =>
     call<void>("report_startup_mark", { stage, frontendElapsedMs, detail }),
@@ -211,6 +211,7 @@ export const api = {
   claudeDesktopDuplicateProfile: (id: string) => call<ClaudeDesktopProfileDetail>("claude_desktop_duplicate_profile", { id }),
   claudeDesktopTestProfile: (id: string) => call<CodexProfileConnectionResult>("claude_desktop_test_profile", { id }),
   claudeDesktopGetDiagnostics: () => call<import("../types").ClaudeDesktopDiagnostics>("claude_desktop_get_diagnostics"),
+  claudeDesktopSetGatewayPort: (port: number) => call<boolean>("claude_desktop_set_gateway_port", { port }),
   claudeDesktopGetStatus: () => call<ClaudeDesktopAppStatus>("claude_desktop_get_status"),
   claudeDesktopRestoreOfficial: () => call<void>("claude_desktop_restore_official"),
   claudeDesktopRestart: () => call<void>("claude_desktop_restart"),
@@ -281,7 +282,8 @@ export const api = {
   restartCodex: () => call<void>("restart_codex"),
   setWindowTheme: (dark: boolean) => call<void>("set_window_theme", { dark }),
   setTrayMenu: (language: string) => call<void>("set_tray_menu", { language }),
-  mainWindowReady: () => call<"main" | "settings" | "accounts" | null>("main_window_ready"),
+  takeMainWindowDestination: () => call<"main" | "settings" | "accounts" | null>("take_main_window_destination"),
+  mainWindowReady: (show: boolean) => call<boolean>("main_window_ready", { show }),
   authStartBrowserLogin: () => call<BrowserLoginStart>("auth_start_browser_login"),
   authPollBrowserLogin: () => call<ManagedAccount | null>("auth_poll_browser_login"),
   authCancelBrowserLogin: () => call<void>("auth_cancel_browser_login"),

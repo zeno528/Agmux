@@ -70,7 +70,7 @@ describe("供应商创建的两步流程", () => {
     };
     const save = vi.spyOn(api, "claudeDesktopSaveProfile").mockResolvedValue(detail);
     try {
-      const profile = { ...detail, has_key: true, model: null, requires_routing: false };
+      const profile = { ...detail, has_key: true, model: null, requires_routing: false, has_unapplied_changes: false };
       const editor = ClaudeDesktopProfileEdit({ profile, initialDetail: detail, onBack: vi.fn() });
       const render = () => {
         hooks.cursor = 0;
@@ -446,7 +446,7 @@ describe("供应商套餐入口与区域", () => {
     (field(tree, ProviderPresetControls).onSelect as (connection: PresetConnection) => void)(code);
     tree = render();
     const save = vi.spyOn(api, "claudeSaveProfile").mockImplementation((input) => webInvoke<ClaudeProfileDetail>("claude_save_profile", input));
-    let saved: ClaudeProfileSummary | undefined;
+    let saved: ClaudeProfileDetail | undefined;
     try {
       click(elements(tree).find((node) => node.type === "button" && node.props.className === "apple-action-button app-button--primary")!);
       await vi.waitFor(() => expect(onBack).toHaveBeenCalledOnce());

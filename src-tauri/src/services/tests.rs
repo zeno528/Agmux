@@ -2625,11 +2625,7 @@ fn restore_legacy_backup_without_claude_tables_starts_claude_empty() {
     let context = AppContext::new(paths).unwrap();
     let settings = home.path().join(".claude/settings.json");
     std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
-    std::fs::write(
-        &settings,
-        r#"{"model":"opus","permissions":{"allow":["Read"]}}"#,
-    )
-    .unwrap();
+    std::fs::write(&settings, r#"{"permissions":{"allow":["Read"]}}"#).unwrap();
     let active = context
         .claude_save(
             None,
@@ -2643,6 +2639,9 @@ fn restore_legacy_backup_without_claude_tables_starts_claude_empty() {
         )
         .unwrap();
     context.claude_apply(&active.id).unwrap();
+    let mut live: Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
+    live["model"] = serde_json::json!("opus");
+    std::fs::write(&settings, live.to_string()).unwrap();
 
     // 手工搭旧版库（v4 形状：无 claude_profiles、app_state 无激活位、mcp_servers 无 global_enabled）
     let legacy = context.paths.database_backup.join("cg-backup-legacy.db");
@@ -2697,13 +2696,19 @@ fn restore_legacy_backup_without_claude_tables_starts_claude_empty() {
     assert_eq!(codex_active.as_deref(), Some("p-1"));
     assert!(context.database.claude_profiles().unwrap().is_empty());
     assert_eq!(context.database.active_claude_profile().unwrap(), None);
-    // live 托管键撤下，未托管键原样保留
+    // 恢复并未接管仍只存在于实时文件里的模型偏好。
     let doc: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
     assert_eq!(doc["model"], "opus");
     assert_eq!(doc["permissions"]["allow"][0], "Read");
     assert!(doc["env"].get("ANTHROPIC_BASE_URL").is_none());
     assert!(doc["env"].get("ANTHROPIC_AUTH_TOKEN").is_none());
     assert!(doc["env"].get("A_KEY").is_none());
+
+    let owned = context.claude_capture("Owned").unwrap();
+    context.claude_apply(&owned.id).unwrap();
+    context.restore_database("cg-backup-legacy.db").unwrap();
+    let doc: Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
+    assert!(doc.get("model").is_none());
 }
 
 /// 恢复数据库后 live settings.json 收敛到恢复出的激活位：
@@ -2718,11 +2723,7 @@ fn restore_reconciles_claude_live_with_restored_active_profile() {
     let context = AppContext::new(paths).unwrap();
     let settings = home.path().join(".claude/settings.json");
     std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
-    std::fs::write(
-        &settings,
-        r#"{"model":"opus","permissions":{"allow":["Read"]}}"#,
-    )
-    .unwrap();
+    std::fs::write(&settings, r#"{"permissions":{"allow":["Read"]}}"#).unwrap();
 
     let a = context
         .claude_save(
@@ -2741,9 +2742,7 @@ fn restore_reconciles_claude_live_with_restored_active_profile() {
             None,
             ClaudeProfileInput {
                 name: "B".into(),
-                base_url: Some("https://b.example".into()),
-                auth_token: Some("tok-b".into()),
-                extra_env: Some(r#"{"B_KEY":"2"}"#.into()),
+                raw_settings: Some(r#"{"model":"b-saved-model","permissions":{"allow":["Read"]},"env":{"ANTHROPIC_BASE_URL":"https://b.example","ANTHROPIC_AUTH_TOKEN":"tok-b","B_KEY":"2"}}"#.into()),
                 ..Default::default()
             },
         )
@@ -2764,7 +2763,7 @@ fn restore_reconciles_claude_live_with_restored_active_profile() {
         Some(b.id.as_str())
     );
     let doc: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
-    assert_eq!(doc["model"], "opus");
+    assert_eq!(doc["model"], "b-saved-model");
     assert_eq!(doc["permissions"]["allow"][0], "Read");
     assert_eq!(doc["env"]["ANTHROPIC_BASE_URL"], "https://b.example");
     assert_eq!(doc["env"]["ANTHROPIC_AUTH_TOKEN"], "tok-b");

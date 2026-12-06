@@ -103,6 +103,7 @@ impl SyncTrigger {
 #[derive(Default, Clone, Copy)]
 pub struct SyncMaterial<'a> {
     pub codex_document: Option<&'a toml_edit::DocumentMut>,
+    pub cold_start: bool,
 }
 
 /// 回写结局的种类：把"没写库"拆成具体守卫，排查时不必再靠排除法反推是哪一道拦的。
@@ -113,9 +114,11 @@ pub enum SyncKind {
     NoActiveProfile,
     TargetMismatch,
     Unchanged,
+    Deferred,
     LiveAbsent,
     LiveUnreadable,
     LiveParseError,
+    ModelSourceConflict,
     WriteFailed,
 }
 
@@ -127,9 +130,11 @@ impl SyncKind {
             Self::NoActiveProfile => "no_active",
             Self::TargetMismatch => "target_mismatch",
             Self::Unchanged => "unchanged",
+            Self::Deferred => "deferred",
             Self::LiveAbsent => "live_absent",
             Self::LiveUnreadable => "live_unreadable",
             Self::LiveParseError => "live_parse_error",
+            Self::ModelSourceConflict => "model_source_conflict",
             Self::WriteFailed => "write_failed",
         }
     }
@@ -140,6 +145,7 @@ impl SyncKind {
         match self {
             Self::LiveUnreadable => Some("io_error"),
             Self::LiveParseError => Some("parse_error"),
+            Self::ModelSourceConflict => Some("source_conflict"),
             Self::WriteFailed => Some("internal"),
             _ => None,
         }
@@ -150,10 +156,8 @@ impl SyncKind {
     fn outcome(&self) -> &'static str {
         match self {
             Self::Wrote => "success",
-            Self::NoActiveProfile | Self::TargetMismatch | Self::Unchanged | Self::LiveAbsent => {
-                "skipped"
-            }
-            Self::LiveUnreadable | Self::LiveParseError | Self::WriteFailed => "failure",
+            kind if kind.failure_kind().is_some() => "failure",
+            _ => "skipped",
         }
     }
 
@@ -165,9 +169,11 @@ impl SyncKind {
             Self::NoActiveProfile => "当前无激活配置，跳过回写",
             Self::TargetMismatch => "读取对象不是当前激活配置，跳过回写",
             Self::Unchanged => "实时配置与数据库一致",
+            Self::Deferred => "首帧后再确认实时模型偏好的来源",
             Self::LiveAbsent => "实时文件不存在，跳过回写",
             Self::LiveUnreadable => "实时文件读取失败",
             Self::LiveParseError => "实时配置解析失败，保留数据库快照",
+            Self::ModelSourceConflict => "Claude Code 模型偏好有多个可能的写入来源，保留数据库快照",
             Self::WriteFailed => "数据库写入失败",
         }
     }
@@ -361,8 +367,6 @@ impl ClientSync for CodexSyncBody {
 
 /// Claude 执行体：守卫沿用 sync_active_claude_settings 的四道守卫
 /// （无激活/读不了/解析失败/无差异一律不写库，外部损坏绝不覆盖最后有效快照）。
-/// 产品事实：Claude Code 读 settings.json 即时生效、无需重启进程，
-/// 因此不存在对 Claude 构造 BeforeProcessStart 的场景。
 struct ClaudeSyncBody;
 
 impl ClientSync for ClaudeSyncBody {
@@ -374,7 +378,7 @@ impl ClientSync for ClaudeSyncBody {
         &self,
         ctx: &AppContext,
         trigger: &SyncTrigger,
-        _material: SyncMaterial<'_>,
+        material: SyncMaterial<'_>,
     ) -> AppResult<SyncOutcome> {
         match trigger {
             // 覆盖 live 前：无激活 / 自切跳过，其余先把旧激活快照同步到现场（缺口 C1）
@@ -385,7 +389,6 @@ impl ClientSync for ClaudeSyncBody {
                 if active == *target_id {
                     return Ok(SyncOutcome::bare(SyncKind::TargetMismatch));
                 }
-                ctx.sync_active_claude_settings()
             }
             // 打开编辑页/复制前：目标就是激活配置时才同步（缺口 C3）
             SyncTrigger::BeforeProfileRead { target_id, .. }
@@ -393,20 +396,14 @@ impl ClientSync for ClaudeSyncBody {
                 if ctx.database.active_claude_profile()?.as_deref() != Some(target_id.as_str()) {
                     return Ok(SyncOutcome::bare(SyncKind::TargetMismatch));
                 }
-                ctx.sync_active_claude_settings()
             }
             // 被动刷新与捕获后：无激活直接跳过且不读 live 文件（冷启动预算）
-            SyncTrigger::StateRefresh | SyncTrigger::AfterCapture { .. } => {
-                if ctx.database.active_claude_profile()?.is_none() {
-                    return Ok(SyncOutcome::bare(SyncKind::NoActiveProfile));
-                }
-                ctx.sync_active_claude_settings()
-            }
-            // Claude 无需重启进程，无人构造此时机；保守按 no-op 处理
+            SyncTrigger::StateRefresh | SyncTrigger::AfterCapture { .. } => {}
             SyncTrigger::BeforeProcessStart { .. } => {
-                Ok(SyncOutcome::bare(SyncKind::TargetMismatch))
+                return Ok(SyncOutcome::bare(SyncKind::TargetMismatch));
             }
         }
+        ctx.sync_claude_settings(material.cold_start)
     }
 }
 
@@ -456,7 +453,7 @@ pub struct SyncRegistry {
 }
 
 impl AppContext {
-    fn record_sync_result(&self, client: ClientId, result: &AppResult<SyncOutcome>) {
+    pub(super) fn record_sync_result(&self, client: ClientId, result: &AppResult<SyncOutcome>) {
         // 无关配置的读取并未重新检查 live，不能清掉此前的故障。
         if matches!(result, Ok(outcome) if outcome.kind == SyncKind::TargetMismatch) {
             return;

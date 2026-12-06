@@ -114,7 +114,7 @@ pub const BUILTINS: [BuiltinTemplate; 18] = [
         insert_catalog_line: false,
     },
     // OpenRouter 官方支持 OpenAI 兼容 Responses API（有官方 Codex CLI 接入教程）。
-    // 模型 slug 需带厂商前缀；聚合站模型众多，不带静态目录，由编辑页"获取模型列表"
+    // 模型 slug 需带厂商前缀；聚合站模型众多，不带静态目录，由编辑页"获取可用模型"
     // （/api/v1/models）拉取
     BuiltinTemplate {
         kind: KIND_OPENROUTER,

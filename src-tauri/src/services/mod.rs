@@ -166,6 +166,10 @@ impl AppContext {
     }
 
     pub fn get_state(&self) -> AppResult<AppState> {
+        self.read_state(false)
+    }
+
+    pub(crate) fn read_state(&self, cold_start: bool) -> AppResult<AppState> {
         // 被动回写统一走时机层（StateRefresh 覆盖启动预发/窗口激活/页内刷新）；
         // 已解析的 live 文档直接复用，不在启动路径二次读盘；
         // 操作锁被切换/应用占用时本轮跳过，下一轮激活自愈
@@ -175,6 +179,7 @@ impl AppContext {
             &sync::SyncTrigger::StateRefresh,
             sync::SyncMaterial {
                 codex_document: live.as_ref(),
+                cold_start,
             },
         );
         let settings = self.settings()?;

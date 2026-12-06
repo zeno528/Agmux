@@ -65,14 +65,12 @@ export function setOneMillionModelSuffix(value: string, enabled: boolean) {
   return enabled && base ? `${base}[1M]` : base;
 }
 
-/** 卡片选主会话模型时按本配置的既有声明决定 1M 后缀：任一映射槽（含主模型自身）为同 base
- * 模型声明过 [1M] 就带上；悬浮卡不展示该开关，声明是用户意图的唯一真源。 */
-export function resolveOneMillionByDeclaration(text: string, next: string) {
-  const base = setOneMillionModelSuffix(next, false);
-  const declared = Object.values(readModelMappings(text))
-    .some((value) => hasOneMillionModelSuffix(value) && setOneMillionModelSuffix(value, false) === base);
-  return setOneMillionModelSuffix(next, declared);
-}
+export const CLAUDE_MAIN_MODEL_SLOTS = [
+  ["ANTHROPIC_DEFAULT_FABLE_MODEL", "fable"],
+  ["ANTHROPIC_DEFAULT_OPUS_MODEL", "opus"],
+  ["ANTHROPIC_DEFAULT_SONNET_MODEL", "sonnet"],
+  ["ANTHROPIC_DEFAULT_HAIKU_MODEL", "haiku"],
+] as const;
 
 const MANAGED_KEY_SET = new Set<string>(CLAUDE_MANAGED_ENV_KEYS);
 const CLAUDE_API_KEY_KINDS = new Set(["anthropic", "kimi-code", "siliconflow"]);
@@ -115,11 +113,22 @@ export function formatJsonText(text: string): FormatJsonOutcome {
 
 /** 读取 Claude Code env 中的任意字符串字段，供高级开关复用。 */
 export function readEnvValue(text: string, key: string) {
-  const settings = parseSettingsObject(text);
+  return readString(settingsEnv(parseSettingsObject(text)), key);
+}
+
+function settingsEnv(settings: Record<string, unknown> | null) {
   const env = settings?.env;
-  if (!env || typeof env !== "object" || Array.isArray(env)) return "";
-  const value = (env as Record<string, unknown>)[key];
+  return env && typeof env === "object" && !Array.isArray(env) ? env as Record<string, unknown> : null;
+}
+
+function readString(fields: Record<string, unknown> | null, key: string) {
+  const value = fields?.[key];
   return typeof value === "string" ? value : "";
+}
+
+function readEffort(settings: Record<string, unknown> | null, env: Record<string, unknown> | null) {
+  const effort = readString(env, "CLAUDE_CODE_EFFORT_LEVEL") || readString(settings, "effortLevel");
+  return effort === "auto" ? "" : effort;
 }
 
 /** 只更新一个 Claude Code env 字段，保留 settings.json 其他内容。 */
@@ -144,20 +153,19 @@ const BUILTIN_WEB_TOOLS = ["WebSearch", "WebFetch"];
 /** 环境变量优先；自动压缩只要任一配置关闭即关闭，auto 表示模型默认推理强度。 */
 export function readAdvancedSettings(text: string) {
   const settings = parseSettingsObject(text);
-  const effortLevel = readEnvValue(text, "CLAUDE_CODE_EFFORT_LEVEL")
-    || (typeof settings?.effortLevel === "string" ? settings.effortLevel : "");
-  const disableAutoMemory = readEnvValue(text, "CLAUDE_CODE_DISABLE_AUTO_MEMORY");
-  const bashEditDiff = readEnvValue(text, "CLAUDE_CODE_BASH_EDIT_DIFF");
+  const env = settingsEnv(settings);
+  const disableAutoMemory = readString(env, "CLAUDE_CODE_DISABLE_AUTO_MEMORY");
+  const bashEditDiff = readString(env, "CLAUDE_CODE_BASH_EDIT_DIFF");
   const permissions = settings?.permissions;
   const deny = permissions && typeof permissions === "object" && !Array.isArray(permissions)
     ? (permissions as Record<string, unknown>).deny : undefined;
-  const autoCompactDisabled = settings?.autoCompactEnabled === false || readEnvValue(text, "DISABLE_AUTO_COMPACT") === "1";
-  const autoCompactWindow = readEnvValue(text, "CLAUDE_CODE_AUTO_COMPACT_WINDOW")
+  const autoCompactDisabled = settings?.autoCompactEnabled === false || readString(env, "DISABLE_AUTO_COMPACT") === "1";
+  const autoCompactWindow = readString(env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW")
     || (typeof settings?.autoCompactWindow === "number" ? String(settings.autoCompactWindow) : "");
   return {
     autoCompactDisabled,
     autoCompactWindow,
-    effortLevel: effortLevel === "auto" ? "" : effortLevel,
+    effortLevel: readEffort(settings, env),
     autoMemoryEnabled: disableAutoMemory === "0" || (disableAutoMemory !== "1" && settings?.autoMemoryEnabled !== false),
     bashEditDiffEnabled: bashEditDiff === "1" || (bashEditDiff !== "0" && settings?.bashEditDiffEnabled === true),
     webToolsDisabled: Array.isArray(deny) && BUILTIN_WEB_TOOLS.every((tool) => deny.includes(tool)),
@@ -249,15 +257,46 @@ function emptyModelDisplayNames(): ClaudeModelDisplayNames {
 
 /** 从完整 settings.json 读取 Claude Code 的模型映射字段。 */
 export function readModelMappings(text: string): ClaudeModelMappings {
-  const settings = parseSettingsObject(text);
-  const env = settings?.env;
-  if (!env || typeof env !== "object" || Array.isArray(env)) return emptyModelMappings();
-  const values = env as Record<string, unknown>;
+  const env = settingsEnv(parseSettingsObject(text));
   const mappings = emptyModelMappings();
   for (const key of CLAUDE_MODEL_MAPPING_KEYS) {
-    if (typeof values[key] === "string") mappings[key] = values[key];
+    mappings[key] = readString(env, key);
   }
   return mappings;
+}
+
+/** 卡片只切换已有配置。留空主会话时，菜单值是 Claude Code 保存的档位。 */
+export function readClaudeModelSelection(text: string) {
+  const settings = parseSettingsObject(text);
+  const env = settingsEnv(settings);
+  const explicit = readString(env, "ANTHROPIC_MODEL").trim();
+  const model = explicit || readString(settings, "model").trim();
+  const custom = readString(env, "ANTHROPIC_CUSTOM_MODEL_OPTION").trim();
+  const effort = readEffort(settings, env);
+  const slots = CLAUDE_MAIN_MODEL_SLOTS.flatMap(([key, alias]) => {
+    const label = readString(env, key).trim();
+    return label ? [{ alias, label }] : [];
+  });
+  if (explicit) {
+    const values = new Set([explicit, ...slots.map(({ label }) => label), custom].filter(Boolean));
+    return { model, explicit: true, effort, choices: ["", ...values].map((value) => ({ value, label: value })) };
+  }
+  const choices = slots.map(({ alias, label }) => {
+    const value = setOneMillionModelSuffix(model, false) === alias ? model : alias;
+    return { value, label: hasOneMillionModelSuffix(value) ? setOneMillionModelSuffix(label, true) : label, alias };
+  });
+  return {
+    model, explicit: false, effort,
+    choices: [...(model ? [] : [{ value: "", label: "" }]), ...choices,
+      ...(custom && !choices.some(({ value }) => value === custom) ? [{ value: custom, label: custom }] : [])],
+  };
+}
+
+export function patchClaudeModelSelection(text: string, model: string, explicit: boolean) {
+  const settings = parseSettingsForEdit(text);
+  if (!settings || Boolean(readString(settingsEnv(settings), "ANTHROPIC_MODEL").trim()) !== explicit) return null;
+  if (explicit) return patchEnvValue(text, "ANTHROPIC_MODEL", model);
+  return model ? JSON.stringify({ ...settings, model }, null, 2) : text;
 }
 
 /** 只更新模型映射字段，保留 settings.json 其他顶层键和 env 键。 */
@@ -390,6 +429,7 @@ export function splitEnvExtras(text: string): string | null | undefined {
 export function extractClaudeCommonSettings(text: string): string | null {
   const settings = parseSettingsWithEnv(text);
   if (!settings) return null;
+  delete settings.model;
   if (settings.env !== undefined) {
     const env = Object.fromEntries(Object.entries(settings.env as Record<string, string>)
       .filter(([key]) => !TEMPLATE_EXCLUDED_ENV_KEYS.has(key)));
