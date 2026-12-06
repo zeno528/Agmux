@@ -118,6 +118,7 @@ pub fn prepare(window: &WebviewWindow) {
         log::warn!("初始化窗口可见性失败: {error}");
     }
     prepare_icon(window);
+    crate::high_refresh::unlock(window);
 }
 
 fn prepare_icon(_window: &WebviewWindow) {
@@ -206,6 +207,7 @@ fn rebuild(app: &AppHandle) {
                 .and_then(|builder| builder.visible(false).focused(false).build())
                 .map_err(|error| app_err!("重建主窗口失败: {error}"))?;
             prepare_icon(&window);
+            crate::high_refresh::unlock(&window);
             Ok(())
         })();
         if let Err(error) = result {

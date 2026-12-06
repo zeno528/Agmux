@@ -63,6 +63,10 @@ windows = { version = "0.62.2", features = [
   "Win32_UI_Shell_Common",
 ] }
 
+# 仅用于关闭 WebKit near-60fps 钳制的私有 SPI；已在 wry 依赖树内，零额外编译
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
 tauri-plugin-single-instance = "2.4.5"
 tauri-plugin-updater = "2.12.0"

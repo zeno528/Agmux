@@ -20,6 +20,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.3",
  "image",
+ "objc2",
  "reqwest",
  "rusqlite",
  "rusqlite_migration",

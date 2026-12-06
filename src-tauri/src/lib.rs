@@ -5,6 +5,7 @@ pub mod commands;
 pub mod database;
 pub mod error;
 pub mod fsutil;
+mod high_refresh;
 mod main_window;
 pub mod models;
 mod network;
