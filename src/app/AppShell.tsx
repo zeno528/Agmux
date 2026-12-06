@@ -9,7 +9,7 @@ import { useDialogMotion } from "../components/useDialogMotion";
 import { FeedbackProvider, useFeedback } from "./Feedback";
 import { authQuotaErrorKind } from "./authQuotaCache";
 import { armCliUpdateTicker, getCachedCliUpdate, getMcpDiffBadge, loadClaudeDesktopProfiles, loadClaudeMcpServers, loadClaudeProfiles, loadMcpServers, loadPluginMarketplaces, loadPlugins, loadSkills, mcpDiffBadgeText, setMcpDiffBadge, subscribeCliUpdate, subscribeMcpDiffBadge } from "./managementDataCache";
-import { asAppView, useActivationRefresh, useAppState, useDesktopStatusPolling, useSidebar, useSidebarClientVisibility, useThemeMode, type AppView } from "./appShellHooks";
+import { asAppView, handleWindowDrag, useActivationRefresh, useAppState, useDesktopStatusPolling, useSidebar, useSidebarClientVisibility, useThemeMode, type AppView } from "./appShellHooks";
 import CodexProfilesView from "../features/codex/CodexProfilesView";
 import McpView from "../features/mcp/McpView";
 import PluginsView from "../features/plugins/PluginsView";
@@ -148,7 +148,7 @@ function AppSidebar({ view, sidebarGroups }: { view: AppView; sidebarGroups: Sid
   const { t } = useTranslation();
   const navClass = "apple-sidebar-nav-button app-selection-state";
   return (
-    <aside className={`apple-sidebar relative flex h-full shrink-0 flex-col ${sidebar.sidebarCollapsed ? "apple-sidebar--collapsed" : ""}`}>
+    <aside data-tauri-drag-region className={`apple-sidebar relative flex h-full shrink-0 flex-col ${sidebar.sidebarCollapsed ? "apple-sidebar--collapsed" : ""}`}>
       <div className="apple-sidebar-brand-row" data-tauri-drag-region onMouseLeave={() => sidebar.setSidebarFlyoutArmed(true)}>
         <div className="apple-sidebar-brand flex w-fit items-center">
           {/* 折叠热区只在 logo 上：文字不参与点击，避免误触 */}
@@ -184,7 +184,7 @@ function AppSidebar({ view, sidebarGroups }: { view: AppView; sidebarGroups: Sid
           </>
         ) : null}
       </div>
-      <nav className="mx-1.5 mt-3 flex flex-1 flex-col gap-3">
+      <nav className="mt-3 flex flex-1 flex-col gap-3">
         {sidebarGroups.map((group) => group.items.length ? (
           <div key={group.key} className={`apple-sidebar-group ${group.key === "common" ? "apple-sidebar-group--content" : ""} ${group.key === "footer" ? "mt-auto pb-3" : ""}`} role="group">
             {group.key === "footer" ? <UpdateNotice className="update-notice--sidebar" sidebarCollapsed={sidebar.sidebarCollapsed} sidebarFlyoutArmed={sidebar.sidebarFlyoutArmed} onMouseEnter={() => sidebar.setSidebarFlyoutArmed(true)} /> : null}
@@ -496,7 +496,7 @@ export default function AppShell() {
       <TrayFeedback refresh={refresh} />
       {/* 首次窗口完成显示后才启动静默检查，避免更新链路进入首屏/冷启动关键路径。 */}
       <AppUpdateProvider enabled={Boolean(state?.settings.auto_check_update)} ready={startupReady} proxyMode={state?.settings.proxy_mode} proxyUrl={state?.settings.proxy_url}>
-      <div className={`flex h-full min-h-0 flex-col ${isMacWindow ? "is-mac" : ""}`}>
+      <div className={`flex h-full min-h-0 flex-col ${isMacWindow ? "is-mac" : ""}`} onMouseDown={(event) => void handleWindowDrag(event, appWindow)}>
         <div className="apple-window-chrome">
           {isMacWindow ? <div className="apple-chrome-inset" data-tauri-drag-region aria-hidden="true" /> : null}
           <div data-tauri-drag-region className="min-w-0 flex-1 self-stretch" />
@@ -517,7 +517,7 @@ export default function AppShell() {
         <div className="apple-workspace flex min-h-0 flex-1">
           <AppSidebar view={view} sidebarGroups={sidebarGroups} />
 
-          <main ref={mainRef} className="apple-main-card min-w-0 flex-1 overflow-y-auto overflow-x-hidden pt-[var(--main-top-inset)]">
+          <main ref={mainRef} className="apple-main-card min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
             {/* key 不含 view：view 变化只切 Activity 显隐，外层整树重挂载会清掉保活现场 */}
             <div key={state ? "app" : "loading"} className="apple-page-enter">
               {!state ? (

@@ -79,11 +79,12 @@
   /* 全局控件与窗口几何：页面、编辑页和侧边栏只从这里取尺寸 */
   --font-size-base: 0.875rem;
   --sidebar-width-expanded: 11rem;
-  --sidebar-width-collapsed: 3.125rem; /* 75px 物理像素 ÷ 1.5 = 50px CSS 像素 */
+  --sidebar-width-collapsed: 3.5rem; /* 56px = 22px 图标 + 两侧各 9px 内边距与 8px 外留白 */
   --sidebar-nav-height: 2.25rem;
   --sidebar-nav-radius: 0.625rem;
+  --sidebar-nav-margin: 0.5rem;
   --sidebar-nav-padding: 0.5625rem;
-  --sidebar-icon-size: 1.25rem; /* 20px CSS 像素，150% 缩放下约 30px 物理像素 */
+  --sidebar-icon-size: 1.375rem; /* 22px CSS 像素，150% 缩放下约 33px 物理像素 */
   --brand-logo-size: 1.625rem; /* 26px CSS 像素，150% 缩放下约 39px 物理像素 */
   --control-height: 2.25rem;
   /* 标题栏内的按钮、搜索和状态胶囊统一高度；普通表单控件仍使用 --control-height。 */
@@ -124,6 +125,7 @@
   --toolbar-height: 3.625rem;
   /* 窗口标题栏高度：品牌区与窗口控制按钮共用同一垂直中心 */
   --window-chrome-height: 2.2083333333rem; /* 53px 物理像素 ÷ 1.5 = 35.3333px CSS 像素 */
+  --window-content-top: var(--window-chrome-height);
   /* 卡片、高亮分区和配置编辑器容器统一圆角 */
   --radius-card: 1.125rem;
   /* 右侧滚动条占位宽度，启动时由 JS 实测写入，保证左右视觉间距完全一致 */
@@ -185,6 +187,11 @@ body {
   font-family: var(--font-ui);
   font-size: var(--font-size-base);
   line-height: 1.6;
+}
+
+/* Mac 页头直接顶到窗口顶部；Windows 为独立的窗口控制行留出高度。 */
+body:has(.is-mac) {
+  --window-content-top: 0px;
 }
 
 /* 所有语义化交互控件统一使用可点击光标，禁用控件明确显示不可用。 */
@@ -802,8 +809,8 @@ main:has(.apple-edit-page) {
   -webkit-user-select: none;
 }
 
-/* 标题栏是透明交互层，固定悬浮在窗口顶端（Tauri 自定义标题栏的标准做法）：
-   工作区内容垫到它背后；弹窗打开时工作区虚化，遮罩（z 50）统一压暗底色。
+/* 标题栏透明悬浮在窗口顶端；工作区底色铺到它背后。
+   弹窗打开时工作区虚化，遮罩（z 50）统一压暗底色。
    交互不受影响：z 51 + pointer-events auto，窗口控件位于背景工作区的 inert 范围之外，
    拖动与窗口按钮在弹窗期间照常可用；弹窗内容层（z 52）在其上，小窗口重叠时弹窗优先。 */
 .apple-window-chrome {
@@ -817,11 +824,22 @@ main:has(.apple-edit-page) {
   pointer-events: auto;
 }
 
-/* VS Code 式工作区：主视图为一张圆角卡片浮在窗口底色上。
-   padding-top 把内容让给悬浮标题栏，背后那圈正是标题栏透出的底色。 */
+/* Mac 页头自行处理拖窗，悬浮标题栏只接收交通灯区的鼠标事件。 */
+.is-mac .apple-window-chrome {
+  pointer-events: none;
+}
+
+.is-mac .apple-chrome-inset {
+  pointer-events: auto;
+}
+
+/* 主内容区贴满窗口上下与右侧，侧栏单独为窗口标题栏留位。 */
 .apple-workspace {
-  padding-top: var(--window-chrome-height);
   background: var(--sidebar-bg);
+}
+
+.apple-workspace:has(> .apple-sidebar--collapsed) {
+  --sidebar-bg: var(--main-surface-bg);
 }
 
 /* 直接虚化已绘制的工作区，让遮罩进场时只合成一层半透明底色。 */
@@ -841,10 +859,11 @@ body:has(> .app-dialog-overlay) .window-control-button {
 }
 
 .apple-main-card {
-  margin: 0 4px 4px 4px;
-  border: 1px solid rgb(0 0 0 / 0.07);
-  border-radius: 14px;
+  border-left: 1px solid rgb(0 0 0 / 0.07);
+  border-radius: 14px 0 0 14px;
   background: var(--main-surface-bg);
+  padding-top: calc(var(--main-top-inset) + var(--window-content-top));
+  transition: border-left-color var(--motion-sidebar) var(--motion-sidebar-ease);
 }
 
 /* 页面进场的 8px 上浮动画由 AppShell 的 usePageEnterAnimation 用 WAAPI 驱动：
@@ -859,6 +878,10 @@ body:has(> .app-dialog-overlay) .window-control-button {
 
 :root.dark .apple-main-card {
   border-color: rgb(255 255 255 / 0.09);
+}
+
+.apple-workspace:has(> .apple-sidebar--collapsed) > .apple-main-card {
+  border-left-color: transparent;
 }
 
 .window-control-button {
@@ -898,8 +921,9 @@ body:has(> .app-dialog-overlay) .window-control-button {
 
 .apple-sidebar {
   background: var(--sidebar-bg);
+  padding-top: var(--window-chrome-height);
   width: var(--sidebar-width-expanded);
-  transition: width var(--motion-sidebar) var(--motion-sidebar-ease);
+  transition: width var(--motion-sidebar) var(--motion-sidebar-ease), background-color var(--motion-sidebar) var(--motion-sidebar-ease);
   user-select: none;
   -webkit-user-select: none;
 }
@@ -907,6 +931,26 @@ body:has(> .app-dialog-overlay) .window-control-button {
 .apple-sidebar.apple-sidebar--collapsed {
   width: var(--sidebar-width-collapsed);
 }
+
+.apple-sidebar > nav {
+  margin-inline: var(--sidebar-nav-margin);
+}
+
+/* 分割线从窗口控制区下沿开始，避开红绿灯。 */
+.apple-sidebar::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: var(--window-chrome-height);
+  bottom: 0;
+  width: 1px;
+  background: var(--panel-divider);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--motion-sidebar) var(--motion-sidebar-ease);
+}
+
+.apple-sidebar--collapsed::after { opacity: 1; }
 
 /* 侧边栏应用名 wordmark：优先系统字体 Corbel，不加载额外字体资源 */
 .apple-wordmark {
@@ -1203,8 +1247,8 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
 .apple-sidebar-brand + .apple-sidebar-flyout,
 .apple-sidebar-collapse + .apple-sidebar-flyout {
   /* 品牌行高 36px，浮标保持在行垂直中心（基类 top: 50%） */
-  /* 与其他按钮浮标一致：距侧边栏右缘 3.6px（导航按钮 mx-1.5 内缩 6px + 0.6rem 间距） */
-  left: calc(100% + 0.225rem);
+  /* 与导航按钮浮标保持同一水平起点。 */
+  left: calc(100% + 0.6rem - var(--sidebar-nav-margin));
 }
 
 .apple-sidebar-brand:has(> img:hover) + .apple-sidebar-flyout,
@@ -1235,7 +1279,7 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   height: var(--sidebar-nav-height);
   position: relative;
   width: 100%;
-  /* 与收缩态一致（9px），展开/收缩图标 x 位置固定不动 */
+  /* 两种状态共用 9px 内边距，收缩态图标居中。 */
   padding-inline: var(--sidebar-nav-padding);
   transition:
     gap var(--motion-sidebar) var(--motion-sidebar-ease),
@@ -1269,14 +1313,14 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   box-sizing: border-box;
   gap: 0.625rem;
   color: var(--text-primary);
-  font-size: 1rem;
+  font-size: 1.125rem;
   font-weight: 600;
   white-space: nowrap;
 }
 
 .provider-page-brand__logo {
-  width: 1.5rem;
-  height: 1.5rem;
+  width: 2rem;
+  height: 2rem;
   flex-shrink: 0;
 }
 
@@ -1305,10 +1349,10 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   position: relative;
 }
 
-/* 错开应用名与收起按钮的出现时机，避免展开初段重叠。 */
+/* 隐藏阶段不参与鼠标命中，避免展开初段盖住 Logo。 */
 @keyframes sidebar-collapse-reveal {
-  from { opacity: 0; }
-  to { opacity: 1; }
+  from { opacity: 0; visibility: hidden; }
+  to { opacity: 1; visibility: visible; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -1319,14 +1363,13 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
 
 /* 品牌按钮（logo+名字）：复用导航按钮的固定图标锚点，收缩时只保留 Logo */
 .apple-sidebar-brand {
-  /* logo 缩小 2px 后补 1px 间距，保持 Agmux 文本的起始位置不变 */
   gap: 0.25rem;
   height: 2.25rem;
   max-width: 100%;
   overflow: hidden;
   transform: translateY(-0.375rem);
   /* logo 放大后按尺寸差减半，保持中心与导航按钮图标共线 */
-  padding-left: calc(0.375rem + var(--sidebar-nav-padding) - (var(--brand-logo-size) - var(--sidebar-icon-size)) / 2);
+  padding-left: calc(var(--sidebar-nav-margin) + var(--sidebar-nav-padding) - (var(--brand-logo-size) - var(--sidebar-icon-size)) / 2);
 }
 
 .apple-sidebar-brand .apple-wordmark {
@@ -1335,6 +1378,7 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .apple-sidebar-brand { transition: padding var(--motion-sidebar) var(--motion-sidebar-ease); }
   .apple-sidebar-brand .apple-wordmark { transition: opacity 140ms ease-out; }
 }
 
@@ -2991,8 +3035,8 @@ button:focus-visible {
   --toast-line-height: 22.4px;
   --toast-padding-block: 10px;
   position: fixed;
-  /* 与页面顶栏的控件中心对齐。1px 是工作区卡片的上边框。 */
-  top: calc(var(--window-chrome-height) + 1px + var(--toolbar-height) / 2 - var(--toast-line-height) / 2 - var(--toast-padding-block));
+  /* 与各平台页面顶栏的控件中心对齐。 */
+  top: calc(var(--window-content-top) + var(--toolbar-height) / 2 - var(--toast-line-height) / 2 - var(--toast-padding-block));
   left: 0;
   right: 0;
   z-index: 6000;
@@ -3770,7 +3814,9 @@ textarea.app-input::-webkit-scrollbar { width: 0; height: 0; display: none; }
 .app-switch[data-state="checked"]:not(:disabled):is(:active, [data-pressed="true"]) .app-switch-thumb { left: calc(100% - var(--switch-button-width-pressed) - var(--switch-offset)); }
 
 @media (prefers-reduced-motion: no-preference) {
-  .apple-workspace { transition: filter var(--motion-dialog) ease-in; }
+  .apple-workspace {
+    transition: background-color var(--motion-sidebar) var(--motion-sidebar-ease), filter var(--motion-dialog) ease-in;
+  }
   :is(.app-dialog-panel, .app-dialog-overlay)[data-state="open"] {
     animation: app-dialog-in var(--motion-dialog) ease-out both;
     animation-play-state: paused;

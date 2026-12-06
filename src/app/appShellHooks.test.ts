@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { MouseEvent } from "react";
 
 const mocks = vi.hoisted(() => ({
   getState: vi.fn(),
@@ -25,6 +26,34 @@ vi.mock("react", () => ({
     return [typeof initial === "function" ? initial() : initial, setValue];
   },
 }));
+
+describe("顶部拖窗热区", () => {
+  it.each([
+    ["页头空白或标题", true, false, false, 1, 1, "drag"],
+    ["双击页头", true, false, false, 1, 2, "maximize"],
+    ["按钮及其内部图标", true, true, false, 1, 1, null],
+    ["搜索输入框", true, true, false, 1, 1, null],
+    ["正文区域", false, false, false, 1, 1, null],
+    ["已有原生拖动热区", true, false, true, 1, 1, null],
+    ["鼠标右键", true, false, false, 2, 1, null],
+  ] as const)("%s", async (_label, inHeader, interactive, nativeDrag, buttons, detail, action) => {
+    mocks.getState.mockResolvedValue({ settings: {} });
+    const { handleWindowDrag } = await import("./appShellHooks");
+    const appWindow = { startDragging: vi.fn().mockResolvedValue(undefined), toggleMaximize: vi.fn().mockResolvedValue(undefined) };
+    const event = {
+      buttons, detail,
+      target: {
+        closest: vi.fn().mockReturnValueOnce(inHeader ? {} : null).mockReturnValueOnce(interactive ? {} : null),
+        hasAttribute: () => nativeDrag,
+      },
+      preventDefault: vi.fn(),
+    } as unknown as MouseEvent<HTMLElement>;
+    await handleWindowDrag(event, appWindow);
+    expect(appWindow.startDragging).toHaveBeenCalledTimes(action === "drag" ? 1 : 0);
+    expect(appWindow.toggleMaximize).toHaveBeenCalledTimes(action === "maximize" ? 1 : 0);
+    expect(event.preventDefault).toHaveBeenCalledTimes(action ? 1 : 0);
+  });
+});
 
 describe("asAppView 坏值回落", () => {
   it("合法 AppView 原样通过，非法值与空值回落默认页", async () => {

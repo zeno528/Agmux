@@ -1,9 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { MutableRefObject } from "react";
+import type { MouseEvent, MutableRefObject } from "react";
+import type { Window as AppWindow } from "@tauri-apps/api/window";
 import { api, isTauri } from "../api";
 import type { AppView, AppState, AuthStatus, ClientSidebarView, CodexAppStatus, Settings } from "../types";
 
 export type { AppView };
+
+/** 页头内的标题和空白统一拖窗，交互控件及已有原生拖动热区自行处理。 */
+export function handleWindowDrag(event: MouseEvent<HTMLElement>, appWindow: Pick<AppWindow, "startDragging" | "toggleMaximize"> | null) {
+  if (!appWindow || event.buttons !== 1) return;
+  const target = event.target as Element;
+  if (!target.closest(".apple-page-bar, .apple-sidebar-brand-row")
+    || target.closest('button, a, input, select, textarea, label, [role="button"], [contenteditable]')
+    || target.hasAttribute("data-tauri-drag-region")) return;
+  event.preventDefault();
+  return (event.detail === 2 ? appWindow.toggleMaximize() : appWindow.startDragging())
+    .catch((error: unknown) => console.warn("window-drag", error));
+}
 
 /** 设置里的 startup_view 是透传字符串，手改坏值在此回落默认页。 */
 export function asAppView(value: string | null | undefined): AppView {
