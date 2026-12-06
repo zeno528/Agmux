@@ -328,7 +328,7 @@
 - Claude 供应商可把请求模型映射到 Claude Code 的模型角色（主会话、Fable、Opus、Sonnet、Haiku、子代理），也可追加自定义 `/model` 条目；「1M」开关会在模型 ID 后追加 `[1m]` 启用百万 token 上下文。
 - Claude 供应商新增高级选项：自动压缩及压缩窗口、推理强度、代理团队、自动记忆、隐藏 AI 署名、跳过权限确认、显示 Shell 文件改动，无需手写 JSON。
 - 新增 `Claude Account` 接入协议：先在 Claude Code 里执行 `/login`，再应用该配置即可改用本机已登录账号；CGswitch 不读取也不保存登录凭据。
-- Claude 供应商连通测试改走真实调用路径 `/v1/messages`，获取模型列表成为独立可选步骤——没有模型目录的网关同样能通过连通测试。
+- Claude 供应商连通测试改走真实调用路径 `/v1/messages`，获取可用模型成为独立可选步骤——没有模型目录的网关同样能通过连通测试。
 - Claude 供应商支持余额 / 用量指示条（目前 DeepSeek 与 MiniMax 可开关）。
 - Claude 供应商可把共用字段存为「通用模板」并填入任意配置；接口地址、凭据与模型映射不在模板范围内。
 - 侧栏按客户端拆成 Codex / Claude / 通用三组分组。
@@ -1062,9 +1062,9 @@ xattr -cr /Applications/CGswitch.app
 ## [0.9.0] - 2026-08-27
 
 ### 新增
-- 新增 OpenRouter 内置供应商：开箱即用的 Responses API 接入，无状态存储配置，支持在线获取模型列表
+- 新增 OpenRouter 内置供应商：开箱即用的 Responses API 接入，无状态存储配置，支持在线获取可用模型
 - 新增小米 MiMo 内置供应商：内置 mimo-v2.5-pro / mimo-v2.5 官方模型目录，按官方要求禁用联网搜索
-- 供应商编辑页新增「获取模型列表」：OpenAI 兼容 /models 端点拉取可用模型，多候选端点自动回退，错误信息自动脱敏 API Key
+- 供应商编辑页新增「获取可用模型」：OpenAI 兼容 /models 端点拉取可用模型，多候选端点自动回退，错误信息自动脱敏 API Key
 - 新建自定义供应商支持第三个槽位 auth.json：config.toml / models.json / auth.json 选填，填了才入库
 - 自定义配置模板与 cc-switch 对齐：不再预填占位内容，模型输入框留空待选
 

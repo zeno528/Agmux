@@ -476,6 +476,7 @@ pub struct ClaudeProfileSummary {
     /// token 是否已设置；明文只在详情里回显（卡片测试连通按钮的门控）。
     pub has_token: bool,
     pub model: Option<String>,
+    pub model_preference: Option<ClaudeModelPreference>,
     pub reasoning_effort: Option<String>,
     pub description: Option<String>,
     pub icon: Option<String>,
@@ -484,6 +485,13 @@ pub struct ClaudeProfileSummary {
     /// Whether usage is shown and refreshed on the Claude provider card.
     pub show_balance: bool,
     pub updated_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ClaudeModelPreference {
+    pub model: String,
+    pub mapped_model: Option<String>,
+    pub saved: bool,
 }
 
 /// Claude Code 供应商详情：编辑回显含 token 明文（与 Codex CodexProfileDetail.api_key 同语义）。

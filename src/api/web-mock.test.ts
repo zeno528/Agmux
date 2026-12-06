@@ -135,11 +135,13 @@ describe("web mock", () => {
       expect(defaults.model_values.model).toBe('"fixture"');
     } finally { await webInvoke("codex_delete_profile", { id: copy.id }); }
     const claude = await webInvoke<ClaudeProfileDetail>("claude_save_profile", {
-      name: "effort-fixture", rawSettings: '{"env":{"CLAUDE_CODE_EFFORT_LEVEL":"max"}}',
+      name: "effort-fixture", rawSettings: '{"model":"sonnet","env":{"CLAUDE_CODE_EFFORT_LEVEL":"max","ANTHROPIC_DEFAULT_SONNET_MODEL":"fixture[1M]"}}',
     });
     try {
       expect((await webInvoke<ClaudeProfileSummary[]>("claude_list_profiles")).find((profile) => profile.id === claude.id))
-        .toMatchObject({ model: null, reasoning_effort: "max" });
+        .toMatchObject({ model: null, reasoning_effort: "max", model_preference: {
+          model: "sonnet", mapped_model: "fixture[1M]", saved: true,
+        } });
     } finally { await webInvoke("claude_delete_profile", { id: claude.id }); }
   });
 

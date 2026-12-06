@@ -2,7 +2,7 @@
 export default {
   commonTemplate: {
     title: "通用模板",
-    description: "模板只保存通用字段，地址、密钥、模型映射及应用开关字段会被排除；填充会整体覆盖配置中的通用字段",
+    description: "模板只保存通用字段，排除地址、密钥、模型偏好、模型映射和应用开关。填充时以模板中的通用字段为准。",
     extract: "提取当前通用字段",
     fill: "填充",
     edit: "编辑",
@@ -21,9 +21,14 @@ export default {
     subagent: "子代理",
     customOption: "自定义模型",
   },
+  modelPreference: {
+    saved: "此供应商保存的默认模型：{{model}}",
+    changed: "主会话模型设置已变更，请重新打开列表选择。",
+    default_env: "此供应商配置的新会话默认候选：{{model}}",
+  },
   // 悬停提示里的作用简述，措辞依据官方文档（env-vars / model-config / settings-reference）
   modelMappingHints: {
-    current: "会话主模型；切换供应商后，在当前终端用 /model 选择新模型",
+    current: "会话主模型。留空时由此供应商的偏好和 Claude Code 决定。已打开的会话可用 /model 调整。",
     subagent: "子代理（Task、agent team）默认模型；单个子代理可用自己的 model 字段覆盖",
     customOption: "在 /model 选择器中添加一个自定义模型选项",
   },
@@ -71,7 +76,7 @@ export default {
   connectionFailed: "连接失败：{{error}}",
   modelsFetched: "已获取 {{count}} 个模型",
   noModelsReturned: "端点未提供模型列表，可使用预设模型或手动填写",
-  fetchFailed: "获取模型列表失败：{{error}}",
+  fetchFailed: "获取可用模型失败：{{error}}",
   adminUrlPlaceholder: "https://console.example.com（可选）",
   envPlaceholder: "完整的 settings.json 内容；env 中的供应商字段与上方表单双向同步",
   envInvalid: "settings.json 必须是有效的 JSON 对象，env 中的值必须是字符串",

@@ -15,7 +15,7 @@ export function asAppView(value: string | null | undefined): AppView {
 // 启动期预发 get_state：IPC 与脚本求值、React 挂载并行，首个 refresh 直接吃这份在途结果，
 // 省掉"挂载完 effect 才发请求"的一轮串行等待。只消费一次；激活/聚焦后的 refresh 照常发新请求。
 // 失败后清空占位，下一次 refresh 可以重新读取。
-let pendingStartupState: Promise<AppState> | null = api.getState();
+let pendingStartupState: Promise<AppState> | null = api.getState(true);
 // 首个 refresh 必然消费它；万一没消费到也不抛 unhandled rejection，错误处理在 refresh 里
 pendingStartupState.catch(() => undefined);
 

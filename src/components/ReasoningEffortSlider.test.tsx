@@ -14,7 +14,7 @@ it("只有圆形滑块命中悬停，轨道与滑块外接矩形的角落不命�
 
 it("滚动文字只有当前档位可见，其他档位分列上下，读屏与原生值保留当前等级", () => {
   const i18n = createInstance();
-  void i18n.init({ lng: "en", resources: { en: { profiles: { modelSelection: { effort: "Effort", default: "Default" } } } }, initAsync: false });
+  void i18n.init({ lng: "en", resources: { en: { profiles: { modelSelection: { effort: "Effort" } } } }, initAsync: false });
   for (const value of ["low", "high", "", "future"]) {
     const markup = renderToStaticMarkup(<I18nextProvider i18n={i18n}>
       <ReasoningEffortSlider value={value} levels={["low", "high"]} onChange={() => {}} />

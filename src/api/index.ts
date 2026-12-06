@@ -88,7 +88,7 @@ export const api = {
   codexCheckCliUpdate: () => call<CliUpdate>("codex_check_cli_update"),
   codexInstallCli: () => call<CliStatus>("codex_install_cli"),
   codexUpdateCli: () => call<CliStatus>("codex_update_cli"),
-  getState: () => call<AppState>("get_state"),
+  getState: (coldStart = false) => call<AppState>("get_state", coldStart ? { coldStart } : undefined),
   // 启动里程碑：Rust 折算到进程起点，出窗后在后台恢复桌面端网关
   reportStartupMark: (stage: string, frontendElapsedMs: number, detail?: string) =>
     call<void>("report_startup_mark", { stage, frontendElapsedMs, detail }),

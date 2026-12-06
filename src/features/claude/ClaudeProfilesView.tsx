@@ -1,5 +1,5 @@
 import { Camera, Layers2, Plus } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { DndContext, DragOverlay, closestCenter } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
@@ -21,7 +21,7 @@ import ClaudeProfileEdit from "./ClaudeProfileEdit";
 import type { ClaudeProfileDetail, ClaudeProfileSummary, ProfileBalanceInfo, SyncFailure } from "../../types";
 import ProfileModelSelector from "../profiles/ProfileModelSelector";
 import { claudeEffortLevels } from "../../components/ReasoningEffortSlider";
-import { buildSettingsText, patchEnvValue, readAdvancedSettings, readEnvValue, readModelMappings, resolveOneMillionByDeclaration, setOneMillionModelSuffix } from "./profileEnvText";
+import { buildSettingsText, patchClaudeModelSelection, patchEnvValue, readClaudeModelSelection, setOneMillionModelSuffix } from "./profileEnvText";
 import { applyProfileWithConfirmation } from "../profiles/applyProfile";
 
 function cardProfile(profile: ClaudeProfileSummary) {
@@ -55,6 +55,11 @@ function ClaudeProfileCard({ profile, active, busy, testing, activationEpoch, co
 }) {
   const feedback = useFeedback();
   const { t } = useTranslation("profiles");
+  const { t: tClaude } = useTranslation("claude");
+  const preference = profile.model_preference;
+  const preferredModel = preference?.mapped_model ?? preference?.model;
+  const explicitModel = profile.model?.trim();
+  const explicitAtOpen = useRef(false);
   const supportsBalance = claudeBalanceQueryKinds.has(profile.kind ?? "");
   const balance = useProfileBalance({
     profileId: profile.id,
@@ -72,23 +77,25 @@ function ClaudeProfileCard({ profile, active, busy, testing, activationEpoch, co
     <SortableCard id={profile.id} active={active} onClick={onEdit} title={t("card.clickToEdit")} handleTitle={t("card.dragToReorder")}>
       <ProfileCardContent profile={cardProfile(profile)} hideModel balanceInfos={balance.balanceInfos} balanceError={balance.balanceError} balanceRefreshing={balance.balanceRefreshing} onRefreshBalance={balance.refreshBalance} onOpenAdmin={() => void api.openUrl(profile.admin_url!).catch((error) => feedback.error(String(error)))} />
       <ProfileCardActions modelControl={
-        <ProfileModelSelector model={profile.model} effort={profile.reasoning_effort} levels={claudeEffortLevels} disabled={busy}
+        <ProfileModelSelector model={explicitModel || (preference?.saved ? preference.model : "")} effort={profile.reasoning_effort} levels={claudeEffortLevels} disabled={busy}
           formatModelLabel={(value) => setOneMillionModelSuffix(value, false)}
+          modelName={explicitModel || preferredModel}
+          modelHint={preference ? tClaude(preference.saved ? "modelPreference.saved" : "modelPreference.default_env", {
+            model: preference.mapped_model ? `${preference.model} → ${preference.mapped_model}` : preference.model,
+          }) : undefined}
           onLoad={async () => {
             const detail = await api.claudeGetProfile(profile.id);
-            const text = buildSettingsText(detail);
-            // 对齐编辑页：映射里在用的自定义 id 也进列表；每个候选按 1M 声明解析成最终形态，
-            // 列表所见即所选所写，未声明 1M 的模型一眼可辨（要开就回编辑页）。
-            const mappings = Object.values(readModelMappings(text)).map((value) => value.trim()).filter(Boolean);
-            const models = [...detail.fetched_models, ...mappings].map((value) => resolveOneMillionByDeclaration(text, value));
-            return { model: readEnvValue(text, "ANTHROPIC_MODEL"), effort: readAdvancedSettings(text).effortLevel, models };
+            const selection = readClaudeModelSelection(buildSettingsText(detail));
+            explicitAtOpen.current = selection.explicit;
+            return selection;
           }}
           onSave={async (changes) => {
             const detail = await api.claudeGetProfile(profile.id);
             let rawSettings = buildSettingsText(detail);
             if (changes.model !== undefined) {
-              const model = resolveOneMillionByDeclaration(rawSettings, changes.model);
-              rawSettings = patchEnvValue(rawSettings, "ANTHROPIC_MODEL", model || null);
+              const updated = patchClaudeModelSelection(rawSettings, changes.model, explicitAtOpen.current);
+              if (updated === null) throw new Error(tClaude("modelPreference.changed"));
+              rawSettings = updated;
             }
             if (changes.effort !== undefined) rawSettings = patchEnvValue(rawSettings, "CLAUDE_CODE_EFFORT_LEVEL", changes.effort || null, "effortLevel");
             await api.claudeSaveProfile({ id: detail.id, name: detail.name, baseUrl: detail.base_url, authToken: detail.auth_token,
@@ -129,7 +136,7 @@ export default function ClaudeProfilesView({ activeId, onChanged, activationEpoc
     }
   };
 
-  useEffect(() => { void refresh(); }, []);
+  useEffect(() => { void refresh(); }, [activationEpoch]);
 
   // 侧栏重复点击本视图 = 弹回一级；只清子页状态，不刷新（保存流程自带刷新，弹回不产生数据变化）。
   useEffect(() => {

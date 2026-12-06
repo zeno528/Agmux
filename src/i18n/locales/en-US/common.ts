@@ -9,8 +9,10 @@ export default {
     position: " (line {{line}}, column {{column}})",
     protected: "The database configuration has been kept.",
     parseAction: "The database configuration has been kept. Repair the file or switch providers.",
+    modelConflictAction: "Exit Claude Code sessions for other providers, then reapply this profile.",
     reason: {
       live_parse_error: "{{file}}: invalid {{format}}{{position}}. Settings from this file are not in effect.",
+      model_source_conflict: "The model preference could belong to another Claude Code provider. The previous model preference was kept.",
       live_unreadable: "Cannot read {{file}}. Check file permissions, whether it is in use, and that the path points to a valid file.",
       write_failed: "Cannot save the live configuration to the database. Check disk space, database permissions, and diagnostic logs.",
       internal: "An error occurred while reading or saving the database configuration. Check diagnostic logs for the cause.",

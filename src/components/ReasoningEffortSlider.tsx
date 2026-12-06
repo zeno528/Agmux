@@ -87,12 +87,12 @@ export function ReasoningEffortSlider({ value, levels, onChange, onCommit, onRes
         <div className="reasoning-effort-slider__leading">{leading}</div>
         <div className="reasoning-effort-slider__heading">
           <strong id={labelId} className="field-label">
-            <span className="sr-only">{t("modelSelection.effort")}: {value ? value[0].toUpperCase() + value.slice(1) : t("modelSelection.default")}</span>
+            <span className="sr-only">{t("modelSelection.effort")}: {value ? value[0].toUpperCase() + value.slice(1) : "Default"}</span>
             <span className="reasoning-effort-slider__label" aria-hidden="true">
               {labelLevels.map((level) => (
                 <span key={level} className="reasoning-effort-slider__label-step" data-current={level === value}
                   style={{ transform: `translateY(${(levels.indexOf(level) - index) * 50}%)` }}>
-                  {level ? level[0].toUpperCase() + level.slice(1) : t("modelSelection.default")}
+                  {level ? level[0].toUpperCase() + level.slice(1) : "Default"}
                 </span>
               ))}
             </span>
@@ -154,7 +154,7 @@ export function ReasoningEffortSlider({ value, levels, onChange, onCommit, onRes
         <span className="reasoning-effort-slider__thumb-rail" aria-hidden="true"><span className="reasoning-effort-slider__thumb" /></span>
         <input type="range" min={0} max={Math.max(0, levels.length - 1)} step={1}
         value={Math.max(0, index)} disabled={levels.length === 0} aria-disabled={disabled || levels.length === 0}
-        aria-labelledby={labelId} aria-valuetext={value || t("modelSelection.default")}
+        aria-labelledby={labelId} aria-valuetext={value || "Default"}
         // 保存时保留焦点，拦住输入，避免 disabled 触发失焦后再重复聚焦。
         onPointerDown={(event) => { if (disabled) event.preventDefault(); }}
         onKeyDown={(event) => { if (disabled && event.key !== "Tab") event.preventDefault(); }}

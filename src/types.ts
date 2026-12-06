@@ -458,6 +458,12 @@ export interface ClaudePluginUpdateResult {
 /** Skill 启停的目标工具：同一份正本分发到各工具自己的 skills 目录。 */
 export type SkillTool = "codex" | "claude";
 
+export interface ClaudeModelPreference {
+  model: string;
+  mapped_model: string | null;
+  saved: boolean;
+}
+
 export interface ClaudeProfileSummary {
   id: string;
   name: string;
@@ -465,6 +471,7 @@ export interface ClaudeProfileSummary {
   /** token 是否已设置；明文只在详情里回显（卡片测试连通按钮的门控）。 */
   has_token: boolean;
   model: string | null;
+  model_preference: ClaudeModelPreference | null;
   reasoning_effort: string | null;
   description: string | null;
   icon: string | null;
@@ -559,7 +566,7 @@ export interface PathInfo {
 
 export interface SyncFailure {
   client: "codex" | "claude" | "claude-desktop";
-  reason: "live_unreadable" | "live_parse_error" | "write_failed" | "internal";
+  reason: "live_unreadable" | "live_parse_error" | "model_source_conflict" | "write_failed" | "internal";
   profile: string | null;
   position: [number, number] | null;
 }

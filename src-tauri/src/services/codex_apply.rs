@@ -80,6 +80,7 @@ impl AppContext {
                 },
                 sync::SyncMaterial {
                     codex_document: Some(&document),
+                    ..Default::default()
                 },
             )?;
         }

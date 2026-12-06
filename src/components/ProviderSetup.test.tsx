@@ -446,7 +446,7 @@ describe("供应商套餐入口与区域", () => {
     (field(tree, ProviderPresetControls).onSelect as (connection: PresetConnection) => void)(code);
     tree = render();
     const save = vi.spyOn(api, "claudeSaveProfile").mockImplementation((input) => webInvoke<ClaudeProfileDetail>("claude_save_profile", input));
-    let saved: ClaudeProfileSummary | undefined;
+    let saved: ClaudeProfileDetail | undefined;
     try {
       click(elements(tree).find((node) => node.type === "button" && node.props.className === "apple-action-button app-button--primary")!);
       await vi.waitFor(() => expect(onBack).toHaveBeenCalledOnce());
