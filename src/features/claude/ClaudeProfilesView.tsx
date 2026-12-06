@@ -301,7 +301,7 @@ export default function ClaudeProfilesView({ activeId, onChanged, activationEpoc
         </div>
       </header>
       <div className="apple-edit-content">
-        {!loaded ? null : items.length === 0 ? (
+        {!loaded ? <EmptyStateCard icon={<Layers2 size={18} strokeWidth={2} />} loading>{null}</EmptyStateCard> : items.length === 0 ? (
           <EmptyStateCard icon={<Layers2 className="h-5 w-5" strokeWidth={2} />}>
             <p className="muted">{tProfiles("empty.description")}</p>
             <button type="button" className="apple-action-button app-button--primary" disabled={busy} onClick={() => { setProfileName(""); setCaptureOpen(true); }}>

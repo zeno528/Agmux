@@ -79,12 +79,12 @@ describe("AppShell 布局", () => {
   });
 
   it("一级切页不补播动画，同页内部挂载不重复播", () => {
-    // view 改变时重新标记已有内容，只观察后续页内切换。
+    // view 改变时以当前可见正文为起点，只观察后续页内切换。
     expect(source).toContain("}, [mainRef, view]);");
     // 隐藏保活页仍在 DOM（display:none），必须按可见性跳过
-    expect(source).toContain("offsetParent === null");
-    // played 随 effect 重建：同一次停留内同一元素不重播
-    expect(source).toContain("const played = new WeakSet<Element>(main.querySelectorAll(PAGE_ENTER_TARGET));");
+    expect(source).toContain("offsetParent !== null");
+    // 其他保活页的增删不能令当前正文重新播放。
+    expect(source).toContain("if (target === activeTarget) return;");
   });
 
   it("侧栏 MCP 角标首屏只读缓存，差异查询延迟到首屏之后再执行", () => {
@@ -136,7 +136,7 @@ describe("AppShell 布局", () => {
     // 冷启动条款：预热必须延迟（首屏之后）+ 异步 fire-and-forget + 失败无感
     expect(source).toContain("if (!startupReady) return;");
     expect(source).toContain("window.setTimeout(() => {");
-    for (const loader of ["loadMcpServers()", "loadSkills()", "loadPlugins()", "loadPluginMarketplaces()"]) {
+    for (const loader of ["loadMcpServers()", "loadSkills()", "loadPlugins()", "loadPluginMarketplaces()", "loadClaudeProfiles()", "loadClaudeDesktopProfiles()"]) {
       expect(source).toContain(`void ${loader}.catch(() => undefined);`);
     }
   });

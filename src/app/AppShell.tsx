@@ -5,9 +5,10 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { api, isMacWindow, isTauri } from "../api";
 import { McpIcon } from "../components/McpIcon";
+import { useDialogMotion } from "../components/useDialogMotion";
 import { FeedbackProvider, useFeedback } from "./Feedback";
 import { authQuotaErrorKind } from "./authQuotaCache";
-import { armCliUpdateTicker, getCachedCliUpdate, getMcpDiffBadge, loadClaudeMcpServers, loadClaudeProfiles, loadMcpServers, loadPluginMarketplaces, loadPlugins, loadSkills, mcpDiffBadgeText, setMcpDiffBadge, subscribeCliUpdate, subscribeMcpDiffBadge } from "./managementDataCache";
+import { armCliUpdateTicker, getCachedCliUpdate, getMcpDiffBadge, loadClaudeDesktopProfiles, loadClaudeMcpServers, loadClaudeProfiles, loadMcpServers, loadPluginMarketplaces, loadPlugins, loadSkills, mcpDiffBadgeText, setMcpDiffBadge, subscribeCliUpdate, subscribeMcpDiffBadge } from "./managementDataCache";
 import { asAppView, useActivationRefresh, useAppState, useDesktopStatusPolling, useSidebar, useSidebarClientVisibility, useThemeMode, type AppView } from "./appShellHooks";
 import CodexProfilesView from "../features/codex/CodexProfilesView";
 import McpView from "../features/mcp/McpView";
@@ -77,14 +78,14 @@ function animatePageEnter(el: Element) {
   el.animate(frames, { duration: Math.round(total) });
 }
 
-/// 一级切页时将已有内容标记为已播放，不补播动画；observer 播放页内进入和返回的新内容，
-/// 页面容器被移除（换供应商的保活草稿页重进）时给重新可见的已播页补播。
-/// 隐藏保活页按 offsetParent 跳过。
+/// 一级切页不补播；页内只在可见正文切换时播放，隐藏页面的增删不影响当前页。
 function usePageEnterAnimation(mainRef: { current: HTMLElement | null }, view: AppView) {
   useLayoutEffect(() => {
     const main = mainRef.current;
     if (!main) return;
-    const played = new WeakSet<Element>(main.querySelectorAll(PAGE_ENTER_TARGET));
+    const visibleTarget = () => [...main.querySelectorAll(PAGE_ENTER_TARGET)]
+      .find((el) => (el as HTMLElement).offsetParent !== null) ?? null;
+    let activeTarget = visibleTarget();
     const scan = (mutations: MutationRecord[]) => {
       const pageStructure = ".apple-scroll-page, .apple-edit-page, .apple-edit-content";
       // 编辑器滚动时会替换可见行，只有页容器变化才需要重扫进场目标。
@@ -98,20 +99,10 @@ function usePageEnterAnimation(mainRef: { current: HTMLElement | null }, view: A
       const peerSwitch = (["addedNodes", "removedNodes"] as const).every((key) =>
         mutations.some((mutation) => Array.from(mutation[key]).some((node) => node instanceof Element && node.matches(".apple-edit-content"))),
       );
-      // 页面容器被移除 = 发生了一次页内导航；换供应商流程保活编辑页（草稿保留），
-      // 重进时是已播过的老节点，靠这个信号补播。
-      const pageClosed = mutations.some((mutation) =>
-        Array.from(mutation.removedNodes).some((node) => node instanceof Element && node.matches(".apple-scroll-page, .apple-edit-page")),
-      );
-      for (const el of main.querySelectorAll(PAGE_ENTER_TARGET)) {
-        if ((el as HTMLElement).offsetParent === null) continue;
-        if (!played.has(el)) {
-          played.add(el);
-          if (!peerSwitch) animatePageEnter(el);
-        } else if (pageClosed && !peerSwitch) {
-          animatePageEnter(el);
-        }
-      }
+      const target = visibleTarget();
+      if (target === activeTarget) return;
+      activeTarget = target;
+      if (target && !peerSwitch) animatePageEnter(target);
     };
     const observer = new MutationObserver(scan);
     observer.observe(main, { childList: true, subtree: true });
@@ -213,6 +204,7 @@ function AppSidebar({ view, sidebarGroups }: { view: AppView; sidebarGroups: Sid
 }
 
 export default function AppShell() {
+  useDialogMotion();
   // 冷启动落页：首帧同步读缓存直出（与 sidebar-collapsed 同款 localStorage 先例），
   // 第二次冷启动起首帧即目标页不闪；settings 到达后由下方 effect 校准真值并刷新缓存。
   const [view, setView] = useState<AppView>(() => asAppView(localStorage.getItem("agmux.startup-view")));
@@ -410,7 +402,7 @@ export default function AppShell() {
     return () => window.clearTimeout(timer);
   }, [startupReady, activationEpoch]);
 
-  // 首屏稳定后预热管理页数据（MCP 列表 / Skill / 插件 / 市场 / Claude 供应商与 Claude MCP）：与差异检查同一波延迟，
+  // 首屏稳定后预热管理页数据（MCP 列表 / Skill / 插件 / 市场 / Claude 两端供应商与 Claude MCP）：与差异检查同一波延迟，
   // fire-and-forget、失败无感——预热失败时页面进入仍走各页自己的加载路径。
   // 只在启动后跑一次；进页后的静默刷新由各页自持。各页首帧吃这批缓存直出（缓存在
   // useState 里同步初始化），启动后立刻点任何管理页都是整页内容，不出现转圈。
@@ -423,6 +415,7 @@ export default function AppShell() {
       void loadPluginMarketplaces().catch(() => undefined);
       void loadClaudeMcpServers().catch(() => undefined);
       void loadClaudeProfiles().catch(() => undefined);
+      void loadClaudeDesktopProfiles().catch(() => undefined);
     }, 1500);
     return () => window.clearTimeout(timer);
   }, [startupReady]);

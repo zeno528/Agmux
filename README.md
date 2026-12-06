@@ -204,7 +204,7 @@ Agmux keeps its application data under the current user's home directory. The ex
 
 Agmux keeps its run logs under `~/.agmux/logs/` (1MB × 10 rotation).
 
-Development builds are fully isolated from the installed app: they use the bundle id `com.zeno528.agmux.dev` and keep their own data under `~/.agmux-dev/`, so a DEV run never touches the installed app's database, settings, logs, or window state, and both can run at the same time. Only the client configuration Agmux manages (`~/.codex/`, `~/.claude/`, `~/.claude.json`) is shared, because that is the configuration the product is responsible for.
+Development builds use the separate bundle id `com.zeno528.agmux.dev`, but share the database, settings, logs, and backups under `~/.agmux/` with the installed app, along with the managed client configuration (`~/.codex/`, `~/.claude/`, `~/.claude.json`), for testing with real data. Run one version at a time. If DEV adds database migrations, an older installed version may need updating before it can open the database.
 
 When upgrading from a version with the previous name, the app does not migrate its old data directory automatically. Export a database backup from Settings → Data management in the old version, then restore it in Agmux. The old directory is preserved.
 

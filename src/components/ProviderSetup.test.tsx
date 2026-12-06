@@ -387,7 +387,9 @@ describe("供应商套餐入口与区域", () => {
       const identity = elements(initialTree).find((node) => node.type === ProviderIdentityFields)!.props;
       expect(identity.name).toContain(plan);
       expect(identity.icon).toBe(preset.icon);
-      expect(elements(initialTree).find((node) => node.type === "fieldset")?.props.disabled).toBe(true);
+      // 首帧就是最终观感：模板取回前不把整块表单和预设控件压成禁用态，否则进页会先闪一帧灰底。
+      expect(elements(initialTree).find((node) => node.type === "fieldset")?.props.disabled).toBeFalsy();
+      expect(elements(initialTree).find((node) => node.type === ProviderPresetControls)?.props.disabled).toBe(false);
       expect(elements(initialTree).find((node) => node.type === ConfigTextEditor)).toBeUndefined();
       for (const effect of hooks.effects.splice(0)) effect();
       await vi.waitFor(() => {
@@ -396,7 +398,7 @@ describe("供应商套餐入口与区域", () => {
       });
       const tree = render();
       expect(elements(tree).find((node) => node.type === ProviderIdentityFields)?.props.icon).toBe(identity.icon);
-      expect(elements(tree).find((node) => node.type === "fieldset")?.props.disabled).toBe(false);
+      expect(elements(tree).find((node) => node.type === "fieldset")?.props.disabled).toBeFalsy();
       expect(builtin).toHaveBeenCalledExactlyOnceWith("doubao");
       expect(elements(tree).find((node) => node.type === ProviderPresetControls)?.props.baseUrl).toBe(preset.base_url);
       expect(elements(tree).find((node) => node.type === ConfigTextEditor)?.props.value).toContain(preset.base_url);
@@ -407,6 +409,18 @@ describe("供应商套餐入口与区域", () => {
       mcp.mockRestore();
       builtin.mockRestore();
     }
+  });
+
+  // 三端同一条首帧契约：进编辑页第一帧就是最终观感，控件不得因"数据未就绪"被禁用。
+  it.each(["claude", "claude-desktop"])("%s 创建页首帧即最终观感：预设控件与保存不因加载被禁用", (client) => {
+    const preset = claudePresets.find(({ kind }) => kind === "deepseek")!;
+    const flow = client === "claude"
+      ? ClaudeProfileEdit({ profile: null, create: true, onBack: vi.fn(), onChanged: vi.fn() })
+      : ClaudeDesktopProfileEdit({ profile: null, create: true, onBack: vi.fn() });
+    const editor = flow.props.children(preset, vi.fn());
+    const tree = (editor.type as (props: Props) => ReactNode)(editor.props);
+    expect(elements(tree).find((node) => node.type === ProviderPresetControls)?.props.disabled).toBe(false);
+    expect(elements(tree).find((node) => node.props.className === "apple-action-button app-button--primary")?.props.disabled).toBe(false);
   });
 
   it.each(["cn", "global"])("Claude Kimi Code %s 版本保存正确端点、kind 和鉴权键，并保留名称、模型与高级设置", async (region) => {

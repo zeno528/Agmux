@@ -1,4 +1,5 @@
-import * as AlertDialog from "@radix-ui/react-alert-dialog";
+import * as Dialog from "@radix-ui/react-dialog";
+import { DialogSurface } from "../components/DialogSurface";
 import * as Toast from "@radix-ui/react-toast";
 import i18next from "i18next";
 import { Check, Info, Trash2, TriangleAlert, X } from "lucide-react";
@@ -162,53 +163,46 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
         />
       </Toast.Provider>
 
-      <AlertDialog.Root
+      <DialogSurface
+        role="alertdialog" dismissible={false}
+        className="app-dialog-panel app-dialog-content app-dialog-content--confirm"
         key={confirmation?.id}
         open={confirmation !== null && confirmation.result === undefined}
         onOpenChange={(open) => {
           if (!open) closeConfirmation(false);
         }}
+        onOpenAutoFocus={(event) => {
+          if (confirmation?.warning || !confirmActionRef.current) return;
+          event.preventDefault();
+          confirmActionRef.current.focus({ preventScroll: true });
+        }}
+        onCloseAutoFocus={() => {
+          if (confirmation?.result === undefined) return;
+          setConfirmation((current) => current?.id === confirmation.id ? null : current);
+          confirmation.resolve(confirmation.result);
+        }}
       >
-        <AlertDialog.Portal>
-          <AlertDialog.Overlay className="app-dialog-overlay" />
-          <AlertDialog.Content
-            className="app-dialog-panel app-dialog-content app-dialog-content--confirm"
-            onOpenAutoFocus={(event) => {
-              if (confirmation?.warning || !confirmActionRef.current) return;
-              event.preventDefault();
-              confirmActionRef.current.focus({ preventScroll: true });
-            }}
-            onCloseAutoFocus={(event) => {
-              event.preventDefault();
-              if (!confirmActionRef.current) (document.activeElement as HTMLElement | null)?.blur();
-              if (confirmation?.result === undefined) return;
-              setConfirmation((current) => current?.id === confirmation.id ? null : current);
-              confirmation.resolve(confirmation.result);
-            }}
+        <Dialog.Title className="app-dialog-title flex items-center gap-1.5">
+          {confirmation?.destructive ? <Trash2 className="relative top-px shrink-0 text-[var(--danger)]" size={18} strokeWidth={2} aria-hidden="true" /> : null}
+          {confirmation?.warning && !confirmation.destructive ? <TriangleAlert className="shrink-0 text-(--warning)" size={18} strokeWidth={2} aria-hidden="true" /> : null}
+          {confirmation?.title}
+        </Dialog.Title>
+        <Dialog.Description className="app-dialog-description">
+          {confirmation?.description}
+        </Dialog.Description>
+        <div className="app-dialog-actions">
+          <button type="button" className="apple-action-button" onClick={() => closeConfirmation(false)}>
+            {confirmation?.cancelText ?? t("feedback.cancel")}
+          </button>
+          <button type="button"
+            ref={confirmActionRef}
+            className={`apple-action-button ${confirmation?.destructive ? "app-button--danger" : "app-button--primary"}`}
+            onClick={() => closeConfirmation(true)}
           >
-            <AlertDialog.Title className="app-dialog-title flex items-center gap-1.5">
-              {confirmation?.destructive ? <Trash2 className="relative top-px shrink-0 text-[var(--danger)]" size={18} strokeWidth={2} aria-hidden="true" /> : null}
-              {confirmation?.warning && !confirmation.destructive ? <TriangleAlert className="shrink-0 text-(--warning)" size={18} strokeWidth={2} aria-hidden="true" /> : null}
-              {confirmation?.title}
-            </AlertDialog.Title>
-            <AlertDialog.Description className="app-dialog-description">
-              {confirmation?.description}
-            </AlertDialog.Description>
-            <div className="app-dialog-actions">
-              <AlertDialog.Cancel className="apple-action-button">
-                {confirmation?.cancelText ?? t("feedback.cancel")}
-              </AlertDialog.Cancel>
-              <AlertDialog.Action
-                ref={confirmActionRef}
-                className={`apple-action-button ${confirmation?.destructive ? "app-button--danger" : "app-button--primary"}`}
-                onClick={() => closeConfirmation(true)}
-              >
-                {confirmation?.confirmText ?? t("feedback.confirm")}
-              </AlertDialog.Action>
-            </div>
-          </AlertDialog.Content>
-        </AlertDialog.Portal>
-      </AlertDialog.Root>
+            {confirmation?.confirmText ?? t("feedback.confirm")}
+          </button>
+        </div>
+      </DialogSurface>
     </FeedbackContext.Provider>
   );
 }

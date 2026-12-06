@@ -2,13 +2,8 @@ use std::path::{Path, PathBuf};
 
 use crate::error::{app_err, AppResult};
 
-/// 正式版的数据目录名。改名发布时旧数据由用户从设置页「导出备份 / 恢复」自行搬过来，
-/// 应用不做目录迁移。
+/// DEV 与安装版共用数据目录，避免各自的激活状态与共享客户端配置错位。
 const ROOT_DIR: &str = ".agmux";
-/// DEV（debug 构建）的数据目录名：与安装的正式版完全隔离。
-/// 同一个库被两个版本轮流迁移会互相锁死：迁移只增不减，DEV 把库迁到 v26 后，
-/// 迁移更少的正式版就再也开不了这个库（启动即崩）。DEV 不碰正式版的数据。
-const DEV_ROOT_DIR: &str = ".agmux-dev";
 
 #[derive(Debug, Clone)]
 pub struct AppPaths {
@@ -84,21 +79,8 @@ pub fn app_paths() -> AppResult<AppPaths> {
     Ok(paths)
 }
 
-/// 数据根目录名：正式版 `.agmux`，DEV（debug 构建）`.agmux-dev`。
-/// 按构建类型分开，是为了让 DEV 的数据库迁移永远碰不到正式版的库：
-/// 迁移只追加不重写，DEV 迁过的库对迁移更少的正式版来说就是「版本太高」，
-/// 正式版会直接起不来。DEV 与正式版除了 ~/.codex、~/.claude 这些被管的
-/// 客户端配置外，不共享任何状态。
-fn data_root_dir() -> &'static str {
-    if cfg!(debug_assertions) {
-        DEV_ROOT_DIR
-    } else {
-        ROOT_DIR
-    }
-}
-
 pub fn from_home(home: &Path) -> AppResult<AppPaths> {
-    let root = home.join(data_root_dir());
+    let root = home.join(ROOT_DIR);
     Ok(AppPaths {
         database: root.join("agmux.db"),
         settings: root.join("settings.json"),
@@ -163,18 +145,16 @@ mod tests {
     fn paths_use_agmux_and_codex_directories() {
         let home = Path::new("/home/user");
         let paths = from_home(home).unwrap();
-        // 数据根目录按构建类型分开：DEV 用 .agmux-dev，正式版用 .agmux
-        let root = home.join(data_root_dir());
-        assert_eq!(
-            paths.root,
-            home.join(if cfg!(debug_assertions) {
-                ".agmux-dev"
-            } else {
-                ".agmux"
-            })
-        );
+        // debug 测试也必须使用安装版目录；测试 home 仍由调用方隔离。
+        let root = home.join(".agmux");
         assert_eq!(paths.root, root);
         assert_eq!(paths.database, root.join("agmux.db"));
+        assert_eq!(paths.settings, root.join("settings.json"));
+        assert_eq!(paths.update_marker, root.join("update-marker"));
+        assert_eq!(paths.config_backup, root.join("backups/config"));
+        assert_eq!(paths.database_backup, root.join("backups/database"));
+        assert_eq!(paths.codex_files_backup, root.join("backups/codex-files"));
+        assert_eq!(paths.plugin_icons, root.join("plugin-icons"));
         assert_eq!(paths.logs, root.join("logs"));
         assert_eq!(
             paths.codex_config(),

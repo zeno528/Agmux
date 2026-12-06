@@ -622,8 +622,9 @@ function CodexProfileEditor({
         {loadError ? <p className="muted mt-4 text-sm">{loadError}{create ? <button type="button" className="apple-inline-btn ml-2" onClick={() => void selectPreset()}>{t("edit.retryTemplate")}</button> : null}</p> : null}
         <div className="apple-edit-surface">
           {create && selectedPreset && onChangeProvider ? <ProviderPresetControls preset={selectedPreset} baseUrl={baseUrl}
-            disabled={saving || !presetFragment && !loadError} onChangeProvider={onChangeProvider} onSelect={selectConnection} /> : null}
-          <fieldset className="apple-panel-section min-w-0" disabled={create && !presetFragment}>
+            disabled={saving} onChangeProvider={onChangeProvider} onSelect={selectConnection} /> : null}
+          {/* 表单内容与预设同源初始化，模板取回前后观感一致：等待期间不再整体禁用，否则进页先闪一帧禁用态。 */}
+          <fieldset className="apple-panel-section min-w-0">
             <ProviderIdentityFields
               idPrefix={create ? `profile-${initialPreset!.kind}-${initialPreset!.plan?.replace(/ /g, "-")}` : "profile"} name={name} description={description} icon={selectedIcon}
               iconName={detail?.name ?? name} onIcon={() => setPickingIcon(true)}

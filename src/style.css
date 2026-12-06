@@ -800,7 +800,7 @@ main:has(.apple-edit-page) {
 
 /* 标题栏是透明交互层，固定悬浮在窗口顶端（Tauri 自定义标题栏的标准做法）：
    工作区内容垫到它背后；弹窗打开时工作区虚化，遮罩（z 50）统一压暗底色。
-   交互不受影响：z 51 + pointer-events auto（Radix 弹窗打开会给 body 禁指针事件，需显式恢复），
+   交互不受影响：z 51 + pointer-events auto，窗口控件位于背景工作区的 inert 范围之外，
    拖动与窗口按钮在弹窗期间照常可用；弹窗内容层（z 52）在其上，小窗口重叠时弹窗优先。 */
 .apple-window-chrome {
   position: fixed;
@@ -821,18 +821,18 @@ main:has(.apple-edit-page) {
 }
 
 /* 直接虚化已绘制的工作区，让遮罩进场时只合成一层半透明底色。 */
-body:has(.app-dialog-overlay[data-state="open"]) .apple-workspace {
+body:has(> .app-dialog-overlay[data-state="open"]) .apple-workspace {
   filter: blur(4px);
   transition-timing-function: ease-out;
 }
 
 /* 弹窗打开时窗口按钮被遮罩同色压暗：黑色 α 叠加在数值上恰等于 brightness 乘法
    （浅色 0.1 → 0.9，深色 0.34 → 0.66），与遮罩下内容的真实压暗逐像素一致 */
-body:has(.app-dialog-overlay) .window-control-button {
+body:has(> .app-dialog-overlay) .window-control-button {
   filter: brightness(0.9);
 }
 
-:root.dark body:has(.app-dialog-overlay) .window-control-button {
+:root.dark body:has(> .app-dialog-overlay) .window-control-button {
   filter: brightness(0.66);
 }
 
@@ -981,7 +981,8 @@ body:has(.app-dialog-overlay) .window-control-button {
 /* 关闭浮卡时底色立即消失，避免全局按钮淡出留下提示高亮。 */
 .profile-model-trigger[aria-expanded="false"] { transition-property: transform, opacity; }
 .profile-model-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.profile-model-trigger:disabled { cursor: not-allowed; }
+/* 读取和保存期间保留指针，避免点击瞬间闪出禁用光标。 */
+.profile-model-trigger:disabled:not([aria-busy="true"]) { cursor: not-allowed; }
 /* 模型列表与推理等级共用浮卡外壳，圆角比页面卡片略小。 */
 .app-select-menu.profile-model-popover { border-radius: calc(var(--radius-card) - 0.125rem); padding: calc(var(--gap-section) * 0.625); overflow-x: hidden; }
 /* 切换时保留浮卡外壳，内容轻移淡入，避免整张卡片透明重现造成闪烁。 */
@@ -2540,7 +2541,7 @@ button:focus-visible {
   translate: -50% -50%;
 }
 
-/* Radix 在退场期间保留遮罩及其内联 pointer-events: auto。 */
+/* 退场期间保留遮罩与内容播放动画，停止接收点击。 */
 :is(.app-dialog-overlay, .app-dialog-panel)[data-state="closed"] {
   pointer-events: none !important;
 }
@@ -3255,7 +3256,7 @@ button:focus-visible {
   .app-select-menu[data-popover-out] {
     animation: app-select-menu-out var(--motion-popover) cubic-bezier(0.68, 0, 0.77, 0);
   }
-  body:has(.app-dialog-overlay) .profile-action-menu[data-popover-out] { animation-duration: 0s; }
+  body:has(> .app-dialog-overlay) .profile-action-menu[data-popover-out] { animation-duration: 0s; }
 
   @keyframes app-select-menu-out {
     from { visibility: visible; opacity: 1; transform: scale(1); }
@@ -3752,6 +3753,7 @@ textarea.app-input::-webkit-scrollbar { width: 0; height: 0; display: none; }
   .apple-workspace { transition: filter var(--motion-dialog) ease-in; }
   :is(.app-dialog-panel, .app-dialog-overlay)[data-state="open"] {
     animation: app-dialog-in var(--motion-dialog) ease-out both;
+    animation-play-state: paused;
   }
   :is(.app-dialog-panel, .app-dialog-overlay)[data-state="closed"] {
     animation: app-dialog-out var(--motion-dialog) ease-in both;
