@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="109.4 -22.6 1171.2 1171.2">
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="207 75 976 976">
   <title>Agmux</title>
   <defs>
-    <rect id="tile" x="207" y="75" width="976" height="976" rx="48.8"/>
+    <rect id="tile" x="207" y="75" width="976" height="976" rx="262"/>
     <linearGradient id="tile-base" gradientUnits="userSpaceOnUse" x1="1038" y1="126" x2="375" y2="998">
       <stop stop-color="#090819"/>
       <stop offset=".57" stop-color="#270519"/>
