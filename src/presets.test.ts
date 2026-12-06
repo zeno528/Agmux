@@ -72,7 +72,7 @@ describe("供应商目录的客户端边界", () => {
     for (const kind of ["chatgpt", "zhipu"]) {
       expect(codexPresets.find((preset) => preset.kind === kind)?.model).toBe("");
     }
-    expect(codexPresets.find((preset) => preset.kind === "minimax")?.model).toBe("MiniMax-M3.1-Flash");
+    expect(codexPresets.find((preset) => preset.kind === "minimax")?.model).toBe("MiniMax-M4");
     expect(codexPresets.find((preset) => preset.kind === "deepseek")?.model).toBe("deepseek-flash");
   });
 

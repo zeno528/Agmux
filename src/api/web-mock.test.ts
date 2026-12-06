@@ -89,7 +89,7 @@ describe("web mock", () => {
       expect(config).not.toMatch(/^model\s*=/m);
     }
     const minimax = await webInvoke<string>("codex_get_builtin_config", { kind: "minimax" });
-    expect(minimax).toMatch(/^model = "MiniMax-M3.1-Flash"$/m);
+    expect(minimax).toMatch(/^model = "MiniMax-M4"$/m);
     const deepseek = await webInvoke<string>("codex_get_builtin_config", { kind: "deepseek" });
     expect(deepseek).toMatch(/^model = "deepseek-flash"$/m);
   });

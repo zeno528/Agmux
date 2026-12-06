@@ -150,7 +150,7 @@ export const providerPresets: ProviderPreset[] = [
       provider: "minimax",
       base_url: "https://api.minimax.cn/v1",
       admin_url: "https://platform.minimax.cn",
-      model: "MiniMax-M3.1-Flash",
+      model: "MiniMax-M4",
       endpoints: [
         { region: "cn", base_url: "https://api.minimax.cn/v1", admin_url: "https://platform.minimax.cn" },
         { region: "global", base_url: "https://api.minimax.io/v1", admin_url: "https://platform.minimax.io" },
