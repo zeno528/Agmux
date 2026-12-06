@@ -1198,8 +1198,8 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   left: calc(100% + 0.225rem);
 }
 
-.apple-sidebar-brand:hover + .apple-sidebar-flyout,
-.apple-sidebar-brand:focus-visible + .apple-sidebar-flyout,
+.apple-sidebar-brand:has(> img:hover) + .apple-sidebar-flyout,
+.apple-sidebar-brand:has(> img:focus-visible) + .apple-sidebar-flyout,
 .apple-sidebar-collapse:hover + .apple-sidebar-flyout,
 .apple-sidebar-collapse:focus-visible + .apple-sidebar-flyout {
   opacity: 1;

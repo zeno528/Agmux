@@ -150,17 +150,21 @@ function AppSidebar({ view, sidebarGroups }: { view: AppView; sidebarGroups: Sid
   return (
     <aside className={`apple-sidebar relative flex h-full shrink-0 flex-col ${sidebar.sidebarCollapsed ? "apple-sidebar--collapsed" : ""}`}>
       <div className="apple-sidebar-brand-row" data-tauri-drag-region onMouseLeave={() => sidebar.setSidebarFlyoutArmed(true)}>
-        <div
-          className="apple-sidebar-brand flex w-fit cursor-pointer items-center"
-          role="button"
-          tabIndex={0}
-          aria-label="Agmux"
-          onClick={sidebar.toggleSidebar}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === " ") sidebar.toggleSidebar();
-          }}
-        >
-          <img src="/logo.svg" alt="Agmux" className="app-logo" draggable="false" />
+        <div className="apple-sidebar-brand flex w-fit items-center">
+          {/* 折叠热区只在 logo 上：文字不参与点击，避免误触 */}
+          <img
+            src="/logo.svg"
+            alt=""
+            className="app-logo cursor-pointer"
+            draggable="false"
+            role="button"
+            tabIndex={0}
+            aria-label="Agmux"
+            onClick={sidebar.toggleSidebar}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") sidebar.toggleSidebar();
+            }}
+          />
           <span className="apple-wordmark whitespace-nowrap">Agmux</span>
         </div>
         {sidebar.sidebarFlyoutArmed ? (
