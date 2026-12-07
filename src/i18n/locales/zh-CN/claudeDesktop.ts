@@ -1,7 +1,7 @@
 /** Claude Desktop（第三方推理）页文案；与 Claude Code CLI 的 claude 命名空间互不影响。 */
 export default {
   diagnostics: {
-    title: "接入概览",
+    title: "运行状态",
     lastUpdated: "最后更新 {{time}}",
     retry: "重试",
     notApplied: "当前 Agmux 尚未接入",
@@ -88,16 +88,17 @@ export default {
     gatewayStopped: "当前配置的本地网关未运行，重新应用当前配置可恢复连接。",
   },
   status: {
-    more: "更多操作",
     applyRestartHint: "已切换，完全重启 Claude Desktop 后生效",
     startButton: "启动 Claude Desktop",
     restartButton: "重启 Claude Desktop",
+    starting: "正在启动 Claude Desktop",
+    restarting: "正在重启 Claude Desktop",
     restoreOfficial: "恢复官方模式",
     restoreTitle: "恢复 Claude Desktop 官方模式？",
     restoreDescription:
       "将写回官方登录模式并撤下 Agmux 写入的第三方推理配置，需完全重启 Claude Desktop 后生效。",
     restoreDone: "已恢复官方模式，完全重启 Claude Desktop 后生效",
-    notInstalled: "未检测到 Claude Desktop",
+    notInstalled: "未安装",
     notInstalledHint: "从 claude.com/download 安装 Claude Desktop 后，即可在这里接入第三方模型。",
     running: "运行中",
     notRunning: "未运行",

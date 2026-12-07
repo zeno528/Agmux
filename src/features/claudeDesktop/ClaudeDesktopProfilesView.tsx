@@ -1,6 +1,5 @@
-import { useMenuExit } from "../../components/useMenuExit";
-import { Activity, Check, ChevronDown, Layers2, Play, Plus, Plug, Route, RotateCw, Undo2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Activity, Check, Layers2, Play, Plus, Plug, RefreshCw, Route } from "lucide-react";
+import { useEffect, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { DndContext, DragOverlay, closestCenter } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
@@ -10,8 +9,7 @@ import { AppTabBar } from "../../components/AppTabBar";
 import { AppTooltip } from "../../components/AppTooltip";
 import { AppSwitch } from "../../components/AppSwitch";
 import { EmptyStateCard } from "../../components/EmptyStateCard";
-import { useFixedMenuPosition } from "../../components/useFixedMenuPosition";
-import { useMenuDismiss } from "../../components/useMenuDismiss";
+import { LoadingSpinner } from "../../components/LoadingSpinner";
 import { getCachedClaudeDesktopProfiles, loadClaudeDesktopProfiles, setClaudeDesktopProfilesCache } from "../../app/managementDataCache";
 import { connectionErrorMessage, connectionExceptionMessage, missingProviderFields } from "../profiles/connectionText";
 import { useFeedback } from "../../app/Feedback";
@@ -19,44 +17,13 @@ import { SyncFailureIndicator } from "../../components/SyncFailureIndicator";
 import SortableCard, { CardDragPreview } from "../../components/SortableCard";
 import { useCardDragReorder } from "../../components/useCardDragReorder";
 import { ProfileCardActions, ProfileCardContent } from "../profiles/ProfileCard";
+import { codexActionFor } from "../codex/CodexProfilesView";
 import ClaudeDesktopProfileEdit from "./ClaudeDesktopProfileEdit";
 import ClaudeDesktopDiagnostics from "./ClaudeDesktopDiagnostics";
 import type { ClaudeDesktopAppStatus, ClaudeDesktopMode, ClaudeDesktopProfileDetail, ClaudeDesktopProfileSummary, ProfileBalanceInfo, SyncFailure } from "../../types";
 import { applyProfileWithConfirmation } from "../profiles/applyProfile";
 import { useProfileBalance } from "../profiles/useProfileBalance";
 import { claudeBalanceQueryKinds } from "../../presets";
-
-function DesktopActionsMenu({ status, busy, restarting, onRestart, onRestore, onDiagnostics }: {
-  status: ClaudeDesktopAppStatus;
-  busy: boolean;
-  restarting: boolean;
-  onDiagnostics: () => void;
-  onRestart: () => void;
-  onRestore: () => void;
-}) {
-  const { t } = useTranslation("claudeDesktop");
-  const [open, setOpen] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
-  const position = useFixedMenuPosition(open, trigger.current, menu, "end");
-  useMenuDismiss(open, trigger, menu, setOpen);
-  useMenuExit(open, menu);
-  const actions = [
-    { label: t(status.running ? "status.restartButton" : "status.startButton"), icon: status.running ? RotateCw : Play, disabled: !status.installed || restarting, run: onRestart },
-    { label: t("diagnostics.title"), icon: Activity, disabled: false, run: onDiagnostics },
-    { label: t("status.restoreOfficial"), icon: Undo2, disabled: status.deployment_mode !== "3p", run: onRestore },
-  ];
-  return <>
-    <button ref={trigger} type="button" className="apple-action-button" aria-haspopup="menu" aria-expanded={open} disabled={busy || restarting} onClick={() => setOpen((value) => !value)}>
-      {t("status.more")}<ChevronDown size={16} strokeWidth={2} aria-hidden="true" />
-    </button>
-    {(open || position) ? createPortal(<div ref={menu} className="app-select-menu app-popover profile-action-menu" data-open={open} data-popover-in={open ? "" : undefined} inert={!open} role="menu" aria-label={t("status.more")} style={position}>
-      {actions.map(({ label, icon: Icon, disabled, run }) => <button key={label} type="button" role="menuitem" className="app-select-option app-selection-state disabled:cursor-not-allowed disabled:opacity-40" disabled={busy || disabled} onClick={() => { setOpen(false); run(); }}>
-        <span className="flex items-center gap-2"><Icon size={16} strokeWidth={2} aria-hidden="true" />{label}</span>
-      </button>)}
-    </div>, document.body) : null}
-  </>;
-}
 
 function cardProfile(profile: ClaudeDesktopProfileSummary) {
   return {
@@ -158,7 +125,9 @@ export default function ClaudeDesktopProfilesView({ activeId, status, onChanged,
   const [items, setItems] = useState<ClaudeDesktopProfileSummary[]>(cached ?? []);
   const [loaded, setLoaded] = useState(cached !== null);
   const [busy, setBusy] = useState(false);
-  const [restarting, setRestarting] = useState(false);
+  // 与 Codex 同一套语义：点击时的运行状态决定这次是"启动"还是"重启"，图标与提示跟随它。
+  const [desktopAction, setDesktopAction] = useState<ReturnType<typeof codexActionFor> | null>(null);
+  const restarting = desktopAction !== null;
   const [editingProfile, setEditingProfile] = useState<ClaudeDesktopProfileSummary | null>(null);
   const [editDetail, setEditDetail] = useState<ClaudeDesktopProfileDetail | null>(null);
   const [creatingProfile, setCreatingProfile] = useState(false);
@@ -216,8 +185,8 @@ export default function ClaudeDesktopProfilesView({ activeId, status, onChanged,
   };
 
   const restartDesktop = async () => {
-    if (restarting) return false;
-    setRestarting(true);
+    if (desktopAction) return false;
+    setDesktopAction(codexActionFor(status.running));
     try {
       await api.claudeDesktopRestart();
       onChanged();
@@ -226,7 +195,7 @@ export default function ClaudeDesktopProfilesView({ activeId, status, onChanged,
       feedback.error(String(error));
       return false;
     } finally {
-      setRestarting(false);
+      setDesktopAction(null);
     }
   };
 
@@ -251,7 +220,7 @@ export default function ClaudeDesktopProfilesView({ activeId, status, onChanged,
     }
   };
 
-  if (diagnosticsOpen) return <ClaudeDesktopDiagnostics profiles={items} activeId={activeId} restarting={restarting} onRestart={restartDesktop} onBack={() => setDiagnosticsOpen(false)} />;
+  if (diagnosticsOpen) return <ClaudeDesktopDiagnostics profiles={items} activeId={activeId} restarting={restarting} onRestart={restartDesktop} onBack={() => setDiagnosticsOpen(false)} restoreAvailable={status.deployment_mode === "3p"} onRestore={() => void restoreOfficial()} />;
 
   if (creatingProfile || editingProfile) {
     return (
@@ -379,6 +348,8 @@ export default function ClaudeDesktopProfilesView({ activeId, status, onChanged,
   const modes = ["direct", "route", "aggregate"] as const;
   const icons = { direct: Plug, route: Route, aggregate: Layers2 };
   const working = busy || restarting;
+  const nextDesktopAction = codexActionFor(status.running);
+  const desktopActionLabel = desktopAction ? t(`status.${desktopAction}ing`) : t(status.running ? "status.restartButton" : "status.startButton");
 
   return (
     <section className="apple-scroll-page mx-auto w-full max-w-none">
@@ -386,14 +357,19 @@ export default function ClaudeDesktopProfilesView({ activeId, status, onChanged,
         <div className="provider-page-brand">
           <img src="/claude.svg" alt="" className="provider-page-brand__logo" draggable="false" />
           <span>{t("list.title")}</span>
-          <span className={`app-process-status codex-status--${status.running ? "running" : "stopped"}`} role="status" aria-live="polite" aria-atomic="true" title={status.installed ? `${t("status.path")}: ${status.display_path}` : undefined}>
-            <span className="codex-status__signal" aria-hidden="true"><span className="codex-status__signal-dot" /></span>
-            <span>{t(status.running ? "status.running" : status.installed ? "status.notRunning" : "status.notInstalled")}</span>
-          </span>
           <SyncFailureIndicator failure={syncFailure} />
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <DesktopActionsMenu status={status} busy={busy} restarting={restarting} onDiagnostics={() => setDiagnosticsOpen(true)} onRestart={() => void restartDesktop()} onRestore={() => void restoreOfficial()} />
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2 text-sm">
+          <div className={`codex-status-control codex-status--${status.running ? "running" : "stopped"} text-xs font-medium`}>
+            <span className="codex-status" role="status" aria-live="polite" aria-atomic="true" title={status.installed ? `${t("status.path")}: ${status.display_path}` : undefined}>
+              <span className="codex-status__signal" aria-hidden="true"><span className="codex-status__signal-dot" /></span>
+              <span className="codex-status__name">Claude</span>
+              <span className="codex-status__label">{status.installed ? t(status.running ? "status.running" : "status.notRunning") : t("status.notInstalled")}</span>
+            </span>
+            <button type="button" className="codex-status__action" disabled={!status.installed || working} title={desktopActionLabel} aria-label={desktopActionLabel} onClick={() => void restartDesktop()}>
+              {desktopAction === "start" ? <LoadingSpinner size="md" /> : (desktopAction ?? nextDesktopAction) === "restart" ? <RefreshCw className={`h-4 w-4 ${desktopAction ? "animate-spin" : ""}`} strokeWidth={2} /> : <Play className="h-4 w-4" strokeWidth={2} />}
+            </button>
+          </div>
           <button type="button" className="apple-action-button app-button--primary disabled:!opacity-100" disabled={working} onClick={() => setCreatingProfile(true)}>
             <Plus size={16} strokeWidth={2} aria-hidden="true" />{tProfiles("toolbar.addProvider")}
           </button>
@@ -413,6 +389,10 @@ export default function ClaudeDesktopProfilesView({ activeId, status, onChanged,
             ) : undefined,
           };
         })} />
+        {/* 与 AppTabBar 标签项同一套外观：透明底、次级文字色，悬停才提亮，不套页头按钮 */}
+        <button type="button" className="settings-tab flex h-10 items-center gap-1.5 rounded-md px-3 text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]" onClick={() => setDiagnosticsOpen(true)}>
+          <Activity size={16} strokeWidth={2} aria-hidden="true" /><span>{t("diagnostics.title")}</span>
+        </button>
         <AppTooltip label={t("modes.label")}>
           <div className="field-subtitle">{t("modes.label")}</div>
           {modes.map((id) => <p key={id} className="muted meta-xs"><strong className="font-semibold">{t(`modes.${id}`)}</strong>{" · "}{t(`modes.${id}Hint`)}</p>)}

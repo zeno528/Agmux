@@ -1749,15 +1749,6 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   padding-right: 0.75rem;
 }
 
-.app-process-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  font-size: 0.75rem;
-  color: var(--text-secondary);
-}
-
-.app-process-status.codex-status--stopped .codex-status__signal,
 .is-mac .codex-status-control.codex-status--stopped .codex-status__signal { color: var(--text-secondary); }
 
 .codex-status__signal {
@@ -2009,7 +2000,8 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   height: var(--toolbar-control-height);
 }
 
-.apple-action-button:hover {
+/* 悬停底色只给可用按钮：禁用的主按钮若也走这条，会被改成次级按钮的浅色。 */
+.apple-action-button:hover:not(:disabled) {
   background: var(--secondary-button-hover-bg);
 }
 

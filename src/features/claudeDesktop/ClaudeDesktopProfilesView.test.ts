@@ -1,3 +1,5 @@
+// @ts-expect-error 测试运行于 Node，但应用的浏览器 tsconfig 不加载 Node 类型。
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -73,5 +75,44 @@ describe("aggregate banner", () => {
     const empty = render(null, status({ members: [], selected_members: [], gateway_running: false }));
     expect(empty).toContain("请选择默认供应商");
     expect(applyButton(empty)).toContain('disabled=""');
+  });
+});
+
+describe("页头状态胶囊与运行状态入口", () => {
+  (globalThis as { document?: unknown }).document = { body: { nodeType: 1 } };
+  const source = readFileSync(new URL("./ClaudeDesktopProfilesView.tsx", import.meta.url), "utf8");
+  const diagnosticsSource = readFileSync(new URL("./ClaudeDesktopDiagnostics.tsx", import.meta.url), "utf8");
+  const base: ClaudeDesktopAppStatus = {
+    installed: true, version: null, running: false, display_path: "", source: "auto", deployment_mode: "3p",
+    mode: "aggregate", members: [], selected_members: null, gateway_running: true,
+  };
+  const render = (overrides: Partial<ClaudeDesktopAppStatus>) => renderToStaticMarkup(createElement(FeedbackProvider, null,
+    createElement(ClaudeDesktopProfilesView, {
+      activeId: null, status: { ...base, ...overrides }, onChanged: async () => undefined, activationEpoch: 0, coldStart: true,
+      balanceCache: {}, popEpoch: 0, syncFailure: undefined,
+    }),
+  ));
+
+  it("状态与启停合并进 Codex 同款胶囊，下拉移除，运行状态入口紧随标签、排在「?」前", () => {
+    setupI18n("zh-CN");
+    setClaudeDesktopProfilesCache([]);
+    const stopped = render({});
+    expect(stopped).toContain('codex-status__name">Claude<');
+    expect(stopped).toContain("未运行");
+    expect(stopped).not.toContain("更多操作");
+    expect(stopped).not.toContain("接入概览");
+    // 标签栏容器与「?」触发按钮共用 aria-label="接入模式"，取最后一次出现（即「?」）
+    expect(stopped.indexOf("运行状态")).toBeLessThan(stopped.lastIndexOf('aria-label="接入模式"'));
+    expect(render({ running: true })).toContain("运行中");
+    expect(render({ installed: false })).toContain("未安装");
+    // 动作语义与 Codex 一致：启动中用旋转指示器，重启全程 RefreshCw 自旋
+    expect(source).toContain('className="codex-status__action"');
+    expect(source).toContain('{desktopAction === "start" ? <LoadingSpinner size="md" />');
+    expect(source).not.toContain('aria-haspopup="menu"');
+    // 运行状态入口沿用标签项外观，不套页头的药丸按钮
+    expect(source).toContain('className="settings-tab flex h-10 items-center gap-1.5 rounded-md px-3 text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"');
+    expect(source).not.toContain("apple-action-button--small");
+    // 恢复官方模式始终可见，仅第三方部署时可点
+    expect(diagnosticsSource).toContain("disabled={!restoreAvailable}");
   });
 });

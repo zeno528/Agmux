@@ -1,7 +1,7 @@
 /** Claude Desktop (third-party inference) page strings; separate from the Claude Code CLI claude namespace. */
 export default {
   diagnostics: {
-    title: "Connection overview",
+    title: "Status",
     lastUpdated: "Last updated {{time}}",
     retry: "Retry",
     notApplied: "This Agmux instance is not connected",
@@ -88,16 +88,17 @@ export default {
     gatewayStopped: "The local gateway for the current configuration is stopped. Reapply the configuration to reconnect.",
   },
   status: {
-    more: "More actions",
     applyRestartHint: "Switched. Fully restart Claude Desktop to take effect",
     startButton: "Start Claude Desktop",
     restartButton: "Restart Claude Desktop",
+    starting: "Starting Claude Desktop",
+    restarting: "Restarting Claude Desktop",
     restoreOfficial: "Restore official mode",
     restoreTitle: "Restore Claude Desktop official mode?",
     restoreDescription:
       "Writes the official login mode back and removes the third-party inference configuration Agmux applied. Fully restart Claude Desktop to take effect.",
     restoreDone: "Official mode restored. Fully restart Claude Desktop to take effect",
-    notInstalled: "Claude Desktop not detected",
+    notInstalled: "Not installed",
     notInstalledHint: "Install Claude Desktop from claude.com/download, then connect third-party models here.",
     running: "Running",
     notRunning: "Not running",

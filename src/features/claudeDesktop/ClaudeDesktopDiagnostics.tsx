@@ -1,4 +1,4 @@
-import { Activity, ChevronLeft, CircleAlert, CircleCheck, Settings2 } from "lucide-react";
+import { Activity, ChevronLeft, CircleAlert, CircleCheck, Settings2, Undo2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../../api";
@@ -146,12 +146,14 @@ function GatewayActivity({ activity }: { activity: Diagnostics["activity"] }) {
   </section>;
 }
 
-export default function ClaudeDesktopDiagnostics({ profiles, activeId, restarting, onRestart, onBack }: {
+export default function ClaudeDesktopDiagnostics({ profiles, activeId, restarting, onRestart, onBack, restoreAvailable, onRestore }: {
   profiles: ClaudeDesktopProfileSummary[];
   activeId: string | null;
   restarting: boolean;
   onRestart: () => Promise<boolean>;
   onBack: () => void;
+  restoreAvailable: boolean;
+  onRestore: () => void;
 }) {
   const { t } = useTranslation("claudeDesktop");
   const feedback = useFeedback();
@@ -282,6 +284,11 @@ export default function ClaudeDesktopDiagnostics({ profiles, activeId, restartin
           </section>
           {!direct ? <GatewayActivity activity={data.activity} /> : null}
         </> : null}
+        {/* 恢复官方模式是应用级、罕用且带确认的操作，收在运行状态页底部；始终可见，仅第三方部署时可点。 */}
+        <div className="desktop-diagnostics__heading">
+          <p className="setting-description">{t("status.restoreDescription")}</p>
+          <button type="button" className="apple-action-button" disabled={!restoreAvailable} onClick={onRestore}><Undo2 size={16} strokeWidth={2} aria-hidden="true" />{t("status.restoreOfficial")}</button>
+        </div>
       </div>
     </div>
   </section>;
