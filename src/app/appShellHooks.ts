@@ -90,6 +90,14 @@ export function useAppState() {
     setState(next);
   }, []);
 
+  const updateClaudeDesktopMembers = useCallback((selected_members: string[]) => {
+    const previous = stateRef.current;
+    if (!previous) return;
+    const next = { ...previous, claude_desktop: { ...previous.claude_desktop, selected_members } };
+    stateRef.current = next;
+    setState(next);
+  }, []);
+
   const updateSettings = useCallback((settings: Settings) => {
     const previous = stateRef.current;
     if (!previous) return;
@@ -106,7 +114,7 @@ export function useAppState() {
     setState(next);
   }, []);
 
-  return { state, stateRef, loadError, authStatusReady, refresh, refreshAuthStatus, updateAuthStatus, updateCodex, updateClaudeDesktopRunning, updateSettings, previewTheme };
+  return { state, stateRef, loadError, authStatusReady, refresh, refreshAuthStatus, updateAuthStatus, updateCodex, updateClaudeDesktopRunning, updateClaudeDesktopMembers, updateSettings, previewTheme };
 }
 
 export function useThemeMode(theme: Settings["theme"] | undefined) {

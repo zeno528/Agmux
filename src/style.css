@@ -1869,6 +1869,10 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   border-radius: var(--radius-card);
 }
 
+.desktop-aggregate-summary {
+  background: color-mix(in srgb, var(--main-surface-bg) 60%, var(--panel-bg));
+}
+
 .profile-list > .apple-group.brand-gradient-surface .profile-card-content__text {
   color: var(--text-primary);
 }
@@ -1984,6 +1988,15 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   padding-inline: 0.5rem;
 }
 
+.profile-apply-button {
+  height: var(--icon-button-size);
+  border-radius: var(--radius-control);
+}
+
+.desktop-aggregate-apply { display: inline-grid; }
+/* 三种状态的文字共用同一格，宽度由当前语言下最长的文案决定。 */
+.desktop-aggregate-apply > span { grid-area: 1 / 1; }
+
 /* 弹窗正文与小卡片内的紧凑操作；颜色、圆角和交互沿用标准按钮。 */
 .apple-action-button--small {
   height: 2rem;
@@ -2055,6 +2068,13 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
 .apple-action-button:disabled {
   cursor: not-allowed;
   opacity: 0.5;
+}
+
+.desktop-aggregate-apply[data-applied="true"] {
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: default;
+  opacity: 1;
 }
 
 /* MCP 差异卡片头部动作：复用按钮层级，但匹配卡片行高，不沿用工具栏尺寸。 */
@@ -3211,7 +3231,7 @@ button:focus-visible {
   transition: border-color 150ms ease-out, box-shadow 150ms ease-out, background-color 150ms ease-out;
 }
 
-.settings-page .app-select {
+:is(.settings-page, .desktop-aggregate-summary) .app-select {
   height: var(--control-height);
   min-height: var(--control-height);
   padding-block: 0;
@@ -3226,6 +3246,10 @@ button:focus-visible {
   min-height: var(--control-height);
   align-items: stretch;
   min-width: 0;
+}
+
+.desktop-aggregate-summary .app-select-wrap {
+  --control-height: var(--icon-button-size);
 }
 
 /* 方形触发器：模型映射表的选择器只保留箭头；复选菜单语义下显示 ⋯（更多操作），展开菜单固定为箭头卡片。 */

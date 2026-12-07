@@ -125,7 +125,7 @@ export function ProfileCardActions({ active, reapply = false, busy, testing, all
     <div className="profile-card-actions flex shrink-0 items-center gap-2" title="" onClick={(event) => event.stopPropagation()} onMouseDown={(event) => event.preventDefault()}>
       {modelControl}
       <div className="profile-card-action-buttons flex shrink-0 items-center gap-2">
-        {onApply ? <button type="button" className={`apple-action-button relative !h-[var(--icon-button-size)] !rounded-[var(--radius-control)] app-button--primary ${applied ? "disabled:opacity-100" : "disabled:!opacity-100"}`} disabled={busy || applied} aria-pressed={applied} aria-label={applied ? t("actions.inUse") : switchLabel} title={applied ? t("actions.inUse") : switchLabel} onClick={onApply}>
+        {onApply ? <button type="button" className={`apple-action-button profile-apply-button relative app-button--primary ${applied ? "disabled:opacity-100" : "disabled:!opacity-100"}`} disabled={busy || applied} aria-pressed={applied} aria-label={applied ? t("actions.inUse") : switchLabel} title={applied ? t("actions.inUse") : switchLabel} onClick={onApply}>
           <span className={applied ? "invisible" : ""} aria-hidden="true">{switchLabel}</span>
           {applied ? <Check className="absolute inset-0 m-auto" size={18} strokeWidth={2.5} aria-hidden="true" /> : null}
         </button> : null}

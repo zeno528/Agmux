@@ -138,4 +138,17 @@ describe("useAppState 启动状态读取", () => {
     expect(mocks.getState).toHaveBeenCalledTimes(2);
     expect(mocks.stateUpdates).toEqual([startupState, refreshedState]);
   });
+
+  it("保存聚合草稿后只更新已选成员，不重新读取全局状态", async () => {
+    const desktop = { running: true, mode: "route", members: ["old"], selected_members: null };
+    mocks.getState.mockResolvedValueOnce({ claude_desktop: desktop });
+    const { useAppState } = await import("./appShellHooks");
+    const app = useAppState();
+    await app.refresh();
+
+    app.updateClaudeDesktopMembers(["next"]);
+
+    expect(app.stateRef.current?.claude_desktop).toEqual({ ...desktop, selected_members: ["next"] });
+    expect(mocks.getState).toHaveBeenCalledOnce();
+  });
 });

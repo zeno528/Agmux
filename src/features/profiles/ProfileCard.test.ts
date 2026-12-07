@@ -146,7 +146,7 @@ describe("ProfileCard 官网入口", () => {
     expect(buttons[1]).toContain('title="actions.more"');
   });
 
-  it("使用按钮两种状态共用固定尺寸，保留可见图标与禁用条件", () => {
+  it("使用按钮按状态显示图标并禁用", () => {
     const i18n = createInstance();
     void i18n.init({ lng: "en", resources: { en: { profiles: {} } }, initAsync: false });
     for (const [active, busy] of [[false, false], [true, false], [false, true]]) {
@@ -154,7 +154,6 @@ describe("ProfileCard 官网入口", () => {
         active, busy, testing: false, onApply: () => undefined,
       })));
       const button = html.match(/<button\b[^>]*>[\s\S]*?<\/button>/)?.[0] ?? "";
-      expect(button).toContain('class="apple-action-button relative !h-[var(--icon-button-size)] !rounded-[var(--radius-control)] app-button--primary');
       expect(button).toContain(`aria-pressed="${active}"`);
       expect(button.includes('disabled=""')).toBe(active || busy);
       if (!active) expect(button).toContain("disabled:!opacity-100");

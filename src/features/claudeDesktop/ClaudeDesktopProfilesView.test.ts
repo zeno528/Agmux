@@ -41,34 +41,30 @@ describe("aggregate banner", () => {
   });
   const render = (activeId: string | null, state: ClaudeDesktopAppStatus) => renderToStaticMarkup(createElement(FeedbackProvider, null,
     createElement(ClaudeDesktopProfilesView, {
-      activeId, status: state, onChanged: async () => undefined, activationEpoch: 0, coldStart: true,
+      activeId, status: state, onChanged: async () => undefined, onMembersSaved: () => undefined, activationEpoch: 0, coldStart: true,
       balanceCache: {}, popEpoch: 0, syncFailure: undefined,
     }),
   ));
-  const applyButton = (html: string) => html.match(/<button[^>]*aria-pressed="(?:true|false)"[^>]*>[\s\S]*?<\/button>/)?.[0] ?? "";
+  const applyButton = (html: string) => html.match(/<button\b[^>]*aria-label="(?:应用聚合|已应用)"[^>]*>/)?.[0] ?? "";
 
-  it("已应用时按钮禁用只显示计数，待应用或缺默认时给出对应提示", () => {
+  it("聚合卡片只负责勾选，应用由配置栏统一处理", () => {
     setupI18n("zh-CN");
     setClaudeDesktopProfilesCache([summary("p1", "First"), summary("p2", "Second")]);
 
-    // 已应用的干净态：默认徽章在激活卡上，应用按钮禁用，无待应用提示
     const applied = render("p1", status({ members: ["p1", "p2"], selected_members: ["p1", "p2"] }));
     expect(applied).toContain("默认供应商");
     expect(applied).toContain("已选 2 家");
     expect(applied).not.toContain("有更改未应用");
+    expect(applied).toContain("当前生效 · 聚合");
+    expect(applied.match(/type="checkbox"/g)).toHaveLength(2);
+    expect(applied).not.toMatch(/<button[^>]*aria-pressed=/);
+    expect(applyButton(applied)).toContain('aria-label="已应用"');
     expect(applyButton(applied)).toContain('disabled=""');
-    expect(applied.indexOf("apple-group flex items-center justify-between gap-4 px-5 py-3.5")).toBeLessThan(applied.indexOf('data-profile-id="p1"'));
-    expect(applied).toContain("brand-gradient-surface");
-    // 聚合下卡片照常提供「使用」（点它 = 设为默认并应用）：横幅 1 个 + 卡片 2 个
-    expect(applied.match(/aria-pressed="/g)?.length).toBe(3);
-    // 生效的聚合里：横幅 + 默认那张卡高亮，成员卡不高亮
-    expect(applied.match(/is-active brand-gradient-surface/g)?.length).toBe(2);
-    expect(applied).toContain('role="img" aria-label="当前生效模式"');
-    expect(applyButton(applied)).toContain('aria-pressed="true"');
 
     // 成员选择比已应用的多一家：提示待应用，按钮可点
     const pending = render("p1", status({ members: ["p1"], selected_members: ["p1", "p2"] }));
     expect(pending).toContain("有更改未应用");
+    expect(applyButton(pending)).toContain('aria-label="应用聚合"');
     expect(applyButton(pending)).not.toContain('disabled=""');
 
     setClaudeDesktopProfilesCache([{ ...summary("p1", "First"), has_unapplied_changes: true }, summary("p2", "Second")]);
@@ -76,10 +72,13 @@ describe("aggregate banner", () => {
     expect(saved).toContain("有更改未应用");
     expect(applyButton(saved)).not.toContain('disabled=""');
 
-    // 没有生效项：按钮禁用，并提示去卡片上点「使用」
     const empty = render(null, status({ members: [], selected_members: [], gateway_running: false }));
-    expect(empty).toContain("在任意供应商上点「使用」，即设为默认并应用");
+    expect(empty).toContain("勾选要加入聚合的供应商");
     expect(applyButton(empty)).toContain('disabled=""');
+
+    const firstSelection = render(null, status({ selected_members: ["p2"], gateway_running: false }));
+    expect(firstSelection).toContain('class="app-select__label">Second</span>');
+    expect(applyButton(firstSelection)).not.toContain('disabled=""');
   });
 });
 
@@ -93,7 +92,7 @@ describe("页头状态胶囊与运行状态入口", () => {
   };
   const render = (overrides: Partial<ClaudeDesktopAppStatus>) => renderToStaticMarkup(createElement(FeedbackProvider, null,
     createElement(ClaudeDesktopProfilesView, {
-      activeId: null, status: { ...base, ...overrides }, onChanged: async () => undefined, activationEpoch: 0, coldStart: true,
+      activeId: null, status: { ...base, ...overrides }, onChanged: async () => undefined, onMembersSaved: () => undefined, activationEpoch: 0, coldStart: true,
       balanceCache: {}, popEpoch: 0, syncFailure: undefined,
     }),
   ));
@@ -117,11 +116,6 @@ describe("页头状态胶囊与运行状态入口", () => {
     // 运行状态入口沿用标签项外观，不套页头的药丸按钮
     expect(source).toContain('className="settings-tab ml-auto flex h-10 items-center gap-1.5 rounded-md px-3 text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"');
     expect(source).not.toContain("apple-action-button--small");
-    // 聚合流程统一主操作：没有"待定默认"状态和「设为默认」菜单项；生效标识复用 ✓，不再是绿点
-    expect(source).not.toContain("defaultId");
-    expect(source).not.toContain("modes.setDefault");
-    expect(source).toContain('onApply={() => void applyDesktopProfile(profile)}');
-    expect(source).toContain("applied: live");
     // 卡片高亮 = 当前标签模式已生效 且 这张卡就是生效项；"是否在用"（active）与高亮分离
     expect(source).toContain("active={profile.id === activeId} live={mode === status.mode && profile.id === activeId}");
     expect(source).toContain("<SortableCard id={profile.id} active={live}");
