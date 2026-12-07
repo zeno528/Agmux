@@ -1,5 +1,5 @@
 import { useMenuExit } from "../../components/useMenuExit";
-import { CircleDashed, GitCompare, Globe, MoreHorizontal, Pencil, Plus, Terminal, Wifi, Wrench } from "lucide-react";
+import { CircleDashed, GitCompare, Globe, MoreHorizontal, Pencil, Plus, Terminal, Unplug, Wrench } from "lucide-react";
 import { createPortal } from "react-dom";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Trans, useTranslation } from "react-i18next";
@@ -313,7 +313,7 @@ export function McpServerRow({ server, result, probing, detailsVisible, toolsBus
         <span className="flex items-center gap-2"><Pencil className="h-4 w-4" strokeWidth={2} aria-hidden="true" />{t("list.editTooltip")}</span>
       </button>
       <button type="button" role="menuitem" className="app-select-option app-selection-state disabled:cursor-not-allowed disabled:opacity-40" disabled={probing || server.enabled === false} onClick={() => { setMenuOpen(false); onProbe(server); }}>
-        <span className="flex items-center gap-2"><Wifi className="h-4 w-4" strokeWidth={2} aria-hidden="true" />{testTitle}</span>
+        <span className="flex items-center gap-2"><Unplug className="h-4 w-4" strokeWidth={2} aria-hidden="true" />{testTitle}</span>
       </button>
       <button type="button" role="menuitem" className="app-select-option app-selection-state disabled:cursor-not-allowed disabled:opacity-40" disabled={server.enabled === false} onClick={() => { setMenuOpen(false); onToggleTools(server); }}>
         <span className="flex items-center gap-2"><Wrench className="h-4 w-4" strokeWidth={2} aria-hidden="true" />{toolsTitle}</span>

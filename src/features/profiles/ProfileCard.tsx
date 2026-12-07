@@ -1,5 +1,5 @@
 import { useMenuExit } from "../../components/useMenuExit";
-import { Check, Circle, CircleCheck, Copy, Gauge, Globe, MoreHorizontal, Wifi } from "lucide-react";
+import { Check, Circle, CircleCheck, Copy, Gauge, Globe, MoreHorizontal, Unplug } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -117,7 +117,7 @@ export function ProfileCardActions({ active, reapply = false, busy, testing, all
         </button>
       ) : null}
       <button type="button" role="menuitem" className="app-select-option app-selection-state disabled:cursor-not-allowed disabled:opacity-40" disabled={testing} title={t("connection.test")} onClick={() => { setMenuOpen(false); onTest?.(); }}>
-        <span className="flex items-center gap-2">{testing ? <LoadingSpinner size="sm" /> : <Wifi className="h-4 w-4" strokeWidth={2} aria-hidden="true" />}{t("connection.test")}</span>
+        <span className="flex items-center gap-2">{testing ? <LoadingSpinner size="sm" /> : <Unplug className="h-4 w-4" strokeWidth={2} aria-hidden="true" />}{t("connection.test")}</span>
       </button>
       <button type="button" role="menuitem" className="app-select-option app-selection-state" onClick={() => { setMenuOpen(false); onDuplicate?.(); }}>
         <span className="flex items-center gap-2"><Copy className="h-4 w-4" strokeWidth={2} aria-hidden="true" />{t("actions.duplicate")}</span>

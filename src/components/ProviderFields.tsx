@@ -1,4 +1,4 @@
-import { Download, Eye, EyeOff, Pencil, Trash2, Wand2, Wifi } from "lucide-react";
+import { Download, Eye, EyeOff, Pencil, Trash2, Unplug, Wand2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { AppDisclosure } from "./AppDisclosure";
 import { AppSelect } from "./AppSelect";
@@ -81,7 +81,7 @@ export function ProviderSecretField({ label, placeholder, value, onChange, visib
         type="button" className="apple-inline-btn apple-inline-btn--quiet !h-5"
         disabled={testing} onClick={onTest}
       >
-        {testing ? <LoadingSpinner /> : <Wifi className="h-3 w-3" strokeWidth={2} aria-hidden="true" />}
+        {testing ? <LoadingSpinner /> : <Unplug className="h-3 w-3" strokeWidth={2} aria-hidden="true" />}
         {testLabel}
       </button>
     </div>
