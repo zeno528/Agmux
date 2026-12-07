@@ -1,8 +1,7 @@
 /** Skills page strings. */
 export default {
   installedCount: "Installed {{count}}",
-  codexEnabledCount: "Codex {{count}} enabled",
-  claudeEnabledCount: "Claude {{count}} enabled",
+  filterByClient: "View Skills for {{client}} ({{count}} enabled)",
   nameColumn: "Name",
   searchPlaceholder: "Search Skills...",
   importSkill: "Import Skill",
@@ -28,10 +27,8 @@ export default {
   bulkSkipsConflicts: "Choose name conflicts individually; Import all skips them",
   importing: "Importing...",
   previewSkill: "Preview Skill",
-  toggleAddAria: "Add to Codex: {{name}}",
-  toggleRemoveAria: "Remove from Codex: {{name}}",
-  toggleClaudeAddAria: "Add to Claude Code: {{name}}",
-  toggleClaudeRemoveAria: "Remove from Claude Code: {{name}}",
+  toggleAddAria: "Add to {{client}}: {{name}}",
+  toggleRemoveAria: "Remove from {{client}}: {{name}}",
   delete: "Delete",
   deleteAria: "Delete {{name}}",
   deleteDialogTitle: "Delete Skill",

@@ -1,6 +1,6 @@
 import { ChevronLeft, BookOpenText, FolderOpen, Package, PackagePlus, PackageSearch, Trash2 } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, isTauri } from "../../api";
 import { useFeedback } from "../../app/Feedback";
@@ -16,6 +16,11 @@ import type { SkillCandidate, SkillSummary, SkillTool } from "../../types";
 
 let savedScrollTop = 0;
 const MarkdownPreview = lazy(() => import("react-markdown"));
+const skillClients = [
+  { tool: "claude", name: "Claude", fullName: "Claude Code", field: "claude_enabled" },
+  { tool: "codex", name: "Codex", fullName: "Codex", field: "enabled" },
+] as const;
+type SkillClient = (typeof skillClients)[number];
 
 export function selectableSkillPaths(candidates: SkillCandidate[]) {
   return candidates.filter((candidate) => !candidate.has_content_conflict).map((candidate) => candidate.store_path);
@@ -34,7 +39,11 @@ export default function SkillsView({ activationEpoch, popEpoch }: { activationEp
   const [previewContent, setPreviewContent] = useState("");
   const [loadError, setLoadError] = useState("");
   const [query, setQuery] = useState("");
+  const [clientFilter, setClientFilter] = useState<SkillClient | null>(null);
   const updateScanInFlight = useRef(false);
+
+  // 离开页面、进出导入页或弹回一级时清除筛选。
+  useLayoutEffect(() => () => setClientFilter(null), [importing, popEpoch]);
 
   // 侧栏重复点击本视图 = 弹回一级；只清子页状态，导入完成后有各自的刷新链路。
   useEffect(() => {
@@ -125,11 +134,12 @@ export default function SkillsView({ activationEpoch, popEpoch }: { activationEp
   useEffect(() => { const main = document.querySelector("main"); if (!main) return; main.scrollTop = savedScrollTop; return () => { savedScrollTop = main.scrollTop; }; }, []);
 
   if (importing) return <ImportPage candidates={candidates} busy={busy} onBack={() => setImporting(false)} onImport={(paths) => void importCandidates(paths)} onImportFolder={() => void importFromFolder()} />;
-  const enabledCount = skills.filter((skill) => skill.enabled).length;
-  const claudeEnabledCount = skills.filter((skill) => skill.claude_enabled).length;
   const visibleSkills = skills.filter((skill) => matchesQuery(skill, query));
-  const claudeCountLabel = t("claudeEnabledCount", { count: claudeEnabledCount });
-  const codexCountLabel = t("codexEnabledCount", { count: enabledCount });
+  if (clientFilter) {
+    const { field } = clientFilter;
+    visibleSkills.sort((left, right) => Number(right[field]) - Number(left[field]) || left.name.localeCompare(right.name));
+  }
+  const visibleClients = clientFilter ? [clientFilter] : skillClients;
   return <><section className="apple-scroll-page mx-auto w-full max-w-none">
     <header className="apple-page-bar flex-wrap justify-between gap-4">
       <div className="flex min-w-0 items-center gap-3">
@@ -138,12 +148,15 @@ export default function SkillsView({ activationEpoch, popEpoch }: { activationEp
           title="Skill" count={loaded ? skills.length : undefined} countLabel={loaded ? t("installedCount", { count: skills.length }) : undefined}
         />
         {skills.length > 0 && <div className="flex shrink-0 items-center gap-2">
-          <span className="plan-badge gap-1.5" role="img" aria-label={claudeCountLabel} title={claudeCountLabel}>
-            <SkillTargetLogo target="claude" variant="title" />{claudeEnabledCount}
-          </span>
-          <span className="plan-badge gap-1.5" role="img" aria-label={codexCountLabel} title={codexCountLabel}>
-            <SkillTargetLogo target="codex" variant="title" />{enabledCount}
-          </span>
+          {skillClients.map((client) => {
+            const selected = clientFilter === client;
+            const count = skills.filter((skill) => skill[client.field]).length;
+            const label = t("filterByClient", { client: client.name, count });
+            return <button key={client.tool} type="button" className="plan-badge app-selection-state gap-1.5" aria-label={label} title={label}
+              aria-pressed={selected} data-active={selected || undefined} onClick={() => setClientFilter((current) => current === client ? null : client)}>
+              <SkillTargetLogo target={client.tool} variant="title" />{count}
+            </button>;
+          })}
         </div>}
       </div>
       <div className="flex items-center gap-2">
@@ -157,16 +170,15 @@ export default function SkillsView({ activationEpoch, popEpoch }: { activationEp
       {loadError && <p className="muted mt-4 text-sm">{loadError}</p>}
       {skills.length ? (
         <table className="skills-table" aria-label={t("installedCount", { count: skills.length })}>
-          <colgroup><col /><col className="skills-table-client" /><col className="skills-table-client" /><col className="skills-table-action" /></colgroup>
+          <colgroup><col /><col span={visibleClients.length} className="skills-table-client" /><col className="skills-table-action" /></colgroup>
           <thead className="sr-only">
             <tr>
               <th scope="col">{t("nameColumn")}</th>
-              <th scope="col">Claude</th>
-              <th scope="col">Codex</th>
+              {visibleClients.map(({ tool, name }) => <th key={tool} scope="col">{name}</th>)}
               <th scope="col">{t("delete")}</th>
             </tr>
           </thead>
-          <tbody>{visibleSkills.map((skill) => <SkillRow key={skill.name} skill={skill} busy={busy !== null} onRun={run} onPreview={openPreview} />)}</tbody>
+          <tbody>{visibleSkills.map((skill) => <SkillRow key={skill.name} skill={skill} clients={visibleClients} busy={busy !== null} onRun={run} onPreview={openPreview} />)}</tbody>
         </table>
       ) : (
         <EmptyStateCard loading={!loaded} icon={<BookOpenText className="h-5 w-5" strokeWidth={1.8} />}>
@@ -247,7 +259,7 @@ function ImportPage({ candidates, busy, onBack, onImport, onImportFolder }: { ca
   );
 }
 
-export function SkillRow({ skill, busy, onRun, onPreview }: { skill: SkillSummary; busy: boolean; onRun: (name: string, action: "enable" | "disable" | "delete", tool?: SkillTool) => Promise<void>; onPreview: (name: string) => void }) {
+export function SkillRow({ skill, clients, busy, onRun, onPreview }: { skill: SkillSummary; clients: readonly SkillClient[]; busy: boolean; onRun: (name: string, action: "enable" | "disable" | "delete", tool?: SkillTool) => Promise<void>; onPreview: (name: string) => void }) {
   const { t } = useTranslation("skills");
   return (
     <tr className="cursor-pointer" onClick={(event) => {
@@ -264,8 +276,14 @@ export function SkillRow({ skill, busy, onRun, onPreview }: { skill: SkillSummar
           </span>
         </button>
       </th>
-      <td><button type="button" role="switch" className={`apple-icon-button ${skill.claude_enabled ? "app-button--primary" : "hover:bg-transparent"}`} aria-label={skill.claude_enabled ? t("toggleClaudeRemoveAria", { name: skill.name }) : t("toggleClaudeAddAria", { name: skill.name })} aria-checked={skill.claude_enabled} disabled={busy} onClick={() => void onRun(skill.name, skill.claude_enabled ? "disable" : "enable", "claude")}><SkillTargetLogo target="claude" active={skill.claude_enabled} /></button></td>
-      <td><button type="button" role="switch" className={`apple-icon-button ${skill.enabled ? "app-button--primary" : "hover:bg-transparent"}`} aria-label={skill.enabled ? t("toggleRemoveAria", { name: skill.name }) : t("toggleAddAria", { name: skill.name })} aria-checked={skill.enabled} disabled={busy} onClick={() => void onRun(skill.name, skill.enabled ? "disable" : "enable")}><SkillTargetLogo target="codex" active={skill.enabled} /></button></td>
+      {clients.map(({ tool, field, fullName }) => {
+        const enabled = skill[field];
+        return <td key={tool}><button type="button" role="switch" className={`apple-icon-button ${enabled ? "app-button--primary" : "hover:bg-transparent"}`}
+          aria-label={t(enabled ? "toggleRemoveAria" : "toggleAddAria", { client: fullName, name: skill.name })} aria-checked={enabled} disabled={busy}
+          onClick={() => void onRun(skill.name, enabled ? "disable" : "enable", tool)}>
+          <SkillTargetLogo target={tool} active={enabled} />
+        </button></td>;
+      })}
       <td><button type="button" className="apple-icon-button text-[var(--danger)]/70 hover:bg-(--danger)/10 hover:text-[var(--danger)]" title={t("delete")} aria-label={t("deleteAria", { name: skill.name })} disabled={busy} onClick={() => void onRun(skill.name, "delete")}><Trash2 className="h-4 w-4" /></button></td>
     </tr>
   );

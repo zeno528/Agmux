@@ -349,6 +349,8 @@ button.plan-badge:hover:not(:disabled) {
   background: var(--hover-bg);
 }
 
+button.plan-badge[aria-pressed="true"] { border-color: var(--accent); }
+
 .profile-card-meta {
   color: var(--profile-meta-text);
   min-height: 18px;
@@ -2261,8 +2263,9 @@ button.plugin-card-name:hover {
 
 /* Skill 管理表格：固定客户端开关和删除操作的列宽。 */
 .skills-table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
-.skills-table-client { width: calc(var(--icon-button-size) * 2); }
-.skills-table-action { width: calc(var(--icon-button-size) + 0.5rem); }
+.skills-table-client { width: calc(var(--icon-button-size) + var(--gap-actions)); }
+/* 将客户端列缩短的一半留在删除列左侧，保持右侧两个按钮的中心位置。 */
+.skills-table-action { width: calc(var(--icon-button-size) + 0.5rem + (var(--icon-button-size) - var(--gap-actions)) / 2); }
 .skills-table tbody tr > * {
   padding: var(--gap-actions) 0.25rem;
   text-align: center;
@@ -2279,6 +2282,7 @@ button.plugin-card-name:hover {
 }
 .skills-table tbody td:last-child { border-radius: 0 var(--radius-control) var(--radius-control) 0; }
 .skills-table .apple-icon-button { margin-inline: auto; }
+.skills-table td:last-child .apple-icon-button { margin-inline-end: 0; }
 
 /* MCP 差异页：行级 diff 的代码区域容器——背景/描边对齐编辑页输入框（.app-input），把变更代码块与卡片头部区分开 */
 .mcp-diff-block {

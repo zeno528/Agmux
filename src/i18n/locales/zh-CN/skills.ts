@@ -1,8 +1,7 @@
 /** Skill 页文案。 */
 export default {
   installedCount: "已安装 {{count}}",
-  codexEnabledCount: "Codex 已启用 {{count}}",
-  claudeEnabledCount: "Claude 已启用 {{count}}",
+  filterByClient: "按 {{client}} 查看 Skill（已启用 {{count}}）",
   nameColumn: "名称",
   searchPlaceholder: "搜索 Skill…",
   importSkill: "导入 Skill",
@@ -28,10 +27,8 @@ export default {
   bulkSkipsConflicts: "同名冲突需单独选择；全部导入会跳过冲突项",
   importing: "导入中…",
   previewSkill: "预览 Skill",
-  toggleAddAria: "写入 Codex {{name}}",
-  toggleRemoveAria: "从 Codex 移除 {{name}}",
-  toggleClaudeAddAria: "写入 Claude Code {{name}}",
-  toggleClaudeRemoveAria: "从 Claude Code 移除 {{name}}",
+  toggleAddAria: "写入 {{client}} {{name}}",
+  toggleRemoveAria: "从 {{client}} 移除 {{name}}",
   delete: "删除",
   deleteAria: "删除 {{name}}",
   deleteDialogTitle: "删除 Skill",

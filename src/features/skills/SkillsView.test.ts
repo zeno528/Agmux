@@ -1,14 +1,21 @@
 // @ts-expect-error 测试运行于 Node，但应用的浏览器 tsconfig 不加载 Node 类型。
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { createElement } from "react";
+import { Children, createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { FeedbackProvider } from "../../app/Feedback";
 import { setSkillsCache } from "../../app/managementDataCache";
 import { setupI18n } from "../../i18n";
+import type { SkillSummary } from "../../types";
 import SkillsView, { selectableSkillPaths, SkillRow } from "./SkillsView";
 
 const viewSource = readFileSync(new URL("./SkillsView.tsx", import.meta.url), "utf8");
+const skill = { description: "fixture", source_url: null, store_path: "/fixture", source_path: null, update_available: false };
+
+type SkillListElement = ReactElement<{ children?: ReactNode; "aria-pressed"?: boolean; onClick?: () => void; skill?: SkillSummary }>;
+function elements(nodes: ReactNode): SkillListElement[] {
+  return Children.toArray(nodes).flatMap((node) => isValidElement<SkillListElement["props"]>(node) ? [node, ...elements(node.props.children)] : []);
+}
 
 describe("Skill 导入入口", () => {
   it("进入导入页复用已扫描的候选列表，不重复展示扫描加载态", () => {
@@ -38,32 +45,45 @@ describe("Skill 标题栏", () => {
 });
 
 describe("Skill 双端开关", () => {
-  it("启用数量显示在页头，表格保留读屏列名和每行开关状态", () => {
+  it("计数按钮切换客户端，已启用项优先，取消选择恢复双端和原顺序", () => {
     setupI18n("zh-CN");
-    const skill = { description: "fixture", source_url: null, store_path: "/fixture", source_path: null, update_available: false };
     setSkillsCache([
-      { ...skill, name: "first", enabled: true, claude_enabled: false },
-      { ...skill, name: "second", enabled: false, claude_enabled: true },
+      { ...skill, name: "alpha", enabled: false, claude_enabled: false },
+      { ...skill, name: "beta", enabled: false, claude_enabled: true },
+      { ...skill, name: "gamma", enabled: true, claude_enabled: true },
+      { ...skill, name: "omega", enabled: true, claude_enabled: false },
     ]);
-    const html = renderToStaticMarkup(createElement(FeedbackProvider, null, createElement(SkillsView, { activationEpoch: 0, popEpoch: 0 })));
+    const frames: unknown[] = [];
+    const clicks = [0, 1, 1];
+    function Capture() {
+      const tree = SkillsView({ activationEpoch: 0, popEpoch: 0 });
+      const nodes = elements(tree);
+      const buttons = nodes.filter((node) => node.type === "button" && node.props["aria-pressed"] !== undefined);
+      const headers = nodes.filter((node) => node.type === "th").slice(1, -1);
+      const rows = nodes.filter((node) => node.type === SkillRow);
+      frames.push({ pressed: buttons.map((node) => node.props["aria-pressed"]), columns: headers.map((node) => node.props.children), names: rows.map((row) => row.props.skill?.name) });
+      const next = clicks[frames.length - 1];
+      if (next !== undefined) buttons[next]!.props.onClick!();
+      return tree;
+    }
+    const html = renderToStaticMarkup(createElement(FeedbackProvider, null, createElement(Capture)));
     setSkillsCache([]);
+    expect(frames).toEqual([
+      { pressed: [false, false], columns: ["Claude", "Codex"], names: ["alpha", "beta", "gamma", "omega"] },
+      { pressed: [true, false], columns: ["Claude"], names: ["beta", "gamma", "alpha", "omega"] },
+      { pressed: [false, true], columns: ["Codex"], names: ["gamma", "omega", "alpha", "beta"] },
+      { pressed: [false, false], columns: ["Claude", "Codex"], names: ["alpha", "beta", "gamma", "omega"] },
+    ]);
     expect(html).toContain('<div class="apple-edit-content"><table');
-    const toolbar = html.match(/<header\b[^>]*>(.*?)<\/header>/)![1]!;
-    expect(toolbar).toContain('aria-label="Claude 已启用 1"');
-    expect(toolbar).toContain('aria-label="Codex 已启用 1"');
-    const head = html.match(/<thead class="sr-only">(.*?)<\/thead>/)![1]!;
-    expect(head.match(/<th\b/g)).toHaveLength(4);
-    expect(head).toContain('scope="col">Claude</th><th scope="col">Codex</th>');
-    const body = html.match(/<tbody>(.*?)<\/tbody>/)![1]!;
-    expect(body.match(/<th scope="row">/g)).toHaveLength(2);
-    expect(body.match(/<td>/g)).toHaveLength(6);
-    expect([...body.matchAll(/aria-checked="(true|false)"/g)].map((match) => match[1])).toEqual(["false", "true", "true", "false"]);
+    expect(html).toContain('<thead class="sr-only">');
+    for (const client of ["Claude", "Codex"]) expect(html).toContain(`aria-label="按 ${client} 查看 Skill（已启用 2）"`);
+    const switches = [...html.matchAll(/role="switch"[^>]*aria-checked="(true|false)"/g)].map((match) => match[1]);
+    expect(switches).toEqual(["false", "false", "true", "false", "true", "true", "false", "true"]);
   });
 
   it("每行提供 Codex 与 Claude Code 两个独立开关，各自走同一套启停逻辑", () => {
     expect(viewSource).toContain("SkillTargetLogo");
-    expect(viewSource).toContain('onRun(skill.name, skill.claude_enabled ? "disable" : "enable", "claude")');
-    expect(viewSource).toContain('onRun(skill.name, skill.enabled ? "disable" : "enable")');
+    expect(viewSource).toContain('onRun(skill.name, enabled ? "disable" : "enable", tool)');
     expect(viewSource).toContain("api.enableSkill(name, tool)");
     expect(viewSource).toContain("api.disableSkill(name, tool)");
   });
@@ -76,6 +96,7 @@ describe("Skill 双端开关", () => {
     function Capture() {
       const row = SkillRow({
         skill: { name: "sample", description: null, source_url: null, store_path: "/fixture", source_path: null, update_available: false, enabled: true, claude_enabled: false },
+        clients: [],
         busy: false,
         onRun: async () => undefined,
         onPreview,
