@@ -1531,9 +1531,8 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   overflow-x: hidden;
   overflow-y: auto;
   padding-left: var(--gap-main);
-  /* Chromium 在 scrollbar-gutter: stable + 8px 自定义滚动条下实际占用 10px，
-     扣除真实槽宽后，正文左右可见留白才完全相等。 */
-  padding-right: calc(var(--gap-main) - 10px);
+  /* 只补偿实际占位的滚动条，让正文右边缘与页头对齐。 */
+  padding-right: calc(var(--gap-main) - var(--scrollbar-size));
   padding-bottom: var(--gap-section);
   padding-top: var(--gap-page);
   position: relative;
@@ -2000,8 +1999,10 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   height: var(--toolbar-control-height);
 }
 
-/* 悬停底色只给可用按钮：禁用的主按钮若也走这条，会被改成次级按钮的浅色。 */
-.apple-action-button:hover:not(:disabled) {
+/* 悬停底色只给可用按钮：禁用的主按钮若也走这条，会被改成次级按钮的浅色。
+   :where() 保持与本来的 :hover 同特异性——分段控件的页签也带 apple-action-button，
+   特异性一旦抬高就会盖过它"悬停透明"的覆盖，让滑块看起来穿模。 */
+.apple-action-button:hover:where(:not(:disabled)) {
   background: var(--secondary-button-hover-bg);
 }
 

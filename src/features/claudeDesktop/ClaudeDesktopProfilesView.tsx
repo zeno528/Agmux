@@ -39,10 +39,11 @@ function cardProfile(profile: ClaudeDesktopProfileSummary) {
   };
 }
 
-function ClaudeDesktopProfileCard({ profile, active, reapply, busy, testing, activationEpoch, coldStart, balanceCache, onEdit, onApply, onDuplicate, onTest, onRemove, member, onMember, defaultMember, onDefaultMember }: {
+function ClaudeDesktopProfileCard({ profile, active, live, reapply, busy, testing, activationEpoch, coldStart, balanceCache, onEdit, onApply, onDuplicate, onTest, onRemove, member, onMember, defaultMember }: {
+  /** 当前标签模式已生效且这张卡就是生效项——只有这时整卡才高亮；active 仍表示"是否在用"，驱动按钮、删除保护与余额轮询。 */
+  live: boolean;
   member?: boolean;
   defaultMember?: boolean;
-  onDefaultMember?: () => void;
   onMember?: () => void;
   profile: ClaudeDesktopProfileSummary;
   active: boolean;
@@ -50,7 +51,7 @@ function ClaudeDesktopProfileCard({ profile, active, reapply, busy, testing, act
   activationEpoch: number;
   coldStart: boolean;
   balanceCache: Record<string, ProfileBalanceInfo>;
-  onApply?: () => void;
+  onApply: () => void;
   busy: boolean;
   testing: boolean;
   onEdit: () => void;
@@ -75,9 +76,9 @@ function ClaudeDesktopProfileCard({ profile, active, reapply, busy, testing, act
     source: "claude-desktop",
   });
   const titleBadge = defaultMember ? tDesktop("modes.defaultProvider")
-    : onApply && active && profile.has_unapplied_changes ? tDesktop("modes.pending") : undefined;
+    : active && profile.has_unapplied_changes ? tDesktop("modes.pending") : undefined;
   return (
-    <SortableCard id={profile.id} active={active && Boolean(onApply)} onClick={onEdit} title={tProfiles("card.clickToEdit")} handleTitle={tProfiles("card.dragToReorder")}>
+    <SortableCard id={profile.id} active={live} onClick={onEdit} title={tProfiles("card.clickToEdit")} handleTitle={tProfiles("card.dragToReorder")}>
       <ProfileCardContent profile={cardProfile(profile)} hideModel titleBadge={titleBadge} balanceInfos={balance.balanceInfos} balanceError={balance.balanceError} balanceRefreshing={balance.balanceRefreshing} onRefreshBalance={balance.refreshBalance} onOpenAdmin={() => void api.openUrl(profile.admin_url!).catch((error) => feedback.error(String(error)))} />
       <ProfileCardActions active={active} reapply={reapply} busy={busy} testing={testing}
         modelControl={onMember ? (
@@ -85,11 +86,6 @@ function ClaudeDesktopProfileCard({ profile, active, reapply, busy, testing, act
             <AppSwitch checked={Boolean(member)} disabled={busy} onCheckedChange={onMember} label={`${tDesktop("modes.include")} ${profile.name}`} />
           </span>
         ) : undefined}
-        firstMenuAction={onDefaultMember ? {
-          label: tDesktop(defaultMember ? "modes.defaultProvider" : "modes.setDefault"),
-          selected: defaultMember,
-          onSelect: onDefaultMember,
-        } : undefined}
         onApply={onApply} onDuplicate={onDuplicate} onTest={onTest} onRemove={onRemove} />
     </SortableCard>
   );
@@ -117,9 +113,7 @@ export default function ClaudeDesktopProfilesView({ activeId, status, onChanged,
   const { t: tClaude } = useTranslation("claude");
   const [mode, setMode] = useState<ClaudeDesktopMode>(status.mode);
   const [members, setMembers] = useState<string[]>(() => selectedAggregateMembers(status, activeId));
-  const [defaultId, setDefaultId] = useState(activeId);
   useEffect(() => { setMode(status.mode); }, [status.mode]);
-  useEffect(() => { setDefaultId(activeId); }, [activeId]);
   useEffect(() => { setMembers(selectedAggregateMembers(status, activeId)); }, [activeId, status.members.join("\0"), status.selected_members?.join("\0")]);
   const cached = getCachedClaudeDesktopProfiles();
   const [items, setItems] = useState<ClaudeDesktopProfileSummary[]>(cached ?? []);
@@ -262,22 +256,15 @@ export default function ClaudeDesktopProfilesView({ activeId, status, onChanged,
     }
   };
 
-  const toggleMember = async (id: string, asDefault = false) => {
+  const toggleMember = async (id: string) => {
     if (busy || restarting) return;
-    const included = members.includes(id);
-    if (asDefault && included) {
-      setDefaultId(id);
-      return;
-    }
     const previous = members;
-    const next = included ? members.filter((member) => member !== id) : [...members, id];
+    const next = members.includes(id) ? members.filter((member) => member !== id) : [...members, id];
     setBusy(true);
     setMembers(next);
     try {
       await api.claudeDesktopSetMembers(next.filter((member) => items.some((item) => item.id === member)));
       await onChanged();
-      if (asDefault) setDefaultId(id);
-      else if (included && defaultId === id) setDefaultId(null);
     } catch (error) {
       setMembers(previous);
       feedback.error(String(error));
@@ -342,8 +329,9 @@ export default function ClaudeDesktopProfilesView({ activeId, status, onChanged,
   const appliedMembers = [...new Set([...(activeId ? [activeId] : []), ...status.members])];
   const membershipChanged = members.length !== appliedMembers.length || members.some((id) => !appliedMembers.includes(id));
   const aggregate = mode === "aggregate";
-  const selectedDefault = items.find((profile) => profile.id === defaultId && members.includes(profile.id));
-  const aggregateChanged = status.mode !== "aggregate" || defaultId !== activeId || membershipChanged || items.some((profile) => profile.id === activeId && profile.has_unapplied_changes);
+  // 默认供应商就是当前应用的那家：它决定模型映射，其余成员是同一批模型的备用。
+  const selectedDefault = items.find((profile) => profile.id === activeId && members.includes(profile.id));
+  const aggregateChanged = status.mode !== "aggregate" || membershipChanged || items.some((profile) => profile.id === activeId && profile.has_unapplied_changes);
   const aggregateApplied = !aggregateChanged && status.gateway_running;
   const modes = ["direct", "route", "aggregate"] as const;
   const icons = { direct: Plug, route: Route, aggregate: Layers2 };
@@ -378,25 +366,26 @@ export default function ClaudeDesktopProfilesView({ activeId, status, onChanged,
       <div className="settings-tab-bar flex items-center gap-1">
         <AppTabBar selected={mode} onSelect={setMode} label={t("modes.label")} items={modes.map((id) => {
           const Icon = icons[id];
+          // 生效中的标签整体用强调色加粗并带 ✓；浏览中的标签仍是下划线，两种状态各用各的符号
+          const live = Boolean(activeId && status.mode === id);
           return {
             id,
             label: t(`modes.${id}`),
             icon: <Icon size={16} strokeWidth={2} aria-hidden="true" />,
-            count: activeId && status.mode === id ? (
-              <span role="img" aria-label={t("modes.appliedMode")} title={t("modes.appliedMode")} className="codex-status--running shrink-0">
-                <span className="codex-status__signal" aria-hidden="true"><span className="codex-status__signal-dot" /></span>
-              </span>
+            applied: live,
+            count: live ? (
+              <span role="img" aria-label={t("modes.appliedMode")} title={t("modes.appliedMode")} className="shrink-0 text-accent"><Check size={12} strokeWidth={3} aria-hidden="true" /></span>
             ) : undefined,
           };
         })} />
-        {/* 与 AppTabBar 标签项同一套外观：透明底、次级文字色，悬停才提亮，不套页头按钮 */}
-        <button type="button" className="settings-tab flex h-10 items-center gap-1.5 rounded-md px-3 text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]" onClick={() => setDiagnosticsOpen(true)}>
-          <Activity size={16} strokeWidth={2} aria-hidden="true" /><span>{t("diagnostics.title")}</span>
-        </button>
         <AppTooltip label={t("modes.label")}>
           <div className="field-subtitle">{t("modes.label")}</div>
           {modes.map((id) => <p key={id} className="muted meta-xs"><strong className="font-semibold">{t(`modes.${id}`)}</strong>{" · "}{t(`modes.${id}Hint`)}</p>)}
         </AppTooltip>
+        {/* 与标签项同一套外观，靠到行尾：紧挨模式标签时，切模式容易误点 */}
+        <button type="button" className="settings-tab ml-auto flex h-10 items-center gap-1.5 rounded-md px-3 text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]" onClick={() => setDiagnosticsOpen(true)}>
+          <Activity size={16} strokeWidth={2} aria-hidden="true" /><span>{t("diagnostics.title")}</span>
+        </button>
       </div>
       <div className="apple-edit-content">
         {activeId && status.mode !== "direct" && !status.gateway_running ? <p className="setting-description mb-4" role="status">{t("modes.gatewayStopped")}</p> : null}
@@ -433,11 +422,11 @@ export default function ClaudeDesktopProfilesView({ activeId, status, onChanged,
               ) : null}
               <SortableContext items={items.map((item) => item.id)} strategy={verticalListSortingStrategy}>
                 {items.map((profile) => <ClaudeDesktopProfileCard key={profile.id} profile={profile}
-                  active={profile.id === activeId} reapply={mode !== status.mode || profile.has_unapplied_changes || (mode !== "direct" && !status.gateway_running)}
+                  active={profile.id === activeId} live={mode === status.mode && profile.id === activeId} reapply={mode !== status.mode || profile.has_unapplied_changes || (mode !== "direct" && !status.gateway_running)}
                   busy={working} testing={testingId === profile.id} activationEpoch={activationEpoch} coldStart={coldStart} balanceCache={balanceCache}
                   member={members.includes(profile.id)} onMember={aggregate ? () => void toggleMember(profile.id) : undefined}
-                  defaultMember={aggregate && selectedDefault?.id === profile.id} onDefaultMember={aggregate ? () => void toggleMember(profile.id, true) : undefined}
-                  onEdit={() => void openEdit(profile)} onApply={aggregate ? undefined : () => void applyDesktopProfile(profile)} onDuplicate={() => void duplicateProfile(profile)} onTest={() => void testProfile(profile)} onRemove={() => void deleteProfile(profile)} />)}
+                  defaultMember={aggregate && selectedDefault?.id === profile.id}
+                  onEdit={() => void openEdit(profile)} onApply={() => void applyDesktopProfile(profile)} onDuplicate={() => void duplicateProfile(profile)} onTest={() => void testProfile(profile)} onRemove={() => void deleteProfile(profile)} />)}
               </SortableContext>
             </div>
             {createPortal(<DragOverlay dropAnimation={null}>{dragPreview ? <CardDragPreview card={dragPreview} /> : null}</DragOverlay>, document.body)}

@@ -4,7 +4,7 @@ import { extractClaudeCommonSettings, fillClaudeCommonSettings } from "../featur
 import type { AppState, ClaudeProfileDetail, ClaudeProfileSummary, MarketplacePlugin, McpServerSpec, PluginMarketplace, PluginSkill, PluginSummary, PluginUpdate, CodexProfileDetail, CodexProfileSummary, SkillSummary, CliStatus, CliUpdate } from "../types";
 
 describe("web mock", () => {
-  it("桌面聚合选择单独保存，设为默认才应用，直连与恢复官方保留选择", async () => {
+  it("桌面聚合选择单独保存，应用哪家哪家就是默认，直连与切回官方推理保留选择", async () => {
     vi.resetModules();
     const { webInvoke: invoke } = await import("./web-mock");
     const create = (name: string) => invoke<import("../types").ClaudeDesktopProfileDetail>("claude_desktop_save_profile", {

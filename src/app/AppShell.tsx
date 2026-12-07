@@ -434,7 +434,7 @@ export default function AppShell() {
     const main = document.querySelector("main");
     if (!main) return;
     const updateScrollbarSize = () => {
-      document.documentElement.style.setProperty("--scrollbar-size", `${main.offsetWidth - main.clientWidth}px`);
+      document.documentElement.style.setProperty("--scrollbar-size", `${main.offsetWidth - main.clientWidth - main.clientLeft}px`);
     };
     updateScrollbarSize();
   }, []);

@@ -59,6 +59,11 @@ describe("aggregate banner", () => {
     expect(applyButton(applied)).toContain('disabled=""');
     expect(applied.indexOf("apple-group flex items-center justify-between gap-4 px-5 py-3.5")).toBeLessThan(applied.indexOf('data-profile-id="p1"'));
     expect(applied).toContain("brand-gradient-surface");
+    // 聚合下卡片照常提供「使用」（点它 = 设为默认并应用）：横幅 1 个 + 卡片 2 个
+    expect(applied.match(/aria-pressed="/g)?.length).toBe(3);
+    // 生效的聚合里：横幅 + 默认那张卡高亮，成员卡不高亮
+    expect(applied.match(/is-active brand-gradient-surface/g)?.length).toBe(2);
+    expect(applied).toContain('role="img" aria-label="当前生效模式"');
     expect(applyButton(applied)).toContain('aria-pressed="true"');
 
     // 成员选择比已应用的多一家：提示待应用，按钮可点
@@ -71,9 +76,9 @@ describe("aggregate banner", () => {
     expect(saved).toContain("有更改未应用");
     expect(applyButton(saved)).not.toContain('disabled=""');
 
-    // 没有默认供应商：按钮禁用并提示先选默认
+    // 没有生效项：按钮禁用，并提示去卡片上点「使用」
     const empty = render(null, status({ members: [], selected_members: [], gateway_running: false }));
-    expect(empty).toContain("请选择默认供应商");
+    expect(empty).toContain("在任意供应商上点「使用」，即设为默认并应用");
     expect(applyButton(empty)).toContain('disabled=""');
   });
 });
@@ -93,7 +98,7 @@ describe("页头状态胶囊与运行状态入口", () => {
     }),
   ));
 
-  it("状态与启停合并进 Codex 同款胶囊，下拉移除，运行状态入口紧随标签、排在「?」前", () => {
+  it("状态与启停合并进 Codex 同款胶囊，下拉移除，运行状态入口靠行尾、排在「?」后", () => {
     setupI18n("zh-CN");
     setClaudeDesktopProfilesCache([]);
     const stopped = render({});
@@ -101,8 +106,8 @@ describe("页头状态胶囊与运行状态入口", () => {
     expect(stopped).toContain("未运行");
     expect(stopped).not.toContain("更多操作");
     expect(stopped).not.toContain("接入概览");
-    // 标签栏容器与「?」触发按钮共用 aria-label="接入模式"，取最后一次出现（即「?」）
-    expect(stopped.indexOf("运行状态")).toBeLessThan(stopped.lastIndexOf('aria-label="接入模式"'));
+    // 标签栏容器与「?」触发按钮共用 aria-label="接入模式"：「?」回位到聚合之后，运行状态靠到行尾（最后出现）
+    expect(stopped.indexOf("运行状态")).toBeGreaterThan(stopped.lastIndexOf('aria-label="接入模式"'));
     expect(render({ running: true })).toContain("运行中");
     expect(render({ installed: false })).toContain("未安装");
     // 动作语义与 Codex 一致：启动中用旋转指示器，重启全程 RefreshCw 自旋
@@ -110,9 +115,20 @@ describe("页头状态胶囊与运行状态入口", () => {
     expect(source).toContain('{desktopAction === "start" ? <LoadingSpinner size="md" />');
     expect(source).not.toContain('aria-haspopup="menu"');
     // 运行状态入口沿用标签项外观，不套页头的药丸按钮
-    expect(source).toContain('className="settings-tab flex h-10 items-center gap-1.5 rounded-md px-3 text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"');
+    expect(source).toContain('className="settings-tab ml-auto flex h-10 items-center gap-1.5 rounded-md px-3 text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"');
     expect(source).not.toContain("apple-action-button--small");
-    // 恢复官方模式始终可见，仅第三方部署时可点
+    // 聚合流程统一主操作：没有"待定默认"状态和「设为默认」菜单项；生效标识复用 ✓，不再是绿点
+    expect(source).not.toContain("defaultId");
+    expect(source).not.toContain("modes.setDefault");
+    expect(source).toContain('onApply={() => void applyDesktopProfile(profile)}');
+    expect(source).toContain("applied: live");
+    // 卡片高亮 = 当前标签模式已生效 且 这张卡就是生效项；"是否在用"（active）与高亮分离
+    expect(source).toContain("active={profile.id === activeId} live={mode === status.mode && profile.id === activeId}");
+    expect(source).toContain("<SortableCard id={profile.id} active={live}");
+    // 切回官方推理始终可见，仅 Claude Desktop 正在使用第三方推理时可点
     expect(diagnosticsSource).toContain("disabled={!restoreAvailable}");
+    // 切回官方推理在子页页头、网关设置左侧；页底那行说明与按钮已撤
+    expect(diagnosticsSource.indexOf('t("status.restoreOfficial")')).toBeLessThan(diagnosticsSource.indexOf("<GatewaySettings"));
+    expect(diagnosticsSource).not.toContain('t("status.restoreDescription")');
   });
 });

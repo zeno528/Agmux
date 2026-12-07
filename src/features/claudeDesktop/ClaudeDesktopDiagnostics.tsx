@@ -212,11 +212,17 @@ export default function ClaudeDesktopDiagnostics({ profiles, activeId, restartin
         <ChevronLeft className="h-4 w-4 shrink-0 text-accent" strokeWidth={2} aria-hidden="true" />
         <span className="apple-title">{t("diagnostics.title")}</span>
       </button></h1>
-      {data ? <GatewaySettings port={data.gateway_port} onSaved={(changedLive) => {
-        if (changedLive) setRestartRequired(true);
-        else feedback.success(t("diagnostics.portConfigured"));
-        refresh();
-      }} /> : null}
+      <div className="flex flex-wrap items-center gap-2">
+        {/* 接入级的两个常驻控制：切回官方推理罕用、放左；网关设置常规、放右。置灰时用 title 说明原因 */}
+        <button type="button" className="apple-action-button" disabled={!restoreAvailable} title={restoreAvailable ? t("status.restoreTitle") : t("status.restoreUnavailable")} onClick={onRestore}>
+          <Undo2 size={15} aria-hidden="true" />{t("status.restoreOfficial")}
+        </button>
+        {data ? <GatewaySettings port={data.gateway_port} onSaved={(changedLive) => {
+          if (changedLive) setRestartRequired(true);
+          else feedback.success(t("diagnostics.portConfigured"));
+          refresh();
+        }} /> : null}
+      </div>
     </div>
     <div className="apple-edit-content">
       <div className="apple-edit-surface desktop-diagnostics__content">
@@ -284,11 +290,6 @@ export default function ClaudeDesktopDiagnostics({ profiles, activeId, restartin
           </section>
           {!direct ? <GatewayActivity activity={data.activity} /> : null}
         </> : null}
-        {/* 恢复官方模式是应用级、罕用且带确认的操作，收在运行状态页底部；始终可见，仅第三方部署时可点。 */}
-        <div className="desktop-diagnostics__heading">
-          <p className="setting-description">{t("status.restoreDescription")}</p>
-          <button type="button" className="apple-action-button" disabled={!restoreAvailable} onClick={onRestore}><Undo2 size={16} strokeWidth={2} aria-hidden="true" />{t("status.restoreOfficial")}</button>
-        </div>
       </div>
     </div>
   </section>;

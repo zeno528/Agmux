@@ -1,5 +1,5 @@
 import { useMenuExit } from "../../components/useMenuExit";
-import { Check, Circle, CircleCheck, Copy, Gauge, Globe, MoreHorizontal, Unplug } from "lucide-react";
+import { Check, Copy, Gauge, Globe, MoreHorizontal, Unplug } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -88,7 +88,6 @@ interface ProfileCardActionsProps {
   /** 当前项的草稿或客户端模式变更后，允许重新应用，删除仍受激活状态保护。 */
   reapply?: boolean;
   modelControl?: ReactNode;
-  firstMenuAction?: { label: string; selected?: boolean; onSelect: () => void };
   /** 传入供应商 id 才渲染终端入口：目前只有 Claude Code 卡片要，Codex 不传即不出现。 */
   terminalProfileId?: string;
   onApply?: () => void;
@@ -97,7 +96,7 @@ interface ProfileCardActionsProps {
   onRemove?: () => void;
 }
 
-export function ProfileCardActions({ active, reapply = false, busy, testing, allowInactiveDeleteWhileBusy = false, modelControl, firstMenuAction, terminalProfileId, onApply, onDuplicate, onTest, onRemove }: ProfileCardActionsProps) {
+export function ProfileCardActions({ active, reapply = false, busy, testing, allowInactiveDeleteWhileBusy = false, modelControl, terminalProfileId, onApply, onDuplicate, onTest, onRemove }: ProfileCardActionsProps) {
   const applied = active && !reapply;
   const { t } = useTranslation("profiles");
   const switchLabel = t("actions.switch");
@@ -108,14 +107,8 @@ export function ProfileCardActions({ active, reapply = false, busy, testing, all
   useMenuDismiss(menuOpen, menuTriggerRef, menuRef, setMenuOpen);
   useMenuExit(menuOpen, menuRef);
   const busyForDelete = busy && !allowInactiveDeleteWhileBusy;
-  const FirstMenuIcon = firstMenuAction?.selected ? CircleCheck : Circle;
   const menu = (menuOpen || menuStyle) ? createPortal(
     <div ref={menuRef} className="app-select-menu app-popover profile-action-menu" data-open={menuOpen} data-popover-in={menuOpen ? "" : undefined} inert={!menuOpen} role="menu" aria-label={t("actions.more")} style={{ ...menuStyle, minWidth: "10rem" }}>
-      {firstMenuAction ? (
-        <button type="button" role="menuitem" className="app-select-option app-selection-state disabled:cursor-not-allowed disabled:opacity-40" disabled={busy || firstMenuAction.selected} onClick={() => { setMenuOpen(false); firstMenuAction.onSelect(); }}>
-          <span className="flex items-center gap-2"><FirstMenuIcon className="h-4 w-4" strokeWidth={2} aria-hidden="true" />{firstMenuAction.label}</span>
-        </button>
-      ) : null}
       <button type="button" role="menuitem" className="app-select-option app-selection-state disabled:cursor-not-allowed disabled:opacity-40" disabled={testing} title={t("connection.test")} onClick={() => { setMenuOpen(false); onTest?.(); }}>
         <span className="flex items-center gap-2">{testing ? <LoadingSpinner size="sm" /> : <Unplug className="h-4 w-4" strokeWidth={2} aria-hidden="true" />}{t("connection.test")}</span>
       </button>

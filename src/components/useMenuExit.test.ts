@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const hookSource = readFileSync(new URL("./useMenuExit.ts", import.meta.url), "utf8");
-const desktopSource = readFileSync(new URL("../features/claudeDesktop/ClaudeDesktopProfilesView.tsx", import.meta.url), "utf8");
 const styleSource = readFileSync(new URL("../style.css", import.meta.url), "utf8");
 
 describe("useMenuExit", () => {
@@ -13,8 +12,6 @@ describe("useMenuExit", () => {
     expect(hookSource).toContain("if (activated.current) { activated.current = false; return; }");
     // 不再提供"动画播完再执行"的延后入口
     expect(hookSource).not.toContain("afterExit");
-    expect(desktopSource).toContain("run: onDiagnostics }");
-    expect(desktopSource).not.toContain("afterMenuExit");
   });
 
   it("对话框打开时跳过档案菜单出场动画的特例已由全局规则取代", () => {
