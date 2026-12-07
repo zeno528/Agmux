@@ -273,7 +273,7 @@ export function CliCard({ client, management, sidebarControl }: {
             showUpgrade ? (
               <CliUpgradePill client={client} className="apple-inline-btn" busy={status.busy || busy} onUpdated={() => void refresh()} />
             ) : (
-              <button type="button" className="apple-inline-btn"
+              <button type="button" className="apple-inline-btn apple-inline-btn--quiet"
                 style={busy && operation === "refresh" && !status.busy ? { opacity: 1 } : undefined}
                 disabled={busy || status.busy} onClick={() => native ? void check() : void run()}>
                 {showProgress

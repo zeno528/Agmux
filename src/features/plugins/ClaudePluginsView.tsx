@@ -203,7 +203,7 @@ export default function ClaudePluginsView({ activationEpoch, popEpoch, query, se
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-end gap-2">
+      <div className="plugin-toolbar flex flex-wrap items-center justify-end gap-2">
         {search}
         <button type="button" className="apple-action-button apple-action-button--small" onClick={() => setShowSources(true)}>
           <Store className="h-4 w-4" strokeWidth={2} />

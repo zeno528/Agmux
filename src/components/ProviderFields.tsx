@@ -224,7 +224,7 @@ export function ProviderModelFields({ models: fetchedModels, fetching, disabled,
           </div>
         </div>
       </div>
-      <div className="overflow-hidden rounded-xl border border-(--panel-border) bg-(--main-surface-bg)">
+      <div className="overflow-hidden rounded-xl border border-(--panel-border)">
         <div className="hidden grid-cols-[7rem_minmax(0,1fr)_minmax(0,1fr)_2.5rem_max-content_2rem] items-center gap-2 bg-(--tile-bg) px-3 py-2 sm:grid">
           <span className="meta-xs muted font-medium">{labels.role ?? labels.model}</span>
           <span className="meta-xs muted font-medium">{labels.displayName}</span>

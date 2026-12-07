@@ -356,7 +356,7 @@ export default function CodexPluginsView({
     const needle = query.trim().toLowerCase();
     const visible = apps.filter((app) => `${app.name} ${app.description ?? ""}`.toLowerCase().includes(needle));
     return <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="plugin-toolbar flex flex-wrap items-center justify-between gap-3">
         <h2 className="field-label flex items-center gap-2">{t("inventory.apps")} <span className="apple-chip">{appsCount}</span></h2>
         {search}
         <button type="button" className="apple-action-button apple-action-button--small" onClick={() => setSection("plugins")}>
@@ -386,7 +386,7 @@ export default function CodexPluginsView({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-end gap-2">
+      <div className="plugin-toolbar flex flex-wrap items-center justify-end gap-2">
         {search}
         <button type="button" className="apple-action-button apple-action-button--small" onClick={() => setSection("apps")}>
           <AppWindow className="h-4 w-4" strokeWidth={2} aria-hidden="true" />

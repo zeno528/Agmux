@@ -9,10 +9,10 @@ import { join } from "node:path";
 const SRC_ROOT = fileURLToPath(new URL("../src", import.meta.url));
 
 const WHITELIST = [
-  { file: "features/mcp/McpView.tsx", class: "text-[10px]", reason: "MCP 传输类型徽标：低于 meta-xs 的特例字号" },
   { file: "features/codex/CodexProfileEdit.tsx", class: "text-[13px]", reason: "编辑页 tab：介于 setting-title 与 field-label 之间的既有字号" },
   { file: "features/claude/ClaudeProfileEdit.tsx", class: "text-[13px]", reason: "编辑页 tab：与 Codex ProfileEdit 同款编辑器 tab 的同一字号契约" },
   { file: "app/AppShell.tsx", class: "overflow-y-auto", reason: "<main> 本身：AGENTS.md 钦定的普通页唯一纵向滚动容器" },
+  { file: "features/mcp/McpView.tsx", class: "overflow-y-auto", reason: "展开的 MCP 工具列表有高度上限，超出时在列表内滚动" },
   { file: "features/skills/SkillsView.tsx", class: "overflow-auto", reason: "Skill 内容预览弹窗的长文本滚动：弹窗不在页面流内" },
 ];
 

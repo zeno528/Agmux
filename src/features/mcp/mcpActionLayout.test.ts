@@ -4,8 +4,9 @@ import { Children, createElement, isValidElement, type ReactElement, type ReactN
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { setupI18n } from "../../i18n";
-import McpView, { compareMcpServers, McpServerRow, McpTargetSwitch } from "./McpView";
-import { setMcpDiffBadge } from "../../app/managementDataCache";
+import McpView, { compareMcpServers, McpClientView, McpServerRow, McpTargetSwitch } from "./McpView";
+import { FeedbackProvider } from "../../app/Feedback";
+import { setMcpDiffBadge, setMcpServersCache } from "../../app/managementDataCache";
 import McpConnectionForm from "./McpConnectionForm";
 
 const viewSource = readFileSync(new URL("./McpView.tsx", import.meta.url), "utf8");
@@ -14,36 +15,68 @@ const claudeEditSource = readFileSync(new URL("./ClaudeMcpEdit.tsx", import.meta
 const sharedFormSource = readFileSync(new URL("./McpConnectionForm.tsx", import.meta.url), "utf8");
 
 describe("MCP 操作入口", () => {
+  it("一级正文直接渲染服务器列表，每条服务器仍有独立开关", () => {
+    setupI18n("zh-CN");
+    setMcpServersCache([{
+      name: "sample", enabled: true, command: "node", args: ["sample-mcp"], env: {}, url: null,
+      startup_timeout_sec: null, tool_timeout_sec: null, bearer_token_env_var: null, http_headers: {}, env_http_headers: {},
+    }]);
+    const html = renderToStaticMarkup(createElement(FeedbackProvider, null, createElement(McpClientView, {
+      target: "codex", activationEpoch: 0, popEpoch: 0, onHeaderChange: () => undefined,
+    })));
+    setMcpServersCache([]);
+    expect(html).toMatch(/<div class="apple-edit-content"><ul\b[^>]*aria-label="MCP 服务器"><li>/);
+    expect(html).toMatch(/role="switch"[^>]*aria-checked="true"/);
+    expect(html).toMatch(/aria-label="查看 sample 的工具列表"[^>]*aria-expanded="false"[^>]*aria-controls="([^"]+)"/);
+    expect(html).toContain(">STDIO · node sample-mcp<");
+    expect(html).not.toContain("0 个工具");
+  });
+
   it.each([
-    { connection_state: "unknown" as const, auth_status: null, label: "状态未知", color: "bg-(--text-secondary)" },
-    { connection_state: "authentication_required" as const, auth_status: "notLoggedIn", label: "需要授权", color: "bg-(--warning)" },
-    { connection_state: "connected" as const, auth_status: "oAuth", label: "已连通", color: "bg-success" },
-  ])("客户端检测结果显示 $connection_state", ({ connection_state, auth_status, label, color }) => {
+    { connection_state: "unknown" as const, auth_status: null, label: "状态未知", color: "bg-(--text-secondary)", toolNames: [] },
+    { connection_state: "authentication_required" as const, auth_status: "notLoggedIn", label: "需要授权", color: "bg-(--warning)", toolNames: [] },
+    { connection_state: "connected" as const, auth_status: "oAuth", label: "已连通", color: "bg-success", toolNames: ["query-docs", "resolve-library-id"] },
+    { connection_state: "connected" as const, auth_status: "oAuth", label: "已连通", color: "bg-success", toolNames: ["resolve-library-id", "query-docs"] },
+  ])("客户端检测结果显示 $connection_state，连接信息与工具顺序稳定（$toolNames）", ({ connection_state, auth_status, label, color, toolNames }) => {
     setupI18n("zh-CN");
     const noop = () => undefined;
+    const detailsVisible = connection_state === "connected";
     const html = renderToStaticMarkup(createElement(McpServerRow, {
       server: { name: "cloudflare", enabled: true, command: null, args: [], env: {}, url: "https://mcp.cloudflare.com/mcp",
         startup_timeout_sec: null, tool_timeout_sec: null, bearer_token_env_var: null, http_headers: {}, env_http_headers: {} },
       result: { ok: connection_state === "connected", connection_state, auth_status,
-        latency_ms: 1, status: null, protocol_version: null, server_info: null, tools: [], tools_truncated: false,
+        latency_ms: 1, status: null, protocol_version: "2025-03-26",
+        server_info: connection_state === "connected" ? { name: "cloudflare", version: "0.1.0" } : null,
+        tools: toolNames.map((name) => ({ name, title: null, description: name === "query-docs" ? "Search the documentation" : null, input_schema: {} })), tools_truncated: false,
         error: connection_state === "unknown" ? "无法通过 Codex 确认状态" : null, tools_error: null },
-      probing: false, detailsVisible: false, toolsBusy: false, toolsLoaded: false,
+      probing: false, detailsVisible, toolsBusy: detailsVisible, toolsLoaded: detailsVisible,
       onEdit: noop, onDelete: noop, onProbe: noop, onToggleTools: noop,
     }));
-    const indicator = html.match(/<span\b[^>]*role="img"[^>]*>/)![0];
-    expect(indicator).toContain(color);
-    expect(indicator).toContain(`aria-label="${label}"`);
+    expect(html).toContain(`${color}" aria-hidden="true"></span>${label}</span>`);
+    expect(html.match(/>HTTP · https:\/\/mcp\.cloudflare\.com\/mcp</g)).toHaveLength(1);
+    expect(html).not.toContain("2025-03-26");
+    if (connection_state === "connected") {
+      expect(html).toMatch(/>cloudflare<\/span><span[^>]*title="0\.1\.0"/);
+      expect(html.match(/>0\.1\.0</g)).toHaveLength(1);
+      expect([...html.matchAll(/<code\b[^>]*>([^<]+)<\/code>/g)].map((match) => match[1])).toEqual(["query-docs", "resolve-library-id"]);
+      expect(html).toMatch(/<li\b[^>]*><code\b[^>]*>query-docs<\/code><span\b[^>]*>Search the documentation<\/span><\/li>/);
+      const toggle = html.match(/<button[^>]*aria-label="收起 cloudflare 的工具列表"[^>]*>([\s\S]*?)<\/button>/);
+      expect(toggle?.[0]).not.toContain('disabled=""');
+      expect(toggle?.[1]).toContain("<svg");
+      expect(html).toContain('aria-busy="true"');
+      expect(html).not.toContain("animate-spin");
+    }
     if (auth_status === "oAuth") expect(html).toContain("OAuth 已授权");
     if (connection_state === "unknown") expect(html).toContain("无法通过 Codex 确认状态");
   });
   it.each([
     { enabled: false, ok: true, probing: true, color: "bg-(--text-secondary)", label: "已禁用" },
     { enabled: false, ok: false, probing: false, color: "bg-(--text-secondary)", label: "已禁用" },
-    { enabled: true, ok: undefined, probing: false, color: "bg-(--text-secondary)" },
-    { enabled: true, ok: undefined, probing: true, color: "bg-(--text-secondary)" },
-    { enabled: true, ok: true, probing: false, color: "bg-success" },
-    { enabled: true, ok: false, probing: false, color: "bg-(--danger)" },
-    { enabled: true, ok: false, probing: true, color: "bg-(--danger)" },
+    { enabled: true, ok: undefined, probing: false, color: "bg-(--text-secondary)", label: "待检测" },
+    { enabled: true, ok: undefined, probing: true, color: "bg-(--text-secondary)", label: "检查中" },
+    { enabled: true, ok: true, probing: false, color: "bg-success", label: "已连通" },
+    { enabled: true, ok: false, probing: false, color: "bg-(--danger)", label: "未连通" },
+    { enabled: true, ok: false, probing: true, color: "bg-(--text-secondary)", label: "检查中" },
   ])("状态灯遵循启用状态和检测结果：$enabled / $ok / $probing", ({ enabled, ok, probing, color, label }) => {
     setupI18n("zh-CN");
     const noop = () => undefined;
@@ -55,9 +88,7 @@ describe("MCP 操作入口", () => {
       probing, detailsVisible: false, toolsBusy: false, toolsLoaded: false,
       onEdit: noop, onDelete: noop, onProbe: noop, onToggleTools: noop,
     }));
-    const indicator = html.match(/<span\b[^>]*role="img"[^>]*>/)![0];
-    expect(indicator.match(/bg-[^\s"]+/g)).toEqual([color]);
-    if (label) expect(indicator).toContain(`aria-label="${label}"`);
+    expect(html).toContain(`${color}" aria-hidden="true"></span>${label}</span>`);
   });
 
   it("已有 MCP 名称仅展示，新建名称可填写，连接字段仍可编辑", () => {
@@ -149,12 +180,13 @@ describe("MCP 操作入口", () => {
     expect(claudeEditSource + viewSource).not.toContain('"claude.');
   });
 
-  it("列表把编辑、测试、工具和卸载收进三点菜单，开关仍在最右侧", () => {
+  it("列表把编辑、测试和卸载收进三点菜单，工具可独立展开", () => {
     expect(viewSource).toContain("<MoreHorizontal");
     expect(viewSource).toContain('className="app-select-menu app-popover"');
     expect(viewSource).toContain('aria-label={t("list.moreTooltip")}');
     expect(viewSource).toContain("<Pencil");
-    expect(viewSource).toContain("<Wrench");
+    expect(viewSource).toContain("<Unplug");
+    expect(viewSource).toContain("<ChevronRight");
     expect(viewSource).toContain('className="apple-icon-button');
     expect(viewSource).toContain("<AppSwitch");
     expect(viewSource).toContain("menuTriggerRef");
@@ -233,24 +265,14 @@ describe("MCP 操作入口", () => {
     expect(claude).toContain("only ? next.filter((server) => only.includes(server.name)) : next");
   });
 
-  it("MCP 卡片空白处可折叠且不抢占操作控件", () => {
-    expect(viewSource).toContain('event.target.closest(\'button, input, code, [role="switch"]\')');
-    expect(viewSource).toContain("if (!detailsVisible");
-    expect(viewSource).toContain("onToggleTools(server);");
+  it("展开按钮关联工具正文，点击行内空白不触发工具动作", () => {
+    expect(viewSource).toContain("aria-controls={detailsId}");
+    expect(viewSource).toContain("id={detailsId}");
+    expect(viewSource).toContain("onClick={() => onToggleTools(server)}");
+    expect(viewSource).not.toMatch(/<li\b[^>]*onClick/);
   });
 
-  it("工具加载不占用工具按钮，完成后不强制重新展开", () => {
-    expect(viewSource).toContain("{toolsBusy ? <span className=\"muted shrink-0\"><LoadingSpinner /></span> : null}");
-    expect(viewSource).not.toContain("{toolsBusy ? <MetaChip><LoadingSpinner /></MetaChip> : null}");
-    expect(viewSource).toContain("<McpToolsPanel result={result} pending={toolsBusy || !toolsLoaded} />");
-    // 工具还在取的时候不下"服务端没有返回工具"的结论：那一刻的 result 是连通探测留下的空壳
-    expect(viewSource).toContain("!result.tools.length && !pending");
-    expect(viewSource).not.toContain("{loading ? <div className=\"grid place-items-center py-2\"><LoadingSpinner /></div>");
-    expect(viewSource).not.toContain("disabled={toolsBusy}");
-    expect(viewSource).toContain("if (toolsLoading[name])");
-  });
-
-  it("服务器禁用或测试中时，三点菜单中的测试和工具动作仍禁用，编辑可用", () => {
+  it("禁用服务器保留编辑入口，测试与工具按钮遵循可用状态", () => {
     expect(viewSource).toContain("disabled={probing || server.enabled === false}");
     expect(viewSource).toContain("disabled={server.enabled === false}");
     expect(viewSource).toContain("onEdit(server)");

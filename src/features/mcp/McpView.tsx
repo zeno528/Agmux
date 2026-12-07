@@ -1,15 +1,14 @@
 import { useMenuExit } from "../../components/useMenuExit";
-import { CircleDashed, GitCompare, Globe, MoreHorizontal, Pencil, Plus, Terminal, Unplug, Wrench } from "lucide-react";
+import { ChevronRight, CircleDashed, GitCompare, Globe, MoreHorizontal, Pencil, Plus, Terminal, Unplug } from "lucide-react";
 import { createPortal } from "react-dom";
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { api } from "../../api";
 import { useFeedback } from "../../app/Feedback";
-import { beginMcpProbe, deleteCachedMcpProbe, getCachedClaudeMcpServers, getCachedMcpProbe, getCachedMcpServers, getMcpDiffBadge, loadClaudeMcpServers, loadMcpServers, mcpDiffBadgeText, setCachedMcpProbe, setClaudeMcpServersCache, setMcpDiffBadge, setMcpServersCache, subscribeMcpDiffBadge, type McpProbeScope } from "../../app/managementDataCache";
+import { beginMcpProbe, deleteCachedMcpProbe, getCachedClaudeMcpServers, getCachedMcpProbe, getCachedMcpServers, getMcpDiffBadge, loadClaudeMcpServers, loadMcpServers, mcpDiffBadgeText, setCachedMcpProbe, setClaudeMcpServersCache, setMcpDiffBadge, setMcpServersCache, subscribeMcpDiffBadge, type McpProbeCacheEntry, type McpProbeScope } from "../../app/managementDataCache";
 import { AppSwitch } from "../../components/AppSwitch";
 import { ClientTargetSwitch } from "../../components/ClientTargetSwitch";
 import { EmptyStateCard } from "../../components/EmptyStateCard";
-import { LoadingSpinner } from "../../components/LoadingSpinner";
 import { TrashIcon } from "../../components/TrashIcon";
 import { ManagementPageTitle } from "../../components/ManagementPageTitle";
 import { McpIcon } from "../../components/McpIcon";
@@ -91,31 +90,27 @@ function mcpServerFingerprint(server: McpServerSpec) {
   return (hash >>> 0).toString(36);
 }
 
-function cachedProbeState(servers: McpServerSpec[], scope: McpProbeScope = "codex") {
-  const results: Record<string, McpProbeResult> = {};
-  const toolsLoaded: Record<string, boolean> = {};
+function cachedProbeEntries(servers: McpServerSpec[], scope: McpProbeScope) {
+  const entries: Record<string, McpProbeCacheEntry> = {};
   for (const server of servers) {
     const entry = getCachedMcpProbe(server.name, mcpServerFingerprint(server), scope);
-    if (!entry) continue;
-    results[server.name] = entry.result;
-    if (entry.toolsLoaded) toolsLoaded[server.name] = true;
+    if (entry) entries[server.name] = entry;
   }
-  return { results, toolsLoaded };
+  return entries;
 }
 
 /// MCP 探测状态机：Codex 与 Claude 两页共用同一套探测/工具清单/缓存逻辑，缓存按 scope 隔离。
 /// probe 一条函数覆盖两条路径：includeTools=false 只验连通（结果连同细节入库缓存），
 /// includeTools=true 拉工具清单，同时更新连接状态；工具清单自身的错误不改变连通结论。
-/// manual 控制是否给用户反馈与后端 manual 标记，静默重探传 false；showLoading 默认跟随 manual。
-export function useMcpProbes(scope: McpProbeScope, initialServers: McpServerSpec[]) {
+/// manual 控制加载状态、用户反馈与后端日志级别。
+export function useMcpProbes(scope: McpProbeScope, servers: McpServerSpec[]) {
   const feedback = useFeedback();
   const { t } = useTranslation("mcp");
   const [probingNames, setProbingNames] = useState<Record<string, boolean>>({});
-  const [probeResults, setProbeResults] = useState<Record<string, McpProbeResult>>(() => cachedProbeState(initialServers, scope).results);
+  const [probeEntries, setProbeEntries] = useState(() => cachedProbeEntries(servers, scope));
   const [toolsOpen, setToolsOpen] = useState<Record<string, boolean>>({});
   const [toolsLoading, setToolsLoading] = useState<Record<string, boolean>>({});
-  const [toolsLoaded, setToolsLoaded] = useState<Record<string, boolean>>(() => cachedProbeState(initialServers, scope).toolsLoaded);
-  const loadingRequests = useRef<Record<string, () => boolean>>({});
+  const loadingRequests = useRef<Record<string, { fingerprint: string; isCurrent: () => boolean }>>({});
 
   const notifyFailure = (name: string, message: string, state?: McpProbeResult["connection_state"]) => {
     if (state === "unknown") feedback.warning(t("list.connectionUnknown", { name }));
@@ -124,72 +119,62 @@ export function useMcpProbes(scope: McpProbeScope, initialServers: McpServerSpec
     else feedback.error(t("list.connectionFailed", { name }));
   };
 
-  /// 列表刷新后调用：用缓存重铺探测结果（进页不重新点亮状态灯），收起所有工具面板。
-  const applyCache = (servers: McpServerSpec[]) => {
-    const cached = cachedProbeState(servers, scope);
-    setProbeResults(cached.results);
-    setToolsOpen({});
-    setToolsLoading({});
-    setToolsLoaded(cached.toolsLoaded);
+  /// 列表刷新保留连接配置未变的展开项，避免后台刷新打断正在查看的工具。
+  const applyCache = (nextServers: McpServerSpec[]) => {
+    const previous = new Map(servers.map((server) => [server.name, mcpServerFingerprint(server)]));
+    const unchanged = new Set(nextServers.flatMap((server) =>
+      server.enabled !== false && previous.get(server.name) === mcpServerFingerprint(server) ? [server.name] : []));
+    const retain = (flags: Record<string, boolean>) => Object.fromEntries(Object.entries(flags).filter(([name]) => unchanged.has(name)));
+    setProbeEntries(cachedProbeEntries(nextServers, scope));
+    setToolsOpen(retain);
+    setToolsLoading(retain);
   };
 
-  const probe = async (server: McpServerSpec, { includeTools = false, manual = true, showLoading = manual }: { includeTools?: boolean; manual?: boolean; showLoading?: boolean } = {}) => {
+  const probe = async (server: McpServerSpec, { includeTools = false, manual = true }: { includeTools?: boolean; manual?: boolean } = {}) => {
     const name = server.name;
     const fingerprint = mcpServerFingerprint(server);
+    const toolRequest = loadingRequests.current[`tools:${name}`];
+    if (!manual && !includeTools && toolRequest?.fingerprint === fingerprint && toolRequest.isCurrent()) return;
     const isCurrent = beginMcpProbe(name, scope);
     const loadingKey = `${includeTools ? "tools" : "connection"}:${name}`;
-    loadingRequests.current[loadingKey] = isCurrent;
-    // 连通探测不带工具清单：之前取到的工具列表跨探测保留，不因一次重探清空
-    const keepTools = (result: McpProbeResult) => {
-      const cached = getCachedMcpProbe(name, fingerprint, scope);
-      return cached?.toolsLoaded
-        ? { ...result, tools: cached.result.tools, tools_truncated: cached.result.tools_truncated, tools_error: cached.result.tools_error }
-        : result;
+    const setLoading = includeTools ? setToolsLoading : setProbingNames;
+    loadingRequests.current[loadingKey] = { fingerprint, isCurrent };
+    const remember = (result: McpProbeResult) => {
+      const fetchedTools = includeTools && result.ok && !result.tools_error;
+      const cached = fetchedTools ? null : getCachedMcpProbe(name, fingerprint, scope);
+      const entry = { fingerprint, result, toolsLoaded: fetchedTools || cached?.toolsLoaded === true };
+      if (cached?.toolsLoaded) {
+        entry.result = { ...result, tools: cached.result.tools, tools_truncated: cached.result.tools_truncated,
+          tools_error: includeTools ? result.tools_error : cached.result.tools_error };
+      }
+      setProbeEntries((current) => ({ ...current, [name]: entry }));
+      setCachedMcpProbe(name, entry, scope);
     };
-    const remember = (result: McpProbeResult, toolsLoadedNow: boolean) => {
-      setProbeResults((current) => ({ ...current, [name]: result }));
-      setCachedMcpProbe(name, { fingerprint, result, toolsLoaded: toolsLoadedNow }, scope);
-      if (toolsLoadedNow) setToolsLoaded((current) => ({ ...current, [name]: true }));
-    };
-    if (includeTools) {
-      setToolsOpen((current) => ({ ...current, [name]: true }));
-      if (showLoading) setToolsLoading((current) => ({ ...current, [name]: true }));
-    } else if (showLoading) {
-      setProbingNames((current) => ({ ...current, [name]: true }));
-    }
+    if (includeTools) setToolsOpen((current) => ({ ...current, [name]: true }));
+    if (manual) setLoading((current) => ({ ...current, [name]: true }));
     try {
       const result = await api.probeMcpServer(name, includeTools, manual, scope);
       if (!isCurrent()) return;
+      remember(result);
       if (includeTools) {
-        remember(keepTools(result), false);
         if (!result.ok) throw new Error(result.error ?? t("list.connectionFailed", { name }));
         if (result.tools_error) throw new Error(result.tools_error);
-        remember(result, true);
-      } else {
-        const next = keepTools(result);
-        remember(next, getCachedMcpProbe(name, fingerprint, scope)?.toolsLoaded ?? false);
-        if (manual) {
-          if (next.ok) feedback.success(t("list.connectionSuccess", { name, ms: next.latency_ms ?? "-" }));
-          else notifyFailure(name, next.error ?? "", next.connection_state);
-        }
+      } else if (manual) {
+        if (result.ok) feedback.success(t("list.connectionSuccess", { name, ms: result.latency_ms ?? "-" }));
+        else notifyFailure(name, result.error ?? "", result.connection_state);
       }
     } catch (error) {
       if (!isCurrent()) return;
       if (includeTools) {
         if (manual) feedback.error(String(error));
       } else {
-        const result = keepTools({ ok: false, connection_state: "unknown", latency_ms: null, status: null, protocol_version: null, server_info: null, tools: [], tools_truncated: false, error: String(error), tools_error: null });
-        remember(result, getCachedMcpProbe(name, fingerprint, scope)?.toolsLoaded ?? false);
-        if (manual) notifyFailure(name, String(error), result.connection_state);
+        remember({ ok: false, connection_state: "unknown", latency_ms: null, status: null, protocol_version: null, server_info: null, tools: [], tools_truncated: false, error: String(error), tools_error: null });
+        if (manual) notifyFailure(name, String(error), "unknown");
       }
     } finally {
-      if (loadingRequests.current[loadingKey] === isCurrent) {
+      if (loadingRequests.current[loadingKey]?.isCurrent === isCurrent) {
         delete loadingRequests.current[loadingKey];
-        if (includeTools) {
-          setToolsLoading((current) => { const next = { ...current }; delete next[name]; return next; });
-        } else {
-          setProbingNames((current) => { const next = { ...current }; delete next[name]; return next; });
-        }
+        setLoading((current) => { const next = { ...current }; delete next[name]; return next; });
       }
     }
   };
@@ -197,12 +182,8 @@ export function useMcpProbes(scope: McpProbeScope, initialServers: McpServerSpec
   const toggleTools = (server: McpServerSpec) => {
     if (server.enabled === false) return;
     const name = server.name;
-    if (toolsOpen[name]) {
-      setToolsOpen((current) => ({ ...current, [name]: false }));
-      return;
-    }
-    if (toolsLoading[name]) {
-      setToolsOpen((current) => ({ ...current, [name]: true }));
+    if (toolsOpen[name] || toolsLoading[name]) {
+      setToolsOpen((current) => ({ ...current, [name]: !toolsOpen[name] }));
       return;
     }
     void probe(server, { includeTools: true });
@@ -228,7 +209,7 @@ export function useMcpProbes(scope: McpProbeScope, initialServers: McpServerSpec
     }
   };
 
-  return { probingNames, probeResults, toolsOpen, toolsLoading, toolsLoaded, probe, toggleTools, toggleEnabled, applyCache };
+  return { probingNames, probeEntries, toolsOpen, toolsLoading, probe, toggleTools, toggleEnabled, applyCache };
 }
 
 /// 开关的乐观翻转（Codex/Claude 两页共用，只差缓存写入口）：点击即翻列表与列表缓存，
@@ -254,30 +235,6 @@ const transportOrder: Record<Transport, number> = { stdio: 0, http: 1, unknown: 
 export function compareMcpServers(left: McpServerSpec, right: McpServerSpec): number {
   return transportOrder[transportOf(left)] - transportOrder[transportOf(right)] || left.name.localeCompare(right.name);
 }
-function transportIcon(server: McpServerSpec) { const current = transportOf(server); return current === "http" ? Globe : current === "stdio" ? Terminal : CircleDashed; }
-function metaOf(server: McpServerSpec) { return server.command ? [server.command, ...server.args.slice(0, 2)].join(" ") : server.url ?? ""; }
-
-function McpToolsPanel({ result, pending }: { result: McpProbeResult; pending: boolean }) {
-  const { t } = useTranslation("mcp");
-
-  return (
-    <div className="px-3 pb-3 pt-1">
-      <div className="flex flex-wrap gap-1.5">
-        {result.tools.map((tool) => (
-          <code key={tool.name} className="apple-chip mono">{tool.name}</code>
-        ))}
-        {/* 工具清单还在路上（或压根没取过）时不下结论：此刻的 result 是连通探测留下的，
-            空列表只说明"还没取"，不说明"服务端没有工具" */}
-        {!result.tools.length && !pending ? <p className="muted meta-xs">{t("list.noTools")}</p> : null}
-      </div>
-    </div>
-  );
-}
-
-/** 行内元信息小 chip：传输类型 / 版本 / 工具数共用同一形态。 */
-function MetaChip({ children }: { children: ReactNode }) {
-  return <span className="shrink-0 rounded-md bg-black/5 px-1.5 py-px text-[10px] font-medium tracking-wide muted dark:bg-white/10">{children}</span>;
-}
 
 type McpServerRowProps = {
   server: McpServerSpec;
@@ -295,28 +252,35 @@ type McpServerRowProps = {
 
 export function McpServerRow({ server, result, probing, detailsVisible, toolsBusy, toolsLoaded, onEdit, onDelete, onProbe, onToggleTools, onToggleEnabled }: McpServerRowProps) {
   const { t } = useTranslation("mcp");
+  const detailsId = useId();
   const unknown = result?.connection_state === "unknown";
   const needsAuth = result?.connection_state === "authentication_required";
-  const connectionLabel = t(server.enabled === false ? "list.testConnectionDisabled" : probing ? "list.connectionStateChecking" : unknown || !result ? "list.connectionStateUnknown" : needsAuth ? "list.connectionStateAuthRequired" : result.ok ? "list.connectionStateConnected" : "list.connectionStateUnavailable");
-  const testTitle = t(server.enabled === false ? "list.testConnectionDisabled" : "list.testConnection");
+  const connectionLabel = t(server.enabled === false ? "list.testConnectionDisabled"
+    : probing ? "list.connectionStateChecking"
+    : !result ? "list.connectionStateUntested"
+    : unknown ? "list.connectionStateUnknown"
+    : needsAuth ? "list.connectionStateAuthRequired"
+    : result.ok ? "list.connectionStateConnected" : "list.connectionStateUnavailable");
   const [menuOpen, setMenuOpen] = useState(false);
   const menuTriggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuStyle = useFixedMenuPosition(menuOpen, menuTriggerRef.current, menuRef, "end");
   useMenuDismiss(menuOpen, menuTriggerRef, menuRef, setMenuOpen);
   useMenuExit(menuOpen, menuRef);
-  const Icon = transportIcon(server);
-  const toolsTitle = t(detailsVisible ? "list.collapseTools" : "list.toolsButton");
+  const transport = transportOf(server);
+  const Icon = transport === "http" ? Globe : transport === "stdio" ? Terminal : CircleDashed;
+  const toolsTitle = t(detailsVisible ? "list.collapseTools" : "list.toolsButton", { name: server.name });
+  const connection = server.url || (server.command && [server.command, ...server.args.slice(0, 2)].join(" "));
+  const version = result?.server_info?.version;
+  const detailError = result?.error || result?.tools_error;
+  const tools = result?.tools.slice().sort((left, right) => left.name.localeCompare(right.name));
   const menu = (menuOpen || menuStyle) ? createPortal(
     <div ref={menuRef} className="app-select-menu app-popover" data-open={menuOpen} data-popover-in={menuOpen ? "" : undefined} inert={!menuOpen} role="menu" aria-label={t("list.moreTooltip")} style={{ ...menuStyle, minWidth: "10rem" }}>
       <button type="button" role="menuitem" className="app-select-option app-selection-state" onClick={() => { setMenuOpen(false); onEdit(server); }}>
         <span className="flex items-center gap-2"><Pencil className="h-4 w-4" strokeWidth={2} aria-hidden="true" />{t("list.editTooltip")}</span>
       </button>
       <button type="button" role="menuitem" className="app-select-option app-selection-state disabled:cursor-not-allowed disabled:opacity-40" disabled={probing || server.enabled === false} onClick={() => { setMenuOpen(false); onProbe(server); }}>
-        <span className="flex items-center gap-2"><Unplug className="h-4 w-4" strokeWidth={2} aria-hidden="true" />{testTitle}</span>
-      </button>
-      <button type="button" role="menuitem" className="app-select-option app-selection-state disabled:cursor-not-allowed disabled:opacity-40" disabled={server.enabled === false} onClick={() => { setMenuOpen(false); onToggleTools(server); }}>
-        <span className="flex items-center gap-2"><Wrench className="h-4 w-4" strokeWidth={2} aria-hidden="true" />{toolsTitle}</span>
+        <span className="flex items-center gap-2"><Unplug className="h-4 w-4" strokeWidth={2} aria-hidden="true" />{t("list.testConnection")}</span>
       </button>
       <button type="button" role="menuitem" className="app-select-option app-selection-state app-select-option--danger" onClick={() => { setMenuOpen(false); onDelete(server); }}>
         <span className="flex items-center gap-2"><TrashIcon />{t("edit.uninstall")}</span>
@@ -326,36 +290,42 @@ export function McpServerRow({ server, result, probing, detailsVisible, toolsBus
   ) : null;
 
   return (
-    <div onClick={(event) => {
-      if (!detailsVisible || !(event.target instanceof HTMLElement) || event.target.closest('button, input, code, [role="switch"]')) return;
-      onToggleTools(server);
-    }}>
-      <div className="apple-list-row mcp-expanded-card__header">
-        <div className="flex min-w-0 items-center gap-2.5">
+    <li className={detailsVisible ? "apple-disclosure--open mcp-tools-disclosure" : undefined}>
+      <div className="apple-list-row">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <button
+            type="button"
+            className="apple-icon-button shrink-0 disabled:opacity-40"
+            aria-label={toolsTitle}
+            title={toolsTitle}
+            aria-expanded={detailsVisible}
+            aria-controls={detailsId}
+            disabled={server.enabled === false}
+            onClick={() => onToggleTools(server)}
+          >
+            <ChevronRight className="apple-disclosure__icon h-4 w-4" strokeWidth={2} aria-hidden="true" />
+          </button>
           <span className="settings-icon-tile grid h-8 w-8 shrink-0 place-items-center rounded-lg text-accent">
             <Icon className="h-4 w-4" strokeWidth={2} />
           </span>
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span
-                className={`h-2 w-2 shrink-0 rounded-full ${server.enabled === false || !result || unknown ? "bg-(--text-secondary)" : needsAuth ? "bg-(--warning)" : result.ok ? "bg-success" : "bg-(--danger)"}`}
-                role="img"
-                aria-label={connectionLabel}
-                title={result?.error ?? connectionLabel}
-              />
-              <span className="min-w-0 truncate font-semibold">{server.name}</span>
-              <MetaChip>{server?.url ? "HTTP" : server?.command ? "STDIO" : t("transport.unknown")}</MetaChip>
-              {needsAuth ? <MetaChip>{t("list.connectionStateAuthRequired")}</MetaChip> : result?.auth_status === "oAuth" ? <MetaChip>{t("list.oauthAuthorized")}</MetaChip> : null}
-              {unknown ? <MetaChip>{t("list.connectionStateUnknown")}</MetaChip> : null}
-              {result?.server_info?.version ? <MetaChip>{result.server_info.version}</MetaChip> : null}
-              {toolsLoaded ? <MetaChip>{t("list.toolCount", { count: result?.tools.length ?? 0 })}</MetaChip> : null}
-              {toolsBusy ? <span className="muted shrink-0"><LoadingSpinner /></span> : null}
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="truncate font-semibold leading-tight" title={server.name}>{server.name}</span>
+              {version ? <span className="plan-badge max-w-28" title={version}><span className="truncate">{version}</span></span> : null}
             </div>
-            <div className="mono muted meta-xs truncate">{metaOf(server)}</div>
-            {result?.error ? <div className="muted meta-xs">{result.error}</div> : null}
+            <div className="mono muted meta-xs mt-0.5 truncate" title={connection ?? undefined}>
+              {connection ? `${transport.toUpperCase()} · ${connection}` : t("transport.unknown")}
+            </div>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="muted meta-xs flex items-center gap-1.5 whitespace-nowrap" title={result?.error ?? connectionLabel}>
+            <span
+              className={`h-2 w-2 shrink-0 rounded-full ${server.enabled === false || probing || !result || unknown ? "bg-(--text-secondary)" : needsAuth ? "bg-(--warning)" : result.ok ? "bg-success" : "bg-(--danger)"}`}
+              aria-hidden="true"
+            />
+            {connectionLabel}
+          </span>
           <button
             ref={menuTriggerRef}
             type="button"
@@ -370,17 +340,27 @@ export function McpServerRow({ server, result, probing, detailsVisible, toolsBus
           {onToggleEnabled ? <AppSwitch size="sm" checked={server.enabled !== false} label={t("list.enableServer", { name: server.name })} onCheckedChange={(value) => onToggleEnabled(server, value)} /> : null}
         </div>
       </div>
-      {result ? (
-        <div className={`apple-disclosure mcp-tools-disclosure ${detailsVisible ? "apple-disclosure--open" : ""}`}>
-          <div className="apple-disclosure__content" aria-hidden={!detailsVisible} inert={!detailsVisible}>
-            <div className="apple-disclosure__body">
-              <McpToolsPanel result={result} pending={toolsBusy || !toolsLoaded} />
-            </div>
+      <div id={detailsId} className="apple-disclosure__content" data-awaiting-tools={toolsBusy && !toolsLoaded && !tools?.length ? "" : undefined} aria-busy={toolsBusy} aria-hidden={!detailsVisible} inert={!detailsVisible}>
+        <div className="apple-disclosure__body">
+          <div className="pe-2 pb-3 ps-22 empty:hidden">
+            {detailError && <p className="muted meta-xs break-words">{detailError}</p>}
+            {result?.auth_status === "oAuth" && <span className="muted meta-xs me-2">{t("list.oauthAuthorized")}</span>}
+            {toolsLoaded && <span className="muted meta-xs">{t("list.toolCount", { count: tools?.length ?? 0 })}</span>}
+            {tools?.length ? (
+              <ul className="apple-list-card mt-1 max-h-64 list-none overflow-y-auto" role="list" tabIndex={0}>
+                {tools.map(({ name, description }) => (
+                  <li key={name} className="grid min-h-8 grid-cols-[minmax(0,2fr)_minmax(0,3fr)] items-center gap-4 text-xs">
+                    <code className="mono truncate" title={name}>{name}</code>
+                    <span className="muted truncate" title={description ?? undefined}>{description}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </div>
         </div>
-      ) : null}
+      </div>
       {menu}
-    </div>
+    </li>
   );
 }
 
@@ -393,7 +373,7 @@ export function McpClientView({ target, activationEpoch, popEpoch, onHeaderChang
   const [loadError, setLoadError] = useState("");
   const [editingServer, setEditingServer] = useState<McpServerSpec | null>(null);
   const [creatingServer, setCreatingServer] = useState(false);
-  const { probingNames, probeResults, toolsOpen, toolsLoading, toolsLoaded, probe, toggleTools, toggleEnabled, applyCache } = useMcpProbes(target, cachedServers ?? []);
+  const { probingNames, probeEntries, toolsOpen, toolsLoading, probe, toggleTools, toggleEnabled, applyCache } = useMcpProbes(target, servers);
   const optimisticToggle = optimisticToggleEnabled(setServers, target === "codex" ? setMcpServersCache : setClaudeMcpServersCache);
   const [syncPreview, setSyncPreview] = useState<McpSyncPreview | null>(null);
   const [previewError, setPreviewError] = useState("");
@@ -607,32 +587,30 @@ export function McpClientView({ target, activationEpoch, popEpoch, onHeaderChang
           {loaded && target === "codex" ? t("list.loadErrorHint") : ""}
         </p>
       ) : null}
-      <div>
-        {!servers.length ? (
-          <EmptyStateCard loading={!loaded} icon={<McpIcon className="h-5 w-5" />}>
-            <p className="muted">{t("empty.description")}</p>
-          </EmptyStateCard>
-        ) : servers.length ? (
-          <div className="apple-group apple-list-card">
-            {orderedServers.map((server) => (
-              <McpServerRow
-                key={server.name}
-                server={server}
-                result={probeResults[server.name]}
-                probing={Boolean(probingNames[server.name])}
-                detailsVisible={Boolean(toolsOpen[server.name])}
-                toolsBusy={Boolean(toolsLoading[server.name])}
-                toolsLoaded={Boolean(toolsLoaded[server.name])}
-                onEdit={setEditingServer}
-                onDelete={(target) => void removeServer(target)}
-                onProbe={(target) => void probe(target)}
-                onToggleTools={(target) => void toggleTools(target)}
-                onToggleEnabled={(target, enabled) => void toggleEnabled(target, enabled, () => refresh(true, enabled ? [target.name] : []), optimisticToggle)}
-              />
-            ))}
-          </div>
-        ) : null}
-      </div>
+      {!servers.length ? (
+        <EmptyStateCard loading={!loaded} icon={<McpIcon className="h-5 w-5" />}>
+          <p className="muted">{t("empty.description")}</p>
+        </EmptyStateCard>
+      ) : (
+        <ul className="apple-list-card mcp-server-list list-none" role="list" aria-label={t("list.title")}>
+          {orderedServers.map((server) => (
+            <McpServerRow
+              key={server.name}
+              server={server}
+              result={probeEntries[server.name]?.result}
+              probing={Boolean(probingNames[server.name])}
+              detailsVisible={Boolean(toolsOpen[server.name])}
+              toolsBusy={Boolean(toolsLoading[server.name])}
+              toolsLoaded={Boolean(probeEntries[server.name]?.toolsLoaded)}
+              onEdit={setEditingServer}
+              onDelete={(target) => void removeServer(target)}
+              onProbe={(target) => void probe(target)}
+              onToggleTools={(target) => void toggleTools(target)}
+              onToggleEnabled={(target, enabled) => void toggleEnabled(target, enabled, () => refresh(true, enabled ? [target.name] : []), optimisticToggle)}
+            />
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
@@ -664,7 +642,7 @@ export default function McpView({ activationEpoch, popEpoch }: { activationEpoch
         </header>
       ) : null}
       {!header?.editing && mcpDiffBadgeText(targetBadge) ? (
-        <div className="flex items-center gap-3 rounded-[var(--radius-control)] bg-(--selection-bg) px-3 py-2">
+        <div className="flex items-center gap-3 rounded-[var(--radius-control)] px-3 py-2">
           <GitCompare className="h-4 w-4 shrink-0 text-accent" strokeWidth={2} />
           <span className="setting-description min-w-0 flex-1">
             {targetBadge?.error ? t("list.diffUnavailable") : t("list.diffNotice", { count: targetBadge?.count ?? 0 })}

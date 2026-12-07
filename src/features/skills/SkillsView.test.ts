@@ -1,12 +1,12 @@
 // @ts-expect-error 测试运行于 Node，但应用的浏览器 tsconfig 不加载 Node 类型。
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { FeedbackProvider } from "../../app/Feedback";
 import { setSkillsCache } from "../../app/managementDataCache";
 import { setupI18n } from "../../i18n";
-import SkillsView, { selectableSkillPaths } from "./SkillsView";
+import SkillsView, { selectableSkillPaths, SkillRow } from "./SkillsView";
 
 const viewSource = readFileSync(new URL("./SkillsView.tsx", import.meta.url), "utf8");
 
@@ -38,7 +38,7 @@ describe("Skill 标题栏", () => {
 });
 
 describe("Skill 双端开关", () => {
-  it("原生表格提供独立客户端计数列，并保留每行开关状态", () => {
+  it("启用数量显示在页头，表格保留读屏列名和每行开关状态", () => {
     setupI18n("zh-CN");
     const skill = { description: "fixture", source_url: null, store_path: "/fixture", source_path: null, update_available: false };
     setSkillsCache([
@@ -47,12 +47,16 @@ describe("Skill 双端开关", () => {
     ]);
     const html = renderToStaticMarkup(createElement(FeedbackProvider, null, createElement(SkillsView, { activationEpoch: 0, popEpoch: 0 })));
     setSkillsCache([]);
-    const head = html.match(/<thead>(.*?)<\/thead>/)![1]!;
+    expect(html).toContain('<div class="apple-edit-content"><table');
+    const toolbar = html.match(/<header\b[^>]*>(.*?)<\/header>/)![1]!;
+    expect(toolbar).toContain('aria-label="Claude 已启用 1"');
+    expect(toolbar).toContain('aria-label="Codex 已启用 1"');
+    const head = html.match(/<thead class="sr-only">(.*?)<\/thead>/)![1]!;
     expect(head.match(/<th\b/g)).toHaveLength(4);
-    expect(head).toContain('aria-label="Claude 已启用 1"');
-    expect(head).toContain('aria-label="Codex 已启用 1"');
+    expect(head).toContain('scope="col">Claude</th><th scope="col">Codex</th>');
     const body = html.match(/<tbody>(.*?)<\/tbody>/)![1]!;
-    expect(body.match(/<td>/g)).toHaveLength(8);
+    expect(body.match(/<th scope="row">/g)).toHaveLength(2);
+    expect(body.match(/<td>/g)).toHaveLength(6);
     expect([...body.matchAll(/aria-checked="(true|false)"/g)].map((match) => match[1])).toEqual(["false", "true", "true", "false"]);
   });
 
@@ -62,6 +66,27 @@ describe("Skill 双端开关", () => {
     expect(viewSource).toContain('onRun(skill.name, skill.enabled ? "disable" : "enable")');
     expect(viewSource).toContain("api.enableSkill(name, tool)");
     expect(viewSource).toContain("api.disableSkill(name, tool)");
+  });
+
+  it("点击行内空白打开预览，行内按钮的点击由各自处理", () => {
+    setupI18n("zh-CN");
+    const onPreview = vi.fn();
+    const rowTarget = { closest: () => null };
+    const buttonChild = { closest: vi.fn((selector: string) => selector === "button" ? {} : null) };
+    function Capture() {
+      const row = SkillRow({
+        skill: { name: "sample", description: null, source_url: null, store_path: "/fixture", source_path: null, update_available: false, enabled: true, claude_enabled: false },
+        busy: false,
+        onRun: async () => undefined,
+        onPreview,
+      });
+      row.props.onClick({ target: rowTarget });
+      row.props.onClick({ target: buttonChild });
+      return row;
+    }
+    renderToStaticMarkup(createElement(Capture));
+    expect(onPreview.mock.calls).toEqual([["sample"]]);
+    expect(buttonChild.closest).toHaveBeenCalledWith("button");
   });
 });
 

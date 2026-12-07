@@ -123,7 +123,8 @@
   --motion-segment-slide: 340ms cubic-bezier(0.22, 1, 0.36, 1);
   /* 页面顶部栏与底部操作栏统一高度 */
   --toolbar-height: 3.625rem;
-  /* 窗口标题栏高度：品牌区与窗口控制按钮共用同一垂直中心 */
+  --page-toolbar-height: var(--toolbar-height);
+  /* 窗口控件行的默认高度。 */
   --window-chrome-height: 2.2083333333rem; /* 53px 物理像素 ÷ 1.5 = 35.3333px CSS 像素 */
   --window-content-top: var(--window-chrome-height);
   /* 卡片、高亮分区和配置编辑器容器统一圆角 */
@@ -189,8 +190,10 @@ body {
   line-height: 1.6;
 }
 
-/* Mac 页头直接顶到窗口顶部；Windows 为独立的窗口控制行留出高度。 */
+/* macOS 页头与原生窗口控件共用一行，交通灯位置见 tauri.macos.conf.json。 */
 body:has(.is-mac) {
+  --window-chrome-height: 3.25rem;
+  --page-toolbar-height: var(--window-chrome-height);
   --window-content-top: 0px;
 }
 
@@ -539,7 +542,7 @@ button.plan-badge:hover:not(:disabled) {
 
 /* 安装完成时提示对应行。 */
 .apple-list-card .cli-card.cli-card--flash {
-  background: color-mix(in srgb, var(--success) 10%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--success) 30%, transparent);
 }
 
 .cli-card__head {
@@ -835,6 +838,7 @@ main:has(.apple-edit-page) {
 
 /* 主内容区贴满窗口上下与右侧，侧栏单独为窗口标题栏留位。 */
 .apple-workspace {
+  --sidebar-divider-width: 0.5px;
   background: var(--sidebar-bg);
 }
 
@@ -859,7 +863,7 @@ body:has(> .app-dialog-overlay) .window-control-button {
 }
 
 .apple-main-card {
-  border-left: 1px solid rgb(0 0 0 / 0.07);
+  border-left: var(--sidebar-divider-width) solid rgb(0 0 0 / 0.07);
   border-radius: 14px 0 0 14px;
   background: var(--main-surface-bg);
   padding-top: calc(var(--main-top-inset) + var(--window-content-top));
@@ -943,7 +947,7 @@ body:has(> .app-dialog-overlay) .window-control-button {
   right: 0;
   top: var(--window-chrome-height);
   bottom: 0;
-  width: 1px;
+  width: var(--sidebar-divider-width);
   background: var(--panel-divider);
   pointer-events: none;
   opacity: 0;
@@ -1211,7 +1215,7 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
 
 /* 侧栏内容区：只把两个客户端与下方功能入口分开 */
 .apple-sidebar-group--content {
-  border-top: 1px solid var(--panel-border);
+  border-top: var(--sidebar-divider-width) solid var(--panel-border);
   padding-top: 0.75rem;
 }
 
@@ -1322,6 +1326,11 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   width: 1.75rem;
   height: 1.75rem;
   flex-shrink: 0;
+}
+
+.is-mac .provider-page-brand__logo {
+  width: var(--brand-logo-size);
+  height: var(--brand-logo-size);
 }
 
 .update-notice--sidebar {
@@ -1459,6 +1468,11 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   padding-block: 0.6875rem;
 }
 
+.is-mac .apple-page-bar {
+  --toolbar-height: var(--page-toolbar-height);
+  padding-block: 0.5rem;
+}
+
 .apple-edit-toolbar--footer {
   position: relative;
   z-index: 1;
@@ -1485,6 +1499,18 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
 }
 
 .apple-edit-content {
+  /* 渐隐与滚动裁切共用同一边界，长度只占正文的留白。 */
+  --edit-scroll-mask: linear-gradient(
+    to bottom,
+    transparent,
+    rgb(0 0 0 / 0.76) calc(var(--edit-scroll-fade-top, 0px) * 0.45),
+    rgb(0 0 0 / 0.95) calc(var(--edit-scroll-fade-top, 0px) * 0.75),
+    black var(--edit-scroll-fade-top, 0px),
+    black calc(100% - var(--toolbar-scroll-fade)),
+    transparent
+  );
+  -webkit-mask-image: var(--edit-scroll-mask);
+  mask-image: var(--edit-scroll-mask);
   display: flex;
   min-height: 0;
   flex: 1;
@@ -1506,28 +1532,14 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   overscroll-behavior: contain;
 }
 
-/* 渐隐与滚动裁切共用同一边界，长度只占正文原有的留白。 */
 .settings-tab-bar + .apple-edit-content {
   --edit-scroll-fade-top: var(--toolbar-scroll-fade);
 }
 
-.apple-edit-content:has(~ .apple-edit-toolbar--footer) {
-  --edit-scroll-fade-bottom: var(--toolbar-scroll-fade);
-}
-
-.settings-tab-bar + .apple-edit-content,
-.apple-edit-content:has(~ .apple-edit-toolbar--footer) {
-  --edit-scroll-mask: linear-gradient(
-    to bottom,
-    transparent,
-    rgb(0 0 0 / 0.76) calc(var(--edit-scroll-fade-top, 0px) * 0.45),
-    rgb(0 0 0 / 0.95) calc(var(--edit-scroll-fade-top, 0px) * 0.75),
-    black var(--edit-scroll-fade-top, 0px),
-    black calc(100% - var(--edit-scroll-fade-bottom, 0px)),
-    transparent
-  );
-  -webkit-mask-image: var(--edit-scroll-mask);
-  mask-image: var(--edit-scroll-mask);
+.apple-edit-content:not(:has(~ .apple-edit-toolbar--footer)) {
+  margin-bottom: 0.75rem;
+  padding-bottom: 0.75rem;
+  scroll-padding-bottom: var(--toolbar-scroll-fade);
 }
 
 /* 留白归吸顶栏，滚动开始时操作栏即保持原位。 */
@@ -1536,7 +1548,7 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
 }
 
 /* 代码编辑页底部仅保留少量留白，让横向条贴近保存栏。 */
-.apple-edit-page > .apple-edit-content:has(.apple-editor-shell) {
+.apple-edit-page > .apple-edit-content:has(.apple-editor-shell):has(~ .apple-edit-toolbar--footer) {
   padding-bottom: var(--toolbar-scroll-fade);
 }
 
@@ -1684,7 +1696,7 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
 /* 编辑类页面的统一返回按钮（ProfileEdit / ProfileIconEdit 共用） */
 .apple-page-header {
   display: flex;
-  height: 2rem;
+  height: var(--toolbar-control-height);
   align-items: center;
 }
 
@@ -1715,6 +1727,12 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   white-space: nowrap;
 }
 
+.is-mac .codex-status-control {
+  border-color: var(--panel-border);
+  color: var(--text-primary);
+  background: var(--hover-bg);
+}
+
 .codex-status {
   display: inline-flex;
   align-items: center;
@@ -1731,7 +1749,8 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   color: var(--text-secondary);
 }
 
-.app-process-status.codex-status--stopped .codex-status__signal { color: var(--text-secondary); }
+.app-process-status.codex-status--stopped .codex-status__signal,
+.is-mac .codex-status-control.codex-status--stopped .codex-status__signal { color: var(--text-secondary); }
 
 .codex-status__signal {
   display: grid;
@@ -1790,9 +1809,9 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
 /* Codex 状态右侧的圆形操作区：与状态同属一个胶囊，点击目标保持明确。 */
 .codex-status__action {
   display: grid;
-  width: calc(var(--control-height) - 0.125rem);
-  height: calc(var(--control-height) - 0.125rem);
-  margin: 0.125rem;
+  width: calc(var(--toolbar-control-height) - 0.25rem);
+  height: calc(var(--toolbar-control-height) - 0.25rem);
+  margin: 1px;
   place-items: center;
   border: 0;
   border-radius: 50%;
@@ -1807,8 +1826,8 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
 }
 
 .codex-status__action:focus-visible {
-  outline: 2px solid var(--primary-button-text);
-  outline-offset: 1px;
+  outline: 2px solid currentColor;
+  outline-offset: -1px;
 }
 
 @keyframes codex-status-breathe {
@@ -1835,6 +1854,10 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
 /* 配置卡激活态专用：半透明品牌渐变，可叠加在卡片底色上。 */
 .brand-gradient-surface {
   background-image: linear-gradient(90deg, color-mix(in srgb, var(--brand-gradient-start) var(--brand-gradient-start-mix), transparent) 0%, color-mix(in srgb, var(--brand-gradient-blend) var(--brand-gradient-blend-mix), transparent) 20%, color-mix(in srgb, var(--brand-gradient-middle) var(--brand-gradient-middle-mix), transparent) 40%, color-mix(in srgb, var(--brand-gradient-middle) var(--brand-gradient-fade-mix), transparent) 58%, transparent 100%);
+}
+
+.apple-main-card :is(.panel, .apple-group, .apple-list-row, .plugin-card):not(:where(.profile-list > .apple-group)) {
+  background: none;
 }
 
 .settings-about__actions > .apple-action-button {
@@ -1974,6 +1997,10 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   height: 0.875rem;
 }
 
+.plugin-toolbar > .apple-action-button {
+  height: var(--toolbar-control-height);
+}
+
 .apple-action-button:hover {
   background: var(--secondary-button-hover-bg);
 }
@@ -2051,10 +2078,7 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   box-shadow: none;
 }
 
-/* 分组列表：行与行之间一条发丝线，行本身不带卡片外观（底色/圆角/描边/横向内边距
-   都归容器）。MCP / 插件 / Skill 一级列表与插件市场面板内的列表共用这一套定义，
-   页面只写 className，不各自复制结构。设置页有同源结构（SettingsSections 的
-   apple-group + divide-y），这里是它的固化版本。 */
+/* 分组列表共用行分隔线；需要卡片外框的场景同时使用 apple-group。 */
 .apple-list-card {
   display: flex;
   flex-direction: column;
@@ -2066,7 +2090,6 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   padding: 0 var(--gap-card-inline);
 }
 
-.skills-table tbody td,
 .apple-list-card > * + * {
   border-top: 1px solid var(--panel-divider);
 }
@@ -2082,12 +2105,22 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   padding-inline: 0;
 }
 
-/* 列表行与 Skill 表格单元格共用纵向留白，保持同一行高规则。 */
-.apple-list-card .apple-list-row,
-.skills-table td { padding-block: 1rem; }
+.apple-list-card .apple-list-row { padding-block: 1rem; }
 
-/* MCP 卡片展开体（工具面板/差异详情共用）：去掉 body 顶部内边距，内容紧贴卡片头 */
+.mcp-server-list .apple-list-row {
+  padding: 0.625rem 0.5rem;
+}
+
+.mcp-server-list .plan-badge {
+  padding: 0 0.3125rem;
+  font-weight: 400;
+  line-height: 1.25;
+  color: var(--text-secondary);
+}
+
+/* MCP 工具面板紧贴行头，首次加载完成后再展开正文。 */
 .mcp-tools-disclosure.apple-disclosure--open .apple-disclosure__body { padding-top: 0; }
+.mcp-tools-disclosure > .apple-disclosure__content[data-awaiting-tools] { grid-template-rows: 0fr; opacity: 0; }
 
 /* ===== 插件卡片网格 ===== */
 /* 窄窗口下单列卡片也能收缩到容器宽度。 */
@@ -2226,17 +2259,26 @@ button.plugin-card-name:hover {
   background: var(--hover-bg);
 }
 
-/* Skill 管理表格：表头计数与客户端开关共用列宽，沿用列表的行距、分割线和按钮尺寸。 */
+/* Skill 管理表格：固定客户端开关和删除操作的列宽。 */
 .skills-table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
 .skills-table-client { width: calc(var(--icon-button-size) * 2); }
 .skills-table-action { width: calc(var(--icon-button-size) + 0.5rem); }
-.skills-table th { padding: 0.75rem 0.25rem; }
-.skills-table td { padding-inline: 0.25rem; }
-.skills-table th, .skills-table td { text-align: center; }
-.skills-table th:first-child, .skills-table td:first-child { text-align: left; }
+.skills-table tbody tr > * {
+  padding: var(--gap-actions) 0.25rem;
+  text-align: center;
+  transition: background-color var(--motion-fast) ease-out;
+}
+.skills-table tbody tr:is(:hover, :focus-within) > * {
+  background-color: color-mix(in srgb, var(--hover-bg) 75%, transparent);
+}
+.skills-table tbody th {
+  border-radius: var(--radius-control) 0 0 var(--radius-control);
+  font-weight: inherit;
+  padding-inline-start: 0.5rem;
+  text-align: left;
+}
+.skills-table tbody td:last-child { border-radius: 0 var(--radius-control) var(--radius-control) 0; }
 .skills-table .apple-icon-button { margin-inline: auto; }
-/* 名称按钮使用块布局，去掉行内基线空隙，避免额外撑高表格行。 */
-.skills-table td:first-child > button { display: block; }
 
 /* MCP 差异页：行级 diff 的代码区域容器——背景/描边对齐编辑页输入框（.app-input），把变更代码块与卡片头部区分开 */
 .mcp-diff-block {
@@ -2652,6 +2694,7 @@ button:focus-visible {
 }
 
 .app-dialog-actions {
+  --toolbar-control-height: 2rem;
   display: flex;
   justify-content: flex-end;
   gap: var(--gap-actions);
@@ -2659,7 +2702,6 @@ button:focus-visible {
 }
 
 .app-dialog-actions .apple-action-button {
-  height: 2rem;
   border-radius: 0.625rem;
 }
 
@@ -3036,7 +3078,7 @@ button:focus-visible {
   --toast-padding-block: 10px;
   position: fixed;
   /* 与各平台页面顶栏的控件中心对齐。 */
-  top: calc(var(--window-content-top) + var(--toolbar-height) / 2 - var(--toast-line-height) / 2 - var(--toast-padding-block));
+  top: calc(var(--window-content-top) + var(--page-toolbar-height) / 2 - var(--toast-line-height) / 2 - var(--toast-padding-block));
   left: 0;
   right: 0;
   z-index: 6000;

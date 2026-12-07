@@ -77,10 +77,10 @@ it.each(["response", "rejection"])("较早请求的 %s 晚到也不覆盖新授�
   if (late === "response") old.resolve({ ...connected, ok: false, connection_state: "authentication_required" });
   else old.reject(new Error("old failure"));
   await first;
-  expect(renderProbes().probeResults[server.name]).toEqual(connected);
+  expect(renderProbes().probeEntries[server.name]?.result).toEqual(connected);
   // 清空渲染单元模拟切页重挂载，检查共享缓存也未被旧结果覆盖。
   hooks.cells = [];
-  expect(renderProbes().probeResults[server.name]).toEqual(connected);
+  expect(renderProbes().probeEntries[server.name]?.result).toEqual(connected);
   expect(hooks.success).toHaveBeenCalledOnce();
   expect(hooks.error).not.toHaveBeenCalled();
   expect(hooks.warning).not.toHaveBeenCalled();
@@ -96,7 +96,7 @@ it("旧请求结束不提前清除新请求的加载状态，禁用后不写回�
   deleteCachedMcpProbe(server.name, "codex");
   latest.resolve(connected); await second;
   expect(renderProbes().probingNames[server.name]).toBeUndefined();
-  expect(renderProbes().probeResults[server.name]).toBeUndefined();
+  expect(renderProbes().probeEntries[server.name]).toBeUndefined();
   expect(hooks.success).not.toHaveBeenCalled();
 });
 
@@ -110,8 +110,43 @@ it("工具列表与连通检测交叠时各自结束加载，旧工具错误不�
   expect(renderProbes().toolsLoading[server.name]).toBe(true);
   tools.reject(new Error("old tool failure")); await first;
   expect(renderProbes().toolsLoading[server.name]).toBeUndefined();
-  expect(renderProbes().probeResults[server.name]).toEqual(connected);
+  expect(renderProbes().probeEntries[server.name]?.result).toEqual(connected);
   expect(hooks.error).not.toHaveBeenCalled();
+});
+
+it("首次展开遇到进页刷新时保留展开状态，静默检测不抢占工具请求", async () => {
+  const pending = deferred();
+  const request = vi.spyOn(api, "probeMcpServer").mockReturnValue(pending.promise);
+  const probes = renderProbes();
+  const fetchingTools = probes.probe(server, { includeTools: true });
+
+  probes.applyCache([{ ...server }]);
+  void probes.probe(server, { manual: false });
+  expect(renderProbes().toolsOpen[server.name]).toBe(true);
+  expect(renderProbes().toolsLoading[server.name]).toBe(true);
+  expect(request).toHaveBeenCalledOnce();
+
+  const result = { ...connected, tools: [{ name: "search", title: null, description: "Search", input_schema: {} }] };
+  pending.resolve(result);
+  await fetchingTools;
+  const done = renderProbes();
+  expect(done.probeEntries[server.name]).toMatchObject({ result, toolsLoaded: true });
+  expect(done.toolsLoading[server.name]).toBeUndefined();
+});
+
+it("工具刷新失败时保留已加载清单，并在重进页面后显示失败原因", async () => {
+  const tools = [{ name: "search", title: null, description: "Search", input_schema: {} }];
+  const tools_error = "Tool list timed out";
+  vi.spyOn(api, "probeMcpServer")
+    .mockResolvedValueOnce({ ...connected, tools })
+    .mockResolvedValueOnce({ ...connected, tools_error });
+  const { probe } = renderProbes();
+  await probe(server, { includeTools: true });
+  await probe(server, { includeTools: true });
+
+  hooks.cells = [];
+  expect(renderProbes().probeEntries[server.name]).toMatchObject({ result: { tools, tools_error }, toolsLoaded: true });
+  expect(hooks.error).toHaveBeenCalledWith(`Error: ${tools_error}`);
 });
 
 it.each([0, 3])("激活计数为 %s 时首次进页只检测一次，后续激活再检测", async (epoch) => {

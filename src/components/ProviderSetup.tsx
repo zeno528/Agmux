@@ -15,7 +15,7 @@ export function ProviderEditorViewSwitch({ config, disabled, onChange }: {
 }) {
   const { t } = useTranslation("profiles");
   return <div className="ml-auto shrink-0" onKeyDown={(event) => { if (event.key === "Enter") event.stopPropagation(); }}>
-    <AppSegmentedControl selectedIndex={config ? 1 : 0} label={t("edit.editorView")} className="h-8 w-44">
+    <AppSegmentedControl selectedIndex={config ? 1 : 0} label={t("edit.editorView")} className="h-[var(--toolbar-control-height)] w-44">
       <button type="button" className="flex items-center justify-center gap-1.5 text-sm" aria-pressed={!config} disabled={disabled} onClick={() => onChange(false)}><Settings size={14} aria-hidden="true" />{t("edit.formView")}</button>
       <button type="button" className="flex items-center justify-center gap-1.5 text-sm" aria-pressed={config} disabled={disabled} onClick={() => onChange(true)}><CodeXml size={14} aria-hidden="true" />{t("edit.configView")}</button>
     </AppSegmentedControl>

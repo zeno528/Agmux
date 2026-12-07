@@ -142,7 +142,7 @@ export default function McpDiffPage({ target, preview, previewError, configInval
             {configInvalid && target === "codex" && onRebuild ? <button type="button" className="apple-action-button app-button--primary mt-3" disabled={resolving} onClick={onRebuild}>{t("diff.rebuild")}</button> : null}
             {/* 报错原文是唯一能定位到行的信息，默认摊开——这页就是为它存在的 */}
             <div className="field-label mt-3">{t("diff.rawError")}</div>
-            <pre className="mono meta-xs muted m-0 mt-1.5 whitespace-pre-wrap break-all rounded-[var(--radius-control)] border border-[var(--panel-border)] bg-(--profile-chip-bg) px-2.5 py-2">{previewError}</pre>
+            <pre className="mono meta-xs muted m-0 mt-1.5 whitespace-pre-wrap break-all rounded-[var(--radius-control)] border border-[var(--panel-border)] px-2.5 py-2">{previewError}</pre>
           </div>
         ) : entries.length ? (
           <div className="space-y-2">

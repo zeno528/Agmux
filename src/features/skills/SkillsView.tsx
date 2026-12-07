@@ -1,4 +1,4 @@
-import { ChevronLeft, BookOpenText, FolderOpen, PackagePlus, PackageSearch, Trash2 } from "lucide-react";
+import { ChevronLeft, BookOpenText, FolderOpen, Package, PackagePlus, PackageSearch, Trash2 } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -128,24 +128,54 @@ export default function SkillsView({ activationEpoch, popEpoch }: { activationEp
   const enabledCount = skills.filter((skill) => skill.enabled).length;
   const claudeEnabledCount = skills.filter((skill) => skill.claude_enabled).length;
   const visibleSkills = skills.filter((skill) => matchesQuery(skill, query));
-  return <><section className="apple-scroll-page mx-auto w-full max-w-none"><header className="apple-page-bar flex-wrap justify-between gap-4"><ManagementPageTitle icon={<span className="settings-icon-tile grid h-9 w-9 shrink-0 place-items-center rounded-[10px] text-accent"><BookOpenText className="h-[18px] w-[18px]" strokeWidth={2} /></span>} title="Skill" count={loaded ? skills.length : undefined} countLabel={loaded ? t("installedCount", { count: skills.length }) : undefined} /><div className="flex items-center gap-2"><AppSearchInput value={query} onChange={setQuery} placeholder={t("searchPlaceholder")} /><button type="button" className="apple-action-button app-button--primary relative" aria-label={availableCount ? t("importSkillAria", { count: availableCount }) : t("importSkill")} title={availableCount ? t("importSkillTitle", { count: availableCount }) : undefined} onClick={() => void openImport()}><PackagePlus className="h-4 w-4" />{t("importSkill")}{availableCount ? <span className="apple-count-badge" aria-hidden="true">{availableCount > 9 ? "9+" : availableCount}</span> : null}</button></div></header><div className="apple-edit-content">{loadError ? <p className="muted mt-4 text-sm">{loadError}</p> : null}{!skills.length ? <EmptyStateCard loading={!loaded} icon={<BookOpenText className="h-5 w-5" strokeWidth={1.8} />}><p className="muted">{t("empty")}</p><button type="button" className="apple-inline-btn" onClick={() => void openImport()}>{t("importFromLocal")}</button></EmptyStateCard> : null}{skills.length ? <div className="apple-group apple-list-card">
-    <table className="skills-table" aria-label={t("installedCount", { count: skills.length })}>
-      <colgroup><col /><col className="skills-table-client" /><col className="skills-table-client" /><col className="skills-table-action" /></colgroup>
-      <thead>
-        <tr>
-          <th scope="col" className="field-label">{t("nameColumn")}</th>
-          <th scope="col" className="field-label" aria-label={t("claudeEnabledCount", { count: claudeEnabledCount })}>
-            <span className="plan-badge gap-1.5"><SkillTargetLogo target="claude" variant="title" /><span>{claudeEnabledCount}</span></span>
-          </th>
-          <th scope="col" className="field-label" aria-label={t("codexEnabledCount", { count: enabledCount })}>
-            <span className="plan-badge gap-1.5"><SkillTargetLogo target="codex" variant="title" /><span>{enabledCount}</span></span>
-          </th>
-          <th scope="col" className="field-label"><span className="sr-only">{t("delete")}</span></th>
-        </tr>
-      </thead>
-      <tbody>{visibleSkills.map((skill) => <SkillRow key={skill.name} skill={skill} busy={busy !== null} onRun={run} onPreview={openPreview} />)}</tbody>
-    </table>
-  </div> : null}</div></section><AppDialog open={previewName !== null} onOpenChange={(open) => { if (!open) setPreviewName(null); }} title={previewName ?? "Skill"} className="app-dialog-content--wide" footer={<button type="button" className="apple-action-button app-button--primary" onClick={() => setPreviewName(null)}>{t("done")}</button>}><Suspense fallback={<div className="flex h-[var(--dialog-preview-height)] flex-col items-center justify-center gap-2"><LoadingSpinner size="md" /><span className="muted meta-xs">{t("loadingPreview")}</span></div>}><div className="skill-markdown-preview h-[var(--dialog-preview-height)] overflow-auto">{previewContent ? <MarkdownPreview>{previewContent}</MarkdownPreview> : <div className="flex h-full flex-col items-center justify-center gap-2"><LoadingSpinner size="md" /><span className="muted meta-xs">{t("loading")}</span></div>}</div></Suspense></AppDialog></>;
+  const claudeCountLabel = t("claudeEnabledCount", { count: claudeEnabledCount });
+  const codexCountLabel = t("codexEnabledCount", { count: enabledCount });
+  return <><section className="apple-scroll-page mx-auto w-full max-w-none">
+    <header className="apple-page-bar flex-wrap justify-between gap-4">
+      <div className="flex min-w-0 items-center gap-3">
+        <ManagementPageTitle
+          icon={<span className="settings-icon-tile grid h-9 w-9 shrink-0 place-items-center rounded-[10px] text-accent"><BookOpenText className="h-[18px] w-[18px]" strokeWidth={2} /></span>}
+          title="Skill" count={loaded ? skills.length : undefined} countLabel={loaded ? t("installedCount", { count: skills.length }) : undefined}
+        />
+        {skills.length > 0 && <div className="flex shrink-0 items-center gap-2">
+          <span className="plan-badge gap-1.5" role="img" aria-label={claudeCountLabel} title={claudeCountLabel}>
+            <SkillTargetLogo target="claude" variant="title" />{claudeEnabledCount}
+          </span>
+          <span className="plan-badge gap-1.5" role="img" aria-label={codexCountLabel} title={codexCountLabel}>
+            <SkillTargetLogo target="codex" variant="title" />{enabledCount}
+          </span>
+        </div>}
+      </div>
+      <div className="flex items-center gap-2">
+        <AppSearchInput value={query} onChange={setQuery} placeholder={t("searchPlaceholder")} />
+        <button type="button" className="apple-action-button app-button--primary relative" aria-label={availableCount ? t("importSkillAria", { count: availableCount }) : t("importSkill")} title={availableCount ? t("importSkillTitle", { count: availableCount }) : undefined} onClick={() => void openImport()}>
+          <PackagePlus className="h-4 w-4" />{t("importSkill")}{availableCount ? <span className="apple-count-badge" aria-hidden="true">{availableCount > 9 ? "9+" : availableCount}</span> : null}
+        </button>
+      </div>
+    </header>
+    <div className="apple-edit-content">
+      {loadError && <p className="muted mt-4 text-sm">{loadError}</p>}
+      {skills.length ? (
+        <table className="skills-table" aria-label={t("installedCount", { count: skills.length })}>
+          <colgroup><col /><col className="skills-table-client" /><col className="skills-table-client" /><col className="skills-table-action" /></colgroup>
+          <thead className="sr-only">
+            <tr>
+              <th scope="col">{t("nameColumn")}</th>
+              <th scope="col">Claude</th>
+              <th scope="col">Codex</th>
+              <th scope="col">{t("delete")}</th>
+            </tr>
+          </thead>
+          <tbody>{visibleSkills.map((skill) => <SkillRow key={skill.name} skill={skill} busy={busy !== null} onRun={run} onPreview={openPreview} />)}</tbody>
+        </table>
+      ) : (
+        <EmptyStateCard loading={!loaded} icon={<BookOpenText className="h-5 w-5" strokeWidth={1.8} />}>
+          <p className="muted">{t("empty")}</p>
+          <button type="button" className="apple-inline-btn" onClick={() => void openImport()}>{t("importFromLocal")}</button>
+        </EmptyStateCard>
+      )}
+    </div>
+  </section><AppDialog open={previewName !== null} onOpenChange={(open) => { if (!open) setPreviewName(null); }} title={previewName ?? "Skill"} className="app-dialog-content--wide" footer={<button type="button" className="apple-action-button app-button--primary" onClick={() => setPreviewName(null)}>{t("done")}</button>}><Suspense fallback={<div className="flex h-[var(--dialog-preview-height)] flex-col items-center justify-center gap-2"><LoadingSpinner size="md" /><span className="muted meta-xs">{t("loadingPreview")}</span></div>}><div className="skill-markdown-preview h-[var(--dialog-preview-height)] overflow-auto">{previewContent ? <MarkdownPreview>{previewContent}</MarkdownPreview> : <div className="flex h-full flex-col items-center justify-center gap-2"><LoadingSpinner size="md" /><span className="muted meta-xs">{t("loading")}</span></div>}</div></Suspense></AppDialog></>;
 }
 
 function ImportPage({ candidates, busy, onBack, onImport, onImportFolder }: { candidates: SkillCandidate[]; busy: string | null; onBack: () => void; onImport: (paths: string[]) => void; onImportFolder: () => void }) {
@@ -217,11 +247,23 @@ function ImportPage({ candidates, busy, onBack, onImport, onImportFolder }: { ca
   );
 }
 
-function SkillRow({ skill, busy, onRun, onPreview }: { skill: SkillSummary; busy: boolean; onRun: (name: string, action: "enable" | "disable" | "delete", tool?: SkillTool) => Promise<void>; onPreview: (name: string) => void }) {
+export function SkillRow({ skill, busy, onRun, onPreview }: { skill: SkillSummary; busy: boolean; onRun: (name: string, action: "enable" | "disable" | "delete", tool?: SkillTool) => Promise<void>; onPreview: (name: string) => void }) {
   const { t } = useTranslation("skills");
   return (
-    <tr>
-      <td><button type="button" className="group w-full min-w-0 cursor-pointer text-left" title={t("previewSkill")} onClick={() => void onPreview(skill.name)}><div className="font-semibold transition-colors group-hover:text-accent">{skill.name}</div>{skill.description ? <div className="muted meta-xs truncate">{skill.description}</div> : null}</button></td>
+    <tr className="cursor-pointer" onClick={(event) => {
+      if (!(event.target as Element).closest("button")) onPreview(skill.name);
+    }}>
+      <th scope="row">
+        <button type="button" className="flex w-full items-center gap-[var(--gap-actions)] text-left" title={t("previewSkill")} onClick={() => void onPreview(skill.name)}>
+          <span className="settings-icon-tile muted grid size-[var(--control-height)] shrink-0 place-items-center rounded-full" aria-hidden="true">
+            <Package size={16} strokeWidth={1.75} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate font-semibold">{skill.name}</span>
+            {skill.description ? <span className="muted meta-xs block truncate">{skill.description}</span> : null}
+          </span>
+        </button>
+      </th>
       <td><button type="button" role="switch" className={`apple-icon-button ${skill.claude_enabled ? "app-button--primary" : "hover:bg-transparent"}`} aria-label={skill.claude_enabled ? t("toggleClaudeRemoveAria", { name: skill.name }) : t("toggleClaudeAddAria", { name: skill.name })} aria-checked={skill.claude_enabled} disabled={busy} onClick={() => void onRun(skill.name, skill.claude_enabled ? "disable" : "enable", "claude")}><SkillTargetLogo target="claude" active={skill.claude_enabled} /></button></td>
       <td><button type="button" role="switch" className={`apple-icon-button ${skill.enabled ? "app-button--primary" : "hover:bg-transparent"}`} aria-label={skill.enabled ? t("toggleRemoveAria", { name: skill.name }) : t("toggleAddAria", { name: skill.name })} aria-checked={skill.enabled} disabled={busy} onClick={() => void onRun(skill.name, skill.enabled ? "disable" : "enable")}><SkillTargetLogo target="codex" active={skill.enabled} /></button></td>
       <td><button type="button" className="apple-icon-button text-[var(--danger)]/70 hover:bg-(--danger)/10 hover:text-[var(--danger)]" title={t("delete")} aria-label={t("deleteAria", { name: skill.name })} disabled={busy} onClick={() => void onRun(skill.name, "delete")}><Trash2 className="h-4 w-4" /></button></td>

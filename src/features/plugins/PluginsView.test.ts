@@ -133,21 +133,12 @@ it("切换插件引擎时保留滑块并重置正文滚动", async () => {
   expect(panels[1][0].key).toBe(panels[0][0].key);
 });
 
-// 一级列表（MCP / Skill）共用一套行卡定义。页面各自复制结构、
-// 或各起一个行类，都算破坏这条契约——定义只住在 style.css 里一份。
-// 插件页已改为看板卡片网格（.plugin-board），不在这条契约里。
-describe("一级列表共用定义", () => {
+describe("管理页共用定义", () => {
   const styles = readFileSync(new URL("../../style.css", import.meta.url), "utf8");
   const pages = [
     readFileSync(new URL("../mcp/McpView.tsx", import.meta.url), "utf8"),
     readFileSync(new URL("../skills/SkillsView.tsx", import.meta.url), "utf8"),
   ];
-
-  it("各页面都只写同一个 class 名，不各自造行类", () => {
-    for (const page of pages) expect(page).toContain('className="apple-group apple-list-card"');
-    expect(styles).not.toContain("plugin-list-row");
-    expect(styles).not.toContain("skill-list-row");
-  });
 
   it("插件、MCP、Skill 一级页头复用统一标题计数组件", () => {
     for (const page of [...pages, source, claudeSource]) expect(page).toContain("ManagementPageTitle");

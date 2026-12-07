@@ -262,7 +262,7 @@ function AccountCard({ source, accountId, login, plan, expiresAt, cachedBalance,
         /> : null}
       </div>
     ) : error ? (
-      <div role="alert" className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-[var(--panel-border)] bg-(--profile-chip-bg) px-3 py-2.5">
+      <div role="alert" className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-[var(--panel-border)] px-3 py-2.5">
         <div className="flex min-w-0 items-start gap-2">
           {/* 感叹号撑满文本块两行高度：拉伸自适应行高，宽度按 1:1 viewBox 跟随 */}
           <CircleAlert className={`h-auto w-auto self-stretch shrink-0 ${loginExpired ? "text-[var(--warning)]" : "text-[var(--danger)]"}`} strokeWidth={2} />
@@ -301,7 +301,7 @@ function ResetCredits({ availableCount, credits }: { availableCount: number; cre
       {credits.map((credit) => {
         const days = daysRemaining(credit.expires_at);
         return (
-          <div key={credit.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-xl border border-(--panel-border) bg-(--main-surface-bg) px-3 py-2.5">
+          <div key={credit.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-xl border border-(--panel-border) px-3 py-2.5">
             <div className="min-w-0 text-xs">{resetTitle(credit.reset_type)}</div>
             <div className="whitespace-nowrap text-xs">
               {t("account.resetCreditExpiry", { time: formatExpiry(credit.expires_at) })}

@@ -6,7 +6,7 @@ export function DiagnosticsChip({ diagnostics, onFocusFirst }: { diagnostics: Ed
   const { t } = useTranslation("profiles");
   if (diagnostics.count <= 0) return null;
   return (
-    <button type="button" className="mr-auto flex min-w-0 items-center gap-1.5 rounded-lg border border-[var(--danger)]/20 bg-(--danger)/10 px-2.5 py-1 text-xs chip-danger" aria-live="polite" onClick={onFocusFirst}>
+    <button type="button" className="mr-auto flex h-[var(--toolbar-control-height)] min-w-0 items-center gap-1.5 rounded-lg border border-[var(--danger)]/20 bg-(--danger)/10 px-2.5 py-1 text-xs chip-danger" aria-live="polite" onClick={onFocusFirst}>
       <span className="h-1.5 w-1.5 rounded-full bg-(--danger)" />
       {t("edit.diagnosticsErrors", { count: diagnostics.count })}
       {diagnostics.firstLine !== null ? t("edit.diagnosticsLine", { line: diagnostics.firstLine }) : ""}
