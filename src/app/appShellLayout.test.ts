@@ -68,7 +68,7 @@ describe("AppShell 布局", () => {
     const popEffects: [string, string][] = [
       ["features/codex/CodexProfilesView", "if (!popEpoch) return;\n    setEditingProfile(null);\n    setEditDetail(null);\n    setCreatingProfile(false);\n  }, [popEpoch]);"],
       ["features/claude/ClaudeProfilesView", "if (!popEpoch) return;\n    setEditingProfile(null);\n    setEditDetail(null);\n    setCreatingProfile(false);\n  }, [popEpoch]);"],
-      ["features/mcp/McpView", "if (!popEpoch) return;\n    setEditingServer(null);\n    setCreatingServer(false);\n    setDiffOpen(false);\n  }, [popEpoch]);"],
+      ["features/mcp/McpView", "if (!popEpoch) return;\n    closeEdit();\n    setDiffOpen(false);\n  }, [popEpoch]);"],
       ["features/plugins/CodexPluginsView", "if (!popEpoch) return;\n    setSelectedPlugin(null);\n    setShowSources(false);\n  }, [popEpoch]);"],
       ["features/skills/SkillsView", "if (!popEpoch) return;\n    setImporting(false);\n  }, [popEpoch]);"],
     ];

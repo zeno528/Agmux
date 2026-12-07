@@ -1,8 +1,9 @@
+import { Children, isValidElement, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../../api";
-import { deleteCachedMcpProbe, loadMcpServers, setMcpServersCache } from "../../app/managementDataCache";
+import { deleteCachedMcpProbe, loadMcpServers, setClaudeMcpServersCache, setMcpServersCache } from "../../app/managementDataCache";
 import type { McpProbeResult, McpServerSpec } from "../../types";
-import { McpClientView, useMcpProbes } from "./McpView";
+import { McpClientView, McpServerRow, useMcpProbes } from "./McpView";
 
 // 与 CliManagement 的交互测试相同：保留 hook 单元，显式推进渲染和 effect。
 const hooks = vi.hoisted(() => ({
@@ -11,6 +12,7 @@ const hooks = vi.hoisted(() => ({
 }));
 vi.mock("react", async (original) => ({
   ...await original<typeof import("react")>(),
+  useId: () => "mcp-details",
   useEffect: (effect: () => void, deps: unknown[]) => {
     const index = hooks.index++;
     const previous = hooks.cells[index] as unknown[] | undefined;
@@ -31,6 +33,7 @@ vi.mock("react", async (original) => ({
     }];
   },
 }));
+vi.mock("react-dom", async (original) => ({ ...await original<typeof import("react-dom")>(), createPortal: (node: ReactNode) => node }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock("../../app/Feedback", () => ({ useFeedback: () => hooks }));
 vi.mock("../../app/managementDataCache", async (original) => ({
@@ -48,10 +51,10 @@ const connected: McpProbeResult = {
   status: null, protocol_version: null, server_info: null, tools: [],
   tools_truncated: false, error: null, tools_error: null,
 };
-function deferred() {
-  let resolve!: (result: McpProbeResult) => void;
+function deferred<T = McpProbeResult>() {
+  let resolve!: (result: T) => void;
   let reject!: (error: Error) => void;
-  const promise = new Promise<McpProbeResult>((done, fail) => { resolve = done; reject = fail; });
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
   return { promise, resolve, reject };
 }
 function renderProbes() {
@@ -65,7 +68,49 @@ beforeEach(() => {
   setMcpServersCache([server]);
   vi.mocked(loadMcpServers).mockResolvedValue([server]);
 });
-afterEach(() => { vi.restoreAllMocks(); deleteCachedMcpProbe(server.name, "codex"); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); deleteCachedMcpProbe(server.name, "codex"); });
+
+function findAction(nodes: ReactNode, attribute: "aria-haspopup" | "role", value: string): (() => void) | undefined {
+  for (const node of Children.toArray(nodes)) {
+    if (!isValidElement<{ children?: ReactNode; onClick?: () => void; "aria-haspopup"?: string; role?: string }>(node)) continue;
+    if (node.type === "button" && node.props[attribute] === value) return node.props.onClick;
+    const action = findAction(node.props.children, attribute, value);
+    if (action) return action;
+  }
+}
+
+it.each([
+  ["codex", "codexGetMcpServerToml", '[mcp_servers.probe-fixture]\nurl = "https://example.test/mcp"'],
+  ["claude", "claudeGetMcpServerJson", '{"type":"http","url":"https://example.test/mcp"}'],
+] as const)("%s 点击编辑即进页，真实源码异步填入", async (target, getSource, source) => {
+  vi.stubGlobal("document", { body: {} });
+  setClaudeMcpServersCache([server]);
+  const pending = deferred<string>();
+  const request = vi.spyOn(api, getSource).mockReturnValueOnce(pending.promise);
+  const render = () => {
+    hooks.index = 0;
+    return McpClientView({ target, activationEpoch: 0, popEpoch: 0, onHeaderChange: () => undefined });
+  };
+  const list = Children.toArray(render().props.children).find((node) => isValidElement(node) && node.type === "ul");
+  if (!isValidElement<{ children: unknown }>(list)) throw new Error("Expected MCP list");
+  const [row] = Children.toArray(list.props.children as React.ReactNode);
+  if (!isValidElement<Parameters<typeof McpServerRow>[0]>(row) || row.type !== McpServerRow) throw new Error("Expected MCP row");
+  const rowStart = hooks.index;
+  const renderRow = () => { hooks.index = rowStart; return McpServerRow(row.props); };
+  findAction(renderRow(), "aria-haspopup", "menu")!();
+  findAction(renderRow(), "role", "menuitem")!();
+  const opening = render();
+  expect(opening.type).not.toBe("div");
+  expect(opening.props).toMatchObject({ server, initialSource: undefined });
+  expect(request).toHaveBeenCalledWith(server.name);
+
+  pending.resolve(source);
+  await vi.waitFor(() => {
+    const ready = render();
+    expect(ready.type).toBe(opening.type);
+    expect(ready.props).toMatchObject({ server, initialSource: source });
+  });
+});
 
 it.each(["response", "rejection"])("较早请求的 %s 晚到也不覆盖新授权、不弹旧错误", async (late) => {
   const old = deferred(), latest = deferred();

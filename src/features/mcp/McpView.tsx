@@ -371,7 +371,8 @@ export function McpClientView({ target, activationEpoch, popEpoch, onHeaderChang
   const [servers, setServers] = useState<McpServerSpec[]>(() => cachedServers ?? []);
   const [loaded, setLoaded] = useState(cachedServers !== null);
   const [loadError, setLoadError] = useState("");
-  const [editingServer, setEditingServer] = useState<McpServerSpec | null>(null);
+  const [editingServer, setEditingServer] = useState<{ server: McpServerSpec; source?: string | null } | null>(null);
+  const editRequest = useRef<symbol | null>(null);
   const [creatingServer, setCreatingServer] = useState(false);
   const { probingNames, probeEntries, toolsOpen, toolsLoading, probe, toggleTools, toggleEnabled, applyCache } = useMcpProbes(target, servers);
   const optimisticToggle = optimisticToggleEnabled(setServers, target === "codex" ? setMcpServersCache : setClaudeMcpServersCache);
@@ -382,11 +383,16 @@ export function McpClientView({ target, activationEpoch, popEpoch, onHeaderChang
   const [resolving, setResolving] = useState(false);
   const previewInFlight = useRef(false);
 
+  const closeEdit = () => {
+    editRequest.current = null;
+    setEditingServer(null);
+    setCreatingServer(false);
+  };
+
   // 侧栏重复点击本视图 = 弹回一级；只清子页状态，不刷新（保存流程自带刷新，弹回不产生数据变化）。
   useEffect(() => {
     if (!popEpoch) return;
-    setEditingServer(null);
-    setCreatingServer(false);
+    closeEdit();
     setDiffOpen(false);
   }, [popEpoch]);
 
@@ -526,6 +532,21 @@ export function McpClientView({ target, activationEpoch, popEpoch, onHeaderChang
     finally { setResolving(false); }
   };
 
+  const openEdit = async (server: McpServerSpec) => {
+    const request = Symbol();
+    editRequest.current = request;
+    setEditingServer({ server });
+    try {
+      const source = target === "claude" ? await api.claudeGetMcpServerJson(server.name)
+        : (await api.codexGetMcpServerToml(server.name)) ?? await api.patchMcpFragment(`[mcp_servers.${server.name}]\n`, server);
+      if (editRequest.current === request) setEditingServer({ server, source });
+    } catch (error) {
+      if (editRequest.current !== request) return;
+      setEditingServer(null);
+      feedback.error(String(error));
+    }
+  };
+
   const orderedServers = [...servers].sort(compareMcpServers);
   const editing = diffOpen || Boolean(editingServer) || creatingServer;
   useLayoutEffect(() => {
@@ -553,19 +574,20 @@ export function McpClientView({ target, activationEpoch, popEpoch, onHeaderChang
   if (editingServer || creatingServer) {
     if (target === "claude") return (
       <ClaudeMcpEdit
-        server={editingServer}
+        server={editingServer?.server ?? null}
+        initialSource={editingServer ? editingServer.source : null}
         create={creatingServer}
-        onBack={() => { setEditingServer(null); setCreatingServer(false); }}
-        onSaved={(name) => { setEditingServer(null); setCreatingServer(false); void refresh(true, [name]); }}
+        onBack={closeEdit}
+        onSaved={(name) => { closeEdit(); void refresh(true, [name]); }}
       />
     );
     return (
       <McpEdit
-        server={editingServer}
+        server={editingServer?.server ?? null}
+        initialSource={editingServer ? editingServer.source ?? undefined : ""}
         create={creatingServer}
         onBack={(savedServer) => {
-          setEditingServer(null);
-          setCreatingServer(false);
+          closeEdit();
           void (async () => {
             // 保存后必须单独验一次这台的连通性——保存的最终结论就是"它还能不能用"。
             // 只探这一台：其余几台的配置一个字没动，没有理由重连。
@@ -602,7 +624,7 @@ export function McpClientView({ target, activationEpoch, popEpoch, onHeaderChang
               detailsVisible={Boolean(toolsOpen[server.name])}
               toolsBusy={Boolean(toolsLoading[server.name])}
               toolsLoaded={Boolean(probeEntries[server.name]?.toolsLoaded)}
-              onEdit={setEditingServer}
+              onEdit={(server) => void openEdit(server)}
               onDelete={(target) => void removeServer(target)}
               onProbe={(target) => void probe(target)}
               onToggleTools={(target) => void toggleTools(target)}

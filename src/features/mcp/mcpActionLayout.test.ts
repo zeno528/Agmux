@@ -213,7 +213,7 @@ describe("MCP 操作入口", () => {
     for (const source of [editSource, claudeEditSource]) expect(source).toContain("<McpConnectionForm");
     expect(claudeEditSource).toContain("patchClaudeMcpForm(jsonText, next, field)");
     expect(claudeEditSource).toContain("onChange={editJson}");
-    expect(claudeEditSource).toContain("disabled={!initialized || !formValid || saving}");
+    expect(claudeEditSource).toContain("disabled={!formValid || saving}");
     expect(claudeEditSource).toContain("api.claudeSaveMcpServer(server?.name ?? null, trimmedName, jsonText)");
     expect(claudeEditSource).toContain("min={1000} step={1000}");
     expect(claudeEditSource).not.toContain("startupTimeout");

@@ -1,5 +1,5 @@
 import { ChevronLeft, CodeXml, Save } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../../api";
 import { useFeedback } from "../../app/Feedback";
@@ -13,20 +13,28 @@ import { patchClaudeMcpForm, readClaudeMcpForm, type ClaudeMcpForm } from "./mcp
 
 interface ClaudeMcpEditProps {
   server: McpServerSpec | null;
+  initialSource: string | null | undefined;
   create?: boolean;
   onBack: () => void;
   onSaved: (name: string) => void;
 }
 
-export default function ClaudeMcpEdit({ server, create = false, onBack, onSaved }: ClaudeMcpEditProps) {
+const EMPTY_JSON = "{\n  \"type\": \"stdio\",\n  \"command\": \"\"\n}";
+
+export default function ClaudeMcpEdit({ server, initialSource, create = false, onBack, onSaved }: ClaudeMcpEditProps) {
   const feedback = useFeedback();
   const { t } = useTranslation("mcp");
   const [name, setName] = useState(server?.name ?? "");
-  const [jsonText, setJsonText] = useState("{\n  \"type\": \"stdio\",\n  \"command\": \"\"\n}");
-  const [initialJson, setInitialJson] = useState(jsonText);
-  const [form, setForm] = useState(() => readClaudeMcpForm(jsonText));
-  const [formValid, setFormValid] = useState(true);
-  const [initialized, setInitialized] = useState(create);
+  const loading = initialSource === undefined;
+  const initialJson = initialSource || EMPTY_JSON;
+  const initialForm = useMemo(() => {
+    try { return { form: readClaudeMcpForm(initialJson), formValid: true }; }
+    catch { return { form: readClaudeMcpForm(EMPTY_JSON), formValid: false }; }
+  }, [initialJson]);
+  const [editedJson, setJsonText] = useState<string>();
+  const jsonText = editedJson ?? initialJson;
+  const [formState, setFormState] = useState<typeof initialForm>();
+  const { form, formValid } = formState ?? initialForm;
   const [saving, setSaving] = useState(false);
   const [formatting, setFormatting] = useState(false);
   const [diagnostics, setDiagnostics] = useState<EditorDiagnosticSummary>({ count: 0, firstLine: null });
@@ -35,30 +43,18 @@ export default function ClaudeMcpEdit({ server, create = false, onBack, onSaved 
   const editJson = (text: string) => {
     setJsonText(text);
     try {
-      setForm(readClaudeMcpForm(text));
-      setFormValid(true);
+      setFormState({ form: readClaudeMcpForm(text), formValid: true });
     } catch {
-      setFormValid(false);
+      setFormState({ form, formValid: false });
     }
   };
 
   const editField = <K extends keyof ClaudeMcpForm>(field: K, value: ClaudeMcpForm[K]) => {
-    if (!initialized || !formValid) return;
+    if (!formValid) return;
     const next = { ...form, [field]: value };
     setJsonText(patchClaudeMcpForm(jsonText, next, field));
-    setForm(next);
+    setFormState({ form: next, formValid: true });
   };
-
-  useEffect(() => {
-    if (create || !server) return;
-    let cancelled = false;
-    void api.claudeGetMcpServerJson(server.name).then((value) => {
-      if (cancelled) return;
-      if (value) { setInitialJson(value); editJson(value); }
-      setInitialized(true);
-    }).catch((error) => feedback.error(String(error)));
-    return () => { cancelled = true; };
-  }, [create, feedback, server]);
 
   const formatJson = () => {
     if (formatting || saving) return;
@@ -74,7 +70,7 @@ export default function ClaudeMcpEdit({ server, create = false, onBack, onSaved 
   };
 
   const save = async () => {
-    if (saving || !initialized) return;
+    if (loading || saving) return;
     const trimmedName = name.trim();
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(trimmedName)) {
       feedback.error(t("feedback.invalidName"));
@@ -113,6 +109,7 @@ export default function ClaudeMcpEdit({ server, create = false, onBack, onSaved 
 
   return (
     <section className="apple-edit-page mx-auto flex w-full max-w-none flex-col" onKeyDown={(event) => {
+      if (loading) return;
       if (event.key === "Enter" && !event.nativeEvent.isComposing && !(event.target instanceof Element && event.target.closest("textarea, .apple-editor-shell"))) {
         event.preventDefault();
         void save();
@@ -125,8 +122,8 @@ export default function ClaudeMcpEdit({ server, create = false, onBack, onSaved 
           <span className="apple-title">{create ? t("edit.createTitle") : t("edit.editTitle", { name })}</span>
         </button>
       </div>
-      <div className="apple-edit-content">
-        <div className="apple-edit-surface">
+      <div className="apple-edit-content" aria-busy={loading || undefined}>
+        {!loading && <div className="apple-edit-surface">
           <McpConnectionForm
             nameReadOnly={!create}
             name={name} setName={setName} transport={form.transport} setTransport={(value) => editField("transport", value)}
@@ -135,7 +132,7 @@ export default function ClaudeMcpEdit({ server, create = false, onBack, onSaved 
             url={form.url} setUrl={(value) => editField("url", value)}
             envPairs={form.envPairs} setEnvPairs={(value) => editField("envPairs", value)}
             headerPairs={form.headerPairs} setHeaderPairs={(value) => editField("headerPairs", value)}
-            disabled={!initialized || !formValid || saving}
+            disabled={!formValid || saving}
             extraTransports={[
               { label: t("edit.transportSse"), value: "sse" },
               ...(!["stdio", "http", "sse"].includes(form.transport) ? [{ label: form.transport, value: form.transport }] : []),
@@ -147,20 +144,20 @@ export default function ClaudeMcpEdit({ server, create = false, onBack, onSaved 
           />
           <div className="apple-panel-section">
             <div className="mb-1.5 flex min-h-8 items-center justify-between gap-2">
-              <McpSourceLabel label={t("edit.jsonSource")} value={jsonText} initialValue={initialJson} initialized={initialized} />
-              <button type="button" className="editor-ghost editor-ghost--format shrink-0" disabled={formatting || saving || !initialized} onClick={formatJson}>
+              <McpSourceLabel label={t("edit.jsonSource")} value={jsonText} initialValue={initialJson} />
+              <button type="button" className="editor-ghost editor-ghost--format shrink-0" disabled={formatting || saving} onClick={formatJson}>
                 <CodeXml className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
                 <span className="whitespace-nowrap font-medium">{t("edit.format")}</span>
               </button>
             </div>
-            <ConfigTextEditor ref={editorRef} value={jsonText} language="json" minLines={12} readOnly={!initialized} placeholder={t("edit.jsonPlaceholder")} onChange={editJson} onDiagnostics={setDiagnostics} />
+            <ConfigTextEditor ref={editorRef} value={jsonText} language="json" minLines={12} placeholder={t("edit.jsonPlaceholder")} onChange={editJson} onDiagnostics={setDiagnostics} />
           </div>
-        </div>
+        </div>}
       </div>
       <div className="apple-edit-toolbar apple-edit-toolbar--footer">
         <DiagnosticsChip diagnostics={diagnostics} onFocusFirst={() => editorRef.current?.focusFirstDiagnostic()} />
         <button type="button" className="apple-action-button" onClick={onBack}>{t("edit.cancel")}</button>
-        <button type="button" className="apple-action-button app-button--primary" disabled={saving || !initialized} onClick={() => void save()}><Save className="h-4 w-4" strokeWidth={2} />{saving ? t("edit.saving") : t("edit.save")}</button>
+        <button type="button" className="apple-action-button app-button--primary" disabled={loading || saving} onClick={() => void save()}><Save className="h-4 w-4" strokeWidth={2} />{saving ? t("edit.saving") : t("edit.save")}</button>
       </div>
     </section>
   );

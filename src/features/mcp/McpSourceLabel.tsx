@@ -1,13 +1,12 @@
 import { useTranslation } from "react-i18next";
 
-export function McpSourceLabel({ label, value, initialValue, initialized }: {
+export function McpSourceLabel({ label, value, initialValue }: {
   label: string;
   value: string;
   initialValue: string;
-  initialized: boolean;
 }) {
   const { t } = useTranslation("mcp");
-  const dirty = initialized && value.replace(/\r\n/g, "\n") !== initialValue.replace(/\r\n/g, "\n");
+  const dirty = value.replace(/\r\n/g, "\n") !== initialValue.replace(/\r\n/g, "\n");
   return (
     <div className="field-label flex items-center gap-1.5">
       {label}
