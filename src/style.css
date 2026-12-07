@@ -1259,9 +1259,9 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
    展开时浮标在侧边栏右缘外、收缩时在栏外右侧；两种状态悬停都显示动作提示 */
 .apple-sidebar-brand + .apple-sidebar-flyout,
 .apple-sidebar-collapse + .apple-sidebar-flyout {
-  /* 品牌行高 36px，浮标保持在行垂直中心（基类 top: 50%） */
   /* 与导航按钮浮标保持同一水平起点。 */
   left: calc(100% + 0.6rem - var(--sidebar-nav-margin));
+  top: var(--sidebar-brand-center);
 }
 
 /* 显示态：悬停/聚焦缩放到 1 并换全局进场曲线；移出回落到基础态的出场曲线。 */
@@ -1362,8 +1362,10 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
 
 /* 侧边栏品牌行：容纳 logo+名字与悬停浮标，宽度随侧边栏自适应 */
 .apple-sidebar-brand-row {
+  --sidebar-brand-height: 2.25rem;
+  --sidebar-brand-center: calc(var(--icon-button-size) / 2);
   flex-shrink: 0;
-  padding: 0.25rem 0 0.125rem;
+  padding-bottom: 0.375rem;
   position: relative;
 }
 
@@ -1383,10 +1385,10 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
 /* 品牌按钮（logo+名字）：复用导航按钮的固定图标锚点，收缩时只保留 Logo */
 .apple-sidebar-brand {
   gap: 0.25rem;
-  height: 2.25rem;
+  height: var(--sidebar-brand-height);
   max-width: 100%;
   overflow: hidden;
-  transform: translateY(-0.375rem);
+  transform: translateY(calc(var(--sidebar-brand-center) - var(--sidebar-brand-height) / 2));
   /* logo 放大后按尺寸差减半，保持中心与导航按钮图标共线 */
   padding-left: calc(var(--sidebar-nav-margin) + var(--sidebar-nav-padding) - (var(--brand-logo-size) - var(--sidebar-icon-size)) / 2);
 }
