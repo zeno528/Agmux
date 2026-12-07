@@ -544,7 +544,7 @@ button.plan-badge[aria-pressed="true"] { border-color: var(--accent); }
 
 /* 安装完成时提示对应行。 */
 .apple-list-card .cli-card.cli-card--flash {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--success) 30%, transparent);
+  background: color-mix(in srgb, var(--success) 10%, transparent);
 }
 
 .cli-card__head {
@@ -1505,10 +1505,12 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   --edit-scroll-mask: linear-gradient(
     to bottom,
     transparent,
-    rgb(0 0 0 / 0.76) calc(var(--edit-scroll-fade-top, 0px) * 0.45),
-    rgb(0 0 0 / 0.95) calc(var(--edit-scroll-fade-top, 0px) * 0.75),
-    black var(--edit-scroll-fade-top, 0px),
+    rgb(0 0 0 / 0.76) calc(var(--toolbar-scroll-fade) * 0.45),
+    rgb(0 0 0 / 0.95) calc(var(--toolbar-scroll-fade) * 0.75),
+    black var(--toolbar-scroll-fade),
     black calc(100% - var(--toolbar-scroll-fade)),
+    rgb(0 0 0 / 0.95) calc(100% - var(--toolbar-scroll-fade) * 0.75),
+    rgb(0 0 0 / 0.76) calc(100% - var(--toolbar-scroll-fade) * 0.45),
     transparent
   );
   -webkit-mask-image: var(--edit-scroll-mask);
@@ -1530,18 +1532,14 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   /* 将编辑器的定位图层限制在正文叠层内，避免滚动时代码盖过底部操作栏。 */
   isolation: isolate;
   scrollbar-gutter: stable;
+  scroll-padding-block: var(--toolbar-scroll-fade);
   /* 滚到边界不向 main/窗口传导（滚动链阻断），窗口级滚动条不会被动触发 */
   overscroll-behavior: contain;
-}
-
-.settings-tab-bar + .apple-edit-content {
-  --edit-scroll-fade-top: var(--toolbar-scroll-fade);
 }
 
 .apple-edit-content:not(:has(~ .apple-edit-toolbar--footer)) {
   margin-bottom: 0.75rem;
   padding-bottom: 0.75rem;
-  scroll-padding-bottom: var(--toolbar-scroll-fade);
 }
 
 /* 留白归吸顶栏，滚动开始时操作栏即保持原位。 */
@@ -1858,7 +1856,7 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   background-image: linear-gradient(90deg, color-mix(in srgb, var(--brand-gradient-start) var(--brand-gradient-start-mix), transparent) 0%, color-mix(in srgb, var(--brand-gradient-blend) var(--brand-gradient-blend-mix), transparent) 20%, color-mix(in srgb, var(--brand-gradient-middle) var(--brand-gradient-middle-mix), transparent) 40%, color-mix(in srgb, var(--brand-gradient-middle) var(--brand-gradient-fade-mix), transparent) 58%, transparent 100%);
 }
 
-.apple-main-card :is(.panel, .apple-group, .apple-list-row, .plugin-card):not(:where(.profile-list > .apple-group)) {
+.apple-main-card :is(.panel, .apple-group, .apple-list-row, .plugin-card):not(:where(.profile-list > .apple-group, :is(.settings-page, .accounts-page) *)) {
   background: none;
 }
 
