@@ -46,6 +46,10 @@
   --hover-bg: rgb(0 0 0 / 0.05);
   --active-bg: var(--tile-bg);
   --sidebar-bg: var(--panel-bg);
+  /* 侧栏悬停浮标反色：浅色主题用深色墨卡，深色主题用白卡（见 :root.dark）。 */
+  --flyout-bg: #292b30;
+  --flyout-fg: rgb(255 255 255 / 0.92);
+  --flyout-ring: rgb(255 255 255 / 0.14);
   --selection-bg: rgba(0, 122, 255, 0.12);
   /* 状态徽标文字：比 --success 深一档，浅底上保证对比度；深色主题换亮绿 */
   --success-text: #27c840;
@@ -160,6 +164,9 @@
   --text-secondary: rgba(255, 255, 255, 0.68);
   --hover-bg: rgb(255 255 255 / 0.08);
   --sidebar-bg: var(--panel-bg);
+  --flyout-bg: #ffffff;
+  --flyout-fg: #1a1d1f;
+  --flyout-ring: rgb(0 0 0 / 0.1);
   --selection-bg: rgba(0, 122, 255, 0.16);
   --success-text: #6ee7a0;
   --chip-success: #63e68a;
@@ -1227,25 +1234,25 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   top: 50%;
   /* 高于页面 sticky 标题栏（z-10），悬停浮标不被 main 内容盖住 */
   z-index: 30;
-  border-radius: 8px;
-  background: var(--panel-bg);
-  box-shadow:
-    0 0 0 1px var(--panel-ring),
-    0 6px 20px rgba(0, 0, 0, 0.14);
-  color: var(--text-primary);
+  border-radius: 10px;
+  background: var(--flyout-bg);
+  box-shadow: 0 0 0 1px var(--flyout-ring), 0 6px 20px rgb(0 0 0 / 0.2);
+  color: var(--flyout-fg);
   font-weight: 400;
-  opacity: 0;
   padding: 0.4rem 0.6rem;
   pointer-events: none;
-  transform: translate(-4px, -50%);
-  transition: opacity 140ms ease-out, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
   white-space: nowrap;
+  /* 复用全局浮层动效：原点固定左缘中点（贴侧边栏一侧），向右胀开、朝侧边栏收拢；
+     垂直居中走 translate 属性，不占 transform。基础态声明出场过渡，显示态只换进场曲线。 */
+  opacity: 0;
+  transform: scale(0.8);
+  transform-origin: 0 50%;
+  translate: 0 -50%;
+  transition: opacity var(--motion-popover) var(--motion-popover-out), transform var(--motion-popover) var(--motion-popover-out);
 }
 
-.apple-sidebar--collapsed .apple-sidebar-nav-button:hover .apple-sidebar-flyout,
-.apple-sidebar--collapsed .apple-sidebar-nav-button:focus-visible .apple-sidebar-flyout {
-  opacity: 1;
-  transform: translate(0, -50%);
+@media (prefers-reduced-motion: reduce) {
+  .apple-sidebar-flyout { transition: none; }
 }
 
 /* 侧边栏品牌和收起按钮浮标：锚定品牌行（宽度随侧边栏自适应），
@@ -1257,12 +1264,12 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   left: calc(100% + 0.6rem - var(--sidebar-nav-margin));
 }
 
-.apple-sidebar-brand:has(> img:hover) + .apple-sidebar-flyout,
-.apple-sidebar-brand:has(> img:focus-visible) + .apple-sidebar-flyout,
-.apple-sidebar-collapse:hover + .apple-sidebar-flyout,
-.apple-sidebar-collapse:focus-visible + .apple-sidebar-flyout {
+/* 显示态：悬停/聚焦缩放到 1 并换全局进场曲线；移出回落到基础态的出场曲线。 */
+.apple-sidebar--collapsed .apple-sidebar-nav-button:is(:hover, :focus-visible) .apple-sidebar-flyout,
+:is(.apple-sidebar-brand:has(> img:is(:hover, :focus-visible)), .apple-sidebar-collapse:is(:hover, :focus-visible)) + .apple-sidebar-flyout {
   opacity: 1;
-  transform: translate(0, -50%);
+  transform: scale(1);
+  transition-timing-function: var(--motion-popover-in);
 }
 
 .app-selection-state {
@@ -1360,15 +1367,16 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   position: relative;
 }
 
-/* 隐藏阶段不参与鼠标命中，避免展开初段盖住 Logo。 */
+/* 展开时原地缩放出现：前半程隐藏（行还窄，不参与命中、不盖住 Logo），
+   后半程沿侧栏同一条弹簧曲线长出来，与宽度同拍落定；只动 transform/opacity。 */
 @keyframes sidebar-collapse-reveal {
-  from { opacity: 0; visibility: hidden; }
-  to { opacity: 1; visibility: visible; }
+  from { opacity: 0; transform: scale(0.5); visibility: hidden; }
+  to { opacity: 1; transform: scale(1); visibility: visible; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .apple-sidebar-collapse {
-    animation: sidebar-collapse-reveal var(--motion-fast) ease-out calc(var(--motion-sidebar) / 2) backwards;
+    animation: sidebar-collapse-reveal calc(var(--motion-sidebar) / 2) var(--motion-sidebar-ease) calc(var(--motion-sidebar) / 2) backwards;
   }
 }
 
@@ -3360,11 +3368,11 @@ button:focus-visible {
 .app-select-menu[data-open="true"] { opacity: 1; pointer-events: auto; visibility: visible; }
 
 @media (prefers-reduced-motion: no-preference) {
-  /* 由关键帧独占透明度，避免基础淡出过渡在开合时和关键帧争用。 */
+  /* 由关键帧独占透明度，避免基础淡出过渡在开合时和关键帧争用。
+     只在没点选任何菜单项的收起时挂上：点了菜单项即时收起、动作立即生效（见 useMenuExit）。 */
   .app-select-menu[data-popover-out] {
     animation: app-select-menu-out var(--motion-popover) cubic-bezier(0.68, 0, 0.77, 0);
   }
-  body:has(> .app-dialog-overlay) .profile-action-menu[data-popover-out] { animation-duration: 0s; }
 
   @keyframes app-select-menu-out {
     from { visibility: visible; opacity: 1; transform: scale(1); }

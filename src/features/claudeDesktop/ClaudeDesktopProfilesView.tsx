@@ -38,13 +38,12 @@ function DesktopActionsMenu({ status, busy, restarting, onRestart, onRestore, on
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
-  const afterMenuExit = useRef<(() => void) | null>(null);
   const position = useFixedMenuPosition(open, trigger.current, menu, "end");
   useMenuDismiss(open, trigger, menu, setOpen);
-  useMenuExit(open, menu, afterMenuExit);
+  useMenuExit(open, menu);
   const actions = [
     { label: t(status.running ? "status.restartButton" : "status.startButton"), icon: status.running ? RotateCw : Play, disabled: !status.installed || restarting, run: onRestart },
-    { label: t("diagnostics.title"), icon: Activity, disabled: false, run: () => { afterMenuExit.current = onDiagnostics; } },
+    { label: t("diagnostics.title"), icon: Activity, disabled: false, run: onDiagnostics },
     { label: t("status.restoreOfficial"), icon: Undo2, disabled: status.deployment_mode !== "3p", run: onRestore },
   ];
   return <>

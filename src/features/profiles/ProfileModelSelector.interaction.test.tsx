@@ -154,7 +154,7 @@ it("已保存的模型不在配置列表时，键盘焦点落到第一项", asyn
   const tree = await open();
   const first = { focus: vi.fn(), scrollIntoView: vi.fn() };
   const menuRef = find(tree, (node) => node.props.role === "dialog").props.ref as { current: unknown };
-  menuRef.current = { querySelector: (selector: string) => selector === '[role="option"]' ? first : null };
+  menuRef.current = { querySelector: (selector: string) => selector === '[role="option"]' ? first : null, addEventListener: () => {}, removeEventListener: () => {}, dataset: {} };
   (find(tree, (node) => node.props["aria-haspopup"] === "listbox").props.onClick as () => void)();
   render();
   expect(first.focus).toHaveBeenCalledWith({ preventScroll: true });
