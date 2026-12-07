@@ -195,11 +195,9 @@ export default function ClaudePluginsView({ activationEpoch, popEpoch, query, se
           title={t("title")}
           count={visibleCount}
           countLabel={visibleCount !== null ? t("list.count", { count: visibleCount }) : undefined}
-          loading={loading}
-          loadingLabel={t("board.loadingPlugins")}
       />,
     });
-  }, [onHeaderChange, t, visibleCount, loading]);
+  }, [onHeaderChange, t, visibleCount]);
 
   return (
     <div className="space-y-4">

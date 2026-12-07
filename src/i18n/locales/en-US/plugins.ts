@@ -79,7 +79,6 @@ export default {
     claude: "Claude",
   },
   board: {
-    loadingPlugins: "Loading plugins…",
     codexInstalledHelp: "Toggles update user settings; project or managed settings may override them. Existing sessions may need a restart. Toggle plugins labeled “Managed by Codex” in the Codex desktop app",
     upgradeTo: "Update to v{{version}}",
   },

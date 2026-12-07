@@ -316,11 +316,9 @@ export default function CodexPluginsView({
         title={t("title")}
         count={visibleCount}
         countLabel={visibleCount !== null ? t("list.count", { count: visibleCount }) : undefined}
-        loading={loading}
-        loadingLabel={t("board.loadingPlugins")}
       />,
     });
-  }, [onHeaderChange, selectedPlugin, t, visibleCount, loading]);
+  }, [onHeaderChange, selectedPlugin, t, visibleCount]);
 
   if (selectedPlugin) {
     return <PluginDetailView plugin={selectedPlugin} onBack={() => setSelectedPlugin(null)} />;

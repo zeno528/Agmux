@@ -79,7 +79,6 @@ export default {
     claude: "Claude",
   },
   board: {
-    loadingPlugins: "正在读取插件…",
     codexInstalledHelp: "开关修改用户级设置，项目或管理员设置可覆盖；已有会话可能需重启。标注“由 Codex 管理”的插件，请在 Codex 桌面端启停",
     upgradeTo: "升级到 v{{version}}",
   },
