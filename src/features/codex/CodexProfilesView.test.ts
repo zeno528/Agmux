@@ -31,8 +31,8 @@ describe("ProfilesView 拖拽预览", () => {
     expect(source).toContain('apple-page-bar flex-wrap justify-between gap-4');
   });
 
-  it("切换期间添加供应商按钮保留禁用语义但不闪烁", () => {
-    expect(source).toContain('className="apple-action-button app-button--primary disabled:!opacity-100" disabled={busy}');
+  it("切换期间禁用添加供应商按钮", () => {
+    expect(source).toMatch(/<button[^>]*disabled=\{busy\}[^>]*onClick=\{\(\) => setCreatingProfile\(true\)\}/);
   });
 
   it("进入编辑页先预载详情再切换，首帧不空窗", () => {

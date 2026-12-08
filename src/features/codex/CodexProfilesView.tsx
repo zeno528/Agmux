@@ -184,8 +184,7 @@ export default function CodexProfilesView({ state, authStatusReady, activationEp
           <div className={`codex-status-control codex-status--${state.codex.running ? "running" : "stopped"} text-xs font-medium`}>
             <span className="codex-status" role="status" aria-live="polite" aria-atomic="true">
               <span className="codex-status__signal" aria-hidden="true"><span className="codex-status__signal-dot" /></span>
-              <span className="codex-status__name">Codex</span>
-              <span className="codex-status__label">{state.codex.running ? t("status.running") : t("status.stopped")}</span>
+              {state.codex.running ? t("status.running") : t("status.stopped")}
             </span>
             <button type="button" className="codex-status__action" disabled={busy} title={t(`toolbar.${nextCodexAction}`)} aria-label={codexAction ? t(`toolbar.${codexAction}ing`) : t(`toolbar.${nextCodexAction}`)} onClick={() => void restart(false)}>
               {/* 动作语义分离：重启全程 RefreshCw 自旋（重启内部先停后启，nextCodexAction 中途会翻转，图标以进行中动作优先）；
@@ -193,7 +192,7 @@ export default function CodexProfilesView({ state, authStatusReady, activationEp
               {codexAction === "start" ? <LoadingSpinner size="md" /> : (codexAction ?? nextCodexAction) === "restart" ? <RefreshCw className={`h-4 w-4 ${codexAction ? "animate-spin" : ""}`} strokeWidth={2} /> : <Play className="h-4 w-4" strokeWidth={2} />}
             </button>
           </div>
-          <button type="button" className="apple-action-button app-button--primary disabled:!opacity-100" disabled={busy}
+          <button type="button" className="apple-action-button apple-action-button--plain disabled:!opacity-100" disabled={busy}
             onClick={() => setCreatingProfile(true)}>
             <Plus className="h-4 w-4" strokeWidth={2} />{t("toolbar.addProvider")}
           </button>

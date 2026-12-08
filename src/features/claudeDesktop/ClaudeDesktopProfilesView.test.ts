@@ -82,7 +82,7 @@ describe("aggregate banner", () => {
   });
 });
 
-describe("页头状态胶囊与运行状态入口", () => {
+describe("页头状态与运行状态入口", () => {
   (globalThis as { document?: unknown }).document = { body: { nodeType: 1 } };
   const source = readFileSync(new URL("./ClaudeDesktopProfilesView.tsx", import.meta.url), "utf8");
   const diagnosticsSource = readFileSync(new URL("./ClaudeDesktopDiagnostics.tsx", import.meta.url), "utf8");
@@ -97,11 +97,10 @@ describe("页头状态胶囊与运行状态入口", () => {
     }),
   ));
 
-  it("状态与启停合并进 Codex 同款胶囊，下拉移除，运行状态入口靠行尾、排在「?」后", () => {
+  it("页头展示运行状态及启停操作，诊断入口靠行尾、排在「?」后", () => {
     setupI18n("zh-CN");
     setClaudeDesktopProfilesCache([]);
     const stopped = render({});
-    expect(stopped).toContain('codex-status__name">Claude<');
     expect(stopped).toContain("未运行");
     expect(stopped).not.toContain("更多操作");
     expect(stopped).not.toContain("接入概览");

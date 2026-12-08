@@ -294,7 +294,7 @@ export default function ClaudeProfilesView({ activeId, onChanged, activationEpoc
           <CliUpgradePill client="claude" />
         </div>
         <div className="flex items-center gap-2">
-          <button type="button" className="apple-action-button app-button--primary disabled:!opacity-100" disabled={busy} onClick={openCreate}>
+          <button type="button" className="apple-action-button apple-action-button--plain disabled:!opacity-100" disabled={busy} onClick={openCreate}>
             <Plus className="h-4 w-4" />
             {tProfiles("toolbar.addProvider")}
           </button>

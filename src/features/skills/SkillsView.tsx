@@ -161,7 +161,7 @@ export default function SkillsView({ activationEpoch, popEpoch }: { activationEp
       </div>
       <div className="flex items-center gap-2">
         <AppSearchInput value={query} onChange={setQuery} placeholder={t("searchPlaceholder")} />
-        <button type="button" className="apple-action-button app-button--primary relative" aria-label={availableCount ? t("importSkillAria", { count: availableCount }) : t("importSkill")} title={availableCount ? t("importSkillTitle", { count: availableCount }) : undefined} onClick={() => void openImport()}>
+        <button type="button" className="apple-action-button apple-action-button--plain relative" aria-label={availableCount ? t("importSkillAria", { count: availableCount }) : t("importSkill")} title={availableCount ? t("importSkillTitle", { count: availableCount }) : undefined} onClick={() => void openImport()}>
           <PackagePlus className="h-4 w-4" />{t("importSkill")}{availableCount ? <span className="apple-count-badge" aria-hidden="true">{availableCount > 9 ? "9+" : availableCount}</span> : null}
         </button>
       </div>

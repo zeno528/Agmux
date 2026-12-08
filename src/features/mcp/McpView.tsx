@@ -656,7 +656,7 @@ export default function McpView({ activationEpoch, popEpoch }: { activationEpoch
           />
           <div className="flex w-full max-w-2xl flex-wrap items-center justify-end gap-2">
             <McpTargetSwitch key="target-switch" value={target} onChange={setTarget} />
-            <button type="button" className="apple-action-button app-button--primary" disabled={!header} onClick={header?.onCreate}>
+            <button type="button" className="apple-action-button apple-action-button--plain" disabled={!header} onClick={header?.onCreate}>
               <Plus className="h-4 w-4" strokeWidth={2} />
               {t("list.addServer")}
             </button>

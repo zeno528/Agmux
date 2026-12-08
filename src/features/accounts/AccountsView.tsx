@@ -398,7 +398,7 @@ export default function AccountsView({ initialStatus, balanceCache, onAuthStatus
           </span>
           <span className="apple-title">{t("account.sectionTitle")}</span>
         </div>
-        <button type="button" className="apple-action-button app-button--primary" disabled={busy} onClick={() => setAddOpen(true)}><Plus className="h-4 w-4" strokeWidth={2} />{t("account.addAnother")}</button>
+        <button type="button" className="apple-action-button apple-action-button--plain" disabled={busy} onClick={() => setAddOpen(true)}><Plus className="h-4 w-4" strokeWidth={2} />{t("account.addAnother")}</button>
       </header>
       <div className="apple-edit-content">{content}</div>
       <AddAccountDialog

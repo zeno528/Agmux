@@ -361,20 +361,20 @@ export default function ClaudeDesktopProfilesView({ activeId, status, onChanged,
         <div className="provider-page-brand">
           <img src="/claude.svg" alt="" className="provider-page-brand__logo" draggable="false" />
           <span>{t("list.title")}</span>
+          <span className="plan-badge">Beta</span>
           <SyncFailureIndicator failure={syncFailure} />
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2 text-sm">
           <div className={`codex-status-control codex-status--${status.running ? "running" : "stopped"} text-xs font-medium`}>
             <span className="codex-status" role="status" aria-live="polite" aria-atomic="true" title={status.installed ? `${t("status.path")}: ${status.display_path}` : undefined}>
               <span className="codex-status__signal" aria-hidden="true"><span className="codex-status__signal-dot" /></span>
-              <span className="codex-status__name">Claude</span>
-              <span className="codex-status__label">{status.installed ? t(status.running ? "status.running" : "status.notRunning") : t("status.notInstalled")}</span>
+              {status.installed ? t(status.running ? "status.running" : "status.notRunning") : t("status.notInstalled")}
             </span>
             <button type="button" className="codex-status__action" disabled={!status.installed || working} title={desktopActionLabel} aria-label={desktopActionLabel} onClick={() => void restartDesktop()}>
               {desktopAction === "start" ? <LoadingSpinner size="md" /> : (desktopAction ?? nextDesktopAction) === "restart" ? <RefreshCw className={`h-4 w-4 ${desktopAction ? "animate-spin" : ""}`} strokeWidth={2} /> : <Play className="h-4 w-4" strokeWidth={2} />}
             </button>
           </div>
-          <button type="button" className={`apple-action-button disabled:!opacity-100${aggregate ? "" : " app-button--primary"}`} disabled={working} onClick={() => setCreatingProfile(true)}>
+          <button type="button" className="apple-action-button apple-action-button--plain disabled:!opacity-100" disabled={working} onClick={() => setCreatingProfile(true)}>
             <Plus size={16} strokeWidth={2} aria-hidden="true" />{tProfiles("toolbar.addProvider")}
           </button>
         </div>

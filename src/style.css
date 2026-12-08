@@ -1726,29 +1726,16 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   display: inline-flex;
   height: var(--toolbar-control-height);
   align-items: center;
-  border: 1px solid var(--primary-button-hover-bg);
-  border-radius: 999px;
-  color: var(--primary-button-text);
-  background: var(--primary-button-bg);
-  overflow: hidden;
+  gap: 0.25rem;
   white-space: nowrap;
-}
-
-.is-mac .codex-status-control {
-  border-color: var(--panel-border);
-  color: var(--text-primary);
-  background: var(--hover-bg);
 }
 
 .codex-status {
   display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
-  padding-left: 0.875rem;
-  padding-right: 0.75rem;
+  gap: 0.25rem;
+  color: var(--text-secondary);
 }
-
-.is-mac .codex-status-control.codex-status--stopped .codex-status__signal { color: var(--text-secondary); }
 
 .codex-status__signal {
   display: grid;
@@ -1756,8 +1743,6 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   height: 1.125rem;
   place-items: center;
   border-radius: 50%;
-  color: color-mix(in srgb, var(--primary-button-text) 65%, transparent);
-  background: transparent;
 }
 
 .codex-status__signal-dot {
@@ -1796,15 +1781,6 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   animation: codex-status-breathe-halo 2.8s ease-in-out infinite;
 }
 
-.codex-status__name {
-  color: inherit;
-}
-
-.codex-status__label {
-  color: color-mix(in srgb, currentColor 72%, transparent);
-}
-
-/* Codex 状态右侧的圆形操作区：与状态同属一个胶囊，点击目标保持明确。 */
 .codex-status__action {
   display: grid;
   width: calc(var(--toolbar-control-height) - 0.25rem);
@@ -1814,13 +1790,7 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   border: 0;
   border-radius: 50%;
   color: inherit;
-  background: color-mix(in srgb, currentColor 12%, transparent);
   transition: background-color 150ms ease-out;
-}
-
-.codex-status__action:hover:not(:disabled),
-.codex-status__action:focus-visible:not(:disabled) {
-  background: color-mix(in srgb, currentColor 20%, transparent);
 }
 
 .codex-status__action:focus-visible {
@@ -2017,6 +1987,16 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
    特异性一旦抬高就会盖过它"悬停透明"的覆盖，让滑块看起来穿模。 */
 .apple-action-button:hover:where(:not(:disabled)) {
   background: var(--secondary-button-hover-bg);
+}
+
+.apple-action-button--plain,
+.plugin-toolbar > .apple-action-button,
+.codex-status__action {
+  background: transparent;
+}
+
+:is(.apple-action-button--plain, .plugin-toolbar > .apple-action-button, .codex-status__action):is(:hover, :focus-visible):not(:disabled) {
+  background: var(--hover-bg);
 }
 
 /* 数字角标（全局唯一定义）：Skill 可导入数 / MCP 待处理差异数共用。
