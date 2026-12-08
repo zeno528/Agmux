@@ -170,7 +170,7 @@ export default {
     modelIdLabel: "Model ID",
     modelIdPlaceholder: "e.g. gpt-6-astra",
     modelsLabel: "Available models",
-    fetchModels: "Fetch available models",
+    fetchModels: "Fetch",
     modelsAvailable: "{{count}} available",
     selectModel: "Select a model",
     fetchModelsFirst: "Fetch available models first",

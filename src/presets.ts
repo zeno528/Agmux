@@ -52,7 +52,7 @@ export function balanceChipClass(usagePercent: number | null, totalBalance: stri
 }
 
 // 地址/密钥留空由表单写入；顶层不带 model 行，模型输入框留空，
-// 用户输入或「获取可用模型」选择后经 patchModelValue 插入
+// 用户输入或选择已获取的模型后经 patchModelValue 插入
 export const codexCustomConfigTemplate = `model_provider = "custom"
 model_reasoning_effort = "high"
 disable_response_storage = true

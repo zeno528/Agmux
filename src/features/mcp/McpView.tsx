@@ -1,5 +1,5 @@
 import { useMenuExit } from "../../components/useMenuExit";
-import { ChevronRight, CircleDashed, GitCompare, Globe, MoreHorizontal, Pencil, Plus, Terminal, Unplug } from "lucide-react";
+import { Activity, ChevronRight, CircleDashed, GitCompare, Globe, MoreHorizontal, Pencil, Plus, Terminal } from "lucide-react";
 import { createPortal } from "react-dom";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Trans, useTranslation } from "react-i18next";
@@ -280,7 +280,7 @@ export function McpServerRow({ server, result, probing, detailsVisible, toolsBus
         <span className="flex items-center gap-2"><Pencil className="h-4 w-4" strokeWidth={2} aria-hidden="true" />{t("list.editTooltip")}</span>
       </button>
       <button type="button" role="menuitem" className="app-select-option app-selection-state disabled:cursor-not-allowed disabled:opacity-40" disabled={probing || server.enabled === false} onClick={() => { setMenuOpen(false); onProbe(server); }}>
-        <span className="flex items-center gap-2"><Unplug className="h-4 w-4" strokeWidth={2} aria-hidden="true" />{t("list.testConnection")}</span>
+        <span className="flex items-center gap-2"><Activity className="h-4 w-4" strokeWidth={2} aria-hidden="true" />{t("list.testConnection")}</span>
       </button>
       <button type="button" role="menuitem" className="app-select-option app-selection-state app-select-option--danger" onClick={() => { setMenuOpen(false); onDelete(server); }}>
         <span className="flex items-center gap-2"><TrashIcon />{t("edit.uninstall")}</span>

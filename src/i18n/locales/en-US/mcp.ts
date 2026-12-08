@@ -15,7 +15,7 @@ export default {
     testConnection: "Test connection",
     testConnectionDisabled: "Disabled",
     connectionStateConnected: "Connected",
-    connectionStateUnavailable: "Unavailable",
+    connectionStateUnavailable: "Connection failed",
     connectionStateChecking: "Checking",
     connectionStateUntested: "Not checked",
     connectionStateUnknown: "Unknown status",

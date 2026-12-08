@@ -62,7 +62,7 @@ it.each([
       profile, initialDetail: detail, authStatus: state.auth_status, authStatusReady: true,
       onBack: () => {}, onChanged: () => {}, onManageChatgptAccounts: () => {},
     }));
-    const fetchButton = markup.match(/<button\b[^>]*>[\s\S]*?<\/button>/g)?.find((button) => button.includes("获取可用模型"));
+    const fetchButton = markup.match(/<button\b[^>]*>[\s\S]*?<\/button>/g)?.find((button) => button.endsWith(">获取</button>"));
     expect(fetchButton).toBeDefined();
     expect(fetchButton!.includes('disabled=""')).toBe(catalog !== null);
     if (catalog !== null) expect(markup).toContain("models.json");

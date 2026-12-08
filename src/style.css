@@ -1242,12 +1242,10 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   padding: 0.4rem 0.6rem;
   pointer-events: none;
   white-space: nowrap;
-  /* 复用全局浮层动效：原点固定左缘中点（贴侧边栏一侧），向右胀开、朝侧边栏收拢；
-     垂直居中走 translate 属性，不占 transform。基础态声明出场过渡，显示态只换进场曲线。 */
+  /* 缩放始终以左缘中点为原点，进出场共用同一个垂直居中位移。 */
   opacity: 0;
-  transform: scale(0.8);
+  transform: translateY(-50%) scale(var(--sidebar-flyout-scale, 0.8));
   transform-origin: 0 50%;
-  translate: 0 -50%;
   transition: opacity var(--motion-popover) var(--motion-popover-out), transform var(--motion-popover) var(--motion-popover-out);
 }
 
@@ -1267,8 +1265,8 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
 /* 显示态：悬停/聚焦缩放到 1 并换全局进场曲线；移出回落到基础态的出场曲线。 */
 .apple-sidebar--collapsed .apple-sidebar-nav-button:is(:hover, :focus-visible) .apple-sidebar-flyout,
 :is(.apple-sidebar-brand:has(> img:is(:hover, :focus-visible)), .apple-sidebar-collapse:is(:hover, :focus-visible)) + .apple-sidebar-flyout {
+  --sidebar-flyout-scale: 1;
   opacity: 1;
-  transform: scale(1);
   transition-timing-function: var(--motion-popover-in);
 }
 

@@ -35,8 +35,8 @@ describe("MCP 操作入口", () => {
   it.each([
     { connection_state: "unknown" as const, auth_status: null, label: "状态未知", color: "bg-(--text-secondary)", toolNames: [] },
     { connection_state: "authentication_required" as const, auth_status: "notLoggedIn", label: "需要授权", color: "bg-(--warning)", toolNames: [] },
-    { connection_state: "connected" as const, auth_status: "oAuth", label: "已连通", color: "bg-success", toolNames: ["query-docs", "resolve-library-id"] },
-    { connection_state: "connected" as const, auth_status: "oAuth", label: "已连通", color: "bg-success", toolNames: ["resolve-library-id", "query-docs"] },
+    { connection_state: "connected" as const, auth_status: "oAuth", label: "已连接", color: "bg-success", toolNames: ["query-docs", "resolve-library-id"] },
+    { connection_state: "connected" as const, auth_status: "oAuth", label: "已连接", color: "bg-success", toolNames: ["resolve-library-id", "query-docs"] },
   ])("客户端检测结果显示 $connection_state，连接信息与工具顺序稳定（$toolNames）", ({ connection_state, auth_status, label, color, toolNames }) => {
     setupI18n("zh-CN");
     const noop = () => undefined;
@@ -74,8 +74,8 @@ describe("MCP 操作入口", () => {
     { enabled: false, ok: false, probing: false, color: "bg-(--text-secondary)", label: "已禁用" },
     { enabled: true, ok: undefined, probing: false, color: "bg-(--text-secondary)", label: "待检测" },
     { enabled: true, ok: undefined, probing: true, color: "bg-(--text-secondary)", label: "检查中" },
-    { enabled: true, ok: true, probing: false, color: "bg-success", label: "已连通" },
-    { enabled: true, ok: false, probing: false, color: "bg-(--danger)", label: "未连通" },
+    { enabled: true, ok: true, probing: false, color: "bg-success", label: "已连接" },
+    { enabled: true, ok: false, probing: false, color: "bg-(--danger)", label: "连接失败" },
     { enabled: true, ok: false, probing: true, color: "bg-(--text-secondary)", label: "检查中" },
   ])("状态灯遵循启用状态和检测结果：$enabled / $ok / $probing", ({ enabled, ok, probing, color, label }) => {
     setupI18n("zh-CN");
@@ -185,7 +185,7 @@ describe("MCP 操作入口", () => {
     expect(viewSource).toContain('className="app-select-menu app-popover"');
     expect(viewSource).toContain('aria-label={t("list.moreTooltip")}');
     expect(viewSource).toContain("<Pencil");
-    expect(viewSource).toContain("<Unplug");
+    expect(viewSource).toContain('t("list.testConnection")');
     expect(viewSource).toContain("<ChevronRight");
     expect(viewSource).toContain('className="apple-icon-button');
     expect(viewSource).toContain("<AppSwitch");
