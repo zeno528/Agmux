@@ -209,7 +209,7 @@ function ImportPage({ candidates, busy, onBack, onImport, onImportFolder }: { ca
         <button type="button" className="apple-page-header apple-back-button" disabled={busy !== null} onClick={onBack}>
           <ManagementPageTitle className="management-page-title--compact" icon={<ChevronLeft className="h-4 w-4 shrink-0 text-accent" />} title={t("importPageTitle")} count={visibleCandidates.length} />
         </button>
-        <button type="button" className="apple-action-button" disabled={busy !== null} onClick={onImportFolder}>
+        <button type="button" className="apple-action-button apple-action-button--plain" disabled={busy !== null} onClick={onImportFolder}>
           <FolderOpen className="h-4 w-4" />{t("importFromFolder")}
         </button>
       </div>
