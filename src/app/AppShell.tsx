@@ -8,7 +8,7 @@ import { McpIcon } from "../components/McpIcon";
 import { useDialogMotion } from "../components/useDialogMotion";
 import { FeedbackProvider, useFeedback } from "./Feedback";
 import { authQuotaErrorKind } from "./authQuotaCache";
-import { armCliUpdateTicker, getCachedCliUpdate, getMcpDiffBadge, loadClaudeDesktopProfiles, loadClaudeMcpServers, loadClaudeProfiles, loadMcpServers, loadPluginMarketplaces, loadPlugins, loadSkills, mcpDiffBadgeText, setMcpDiffBadge, subscribeCliUpdate, subscribeMcpDiffBadge } from "./managementDataCache";
+import { armCliUpdateTicker, getCachedCliUpdate, getMcpDiffBadge, loadClaudeDesktopProfiles, loadClaudeMcpServers, loadClaudeProfiles, loadMcpServers, loadPluginMarketplaces, loadPlugins, loadSkills, setMcpDiffBadge, subscribeCliUpdate, subscribeMcpDiffBadge } from "./managementDataCache";
 import { asAppView, handleWindowDrag, useActivationRefresh, useAppState, useDesktopStatusPolling, useSidebar, useSidebarClientVisibility, useThemeMode, type AppView } from "./appShellHooks";
 import CodexProfilesView from "../features/codex/CodexProfilesView";
 import McpView from "../features/mcp/McpView";
@@ -140,7 +140,7 @@ function TrayFeedback({ refresh }: { refresh: () => Promise<void> }) {
   return null;
 }
 
-type SidebarGroup = { key: string; items: { view: AppView; labelKey: SidebarLabelKey; icon: ReactNode; badgeDot?: boolean; syncFailed?: boolean; titleText?: string; onSelect: () => void }[] };
+type SidebarGroup = { key: string; items: { view: AppView; labelKey: SidebarLabelKey; icon: ReactNode; syncFailed?: boolean; statusText?: string; onSelect: () => void }[] };
 
 // 收缩和悬停只更新侧栏，避免带着正文列表与编辑器一起重渲染。
 function AppSidebar({ view, sidebarGroups }: { view: AppView; sidebarGroups: SidebarGroup[] }) {
@@ -189,16 +189,20 @@ function AppSidebar({ view, sidebarGroups }: { view: AppView; sidebarGroups: Sid
           <div key={group.key} className={`apple-sidebar-group ${group.key === "common" ? "apple-sidebar-group--content" : ""} ${group.key === "footer" ? "mt-auto pb-3" : ""}`} role="group">
             {group.key === "footer" ? <UpdateNotice className="update-notice--sidebar" sidebarCollapsed={sidebar.sidebarCollapsed} sidebarFlyoutArmed={sidebar.sidebarFlyoutArmed} onMouseEnter={() => sidebar.setSidebarFlyoutArmed(true)} /> : null}
             <div className="space-y-1">
-              {group.items.map((item) => (
-                <button key={item.view} type="button" className={navClass} data-active={view === item.view ? "true" : undefined} aria-label={item.syncFailed ? `${t(item.labelKey)} · ${t("writeback.failed")}` : t(item.labelKey)} title={item.syncFailed ? t("writeback.failed") : item.titleText} onClick={item.onSelect} onMouseEnter={() => sidebar.setSidebarFlyoutArmed(true)}>
+              {group.items.map((item) => {
+                const label = t(item.labelKey);
+                const statusText = item.syncFailed ? t("sidebar.syncFailed") : item.statusText;
+                return <button key={item.view} type="button" className={navClass} data-active={view === item.view ? "true" : undefined} aria-label={statusText ? `${label} · ${statusText}` : label} onClick={item.onSelect} onMouseEnter={() => sidebar.setSidebarFlyoutArmed(true)}>
                   <span className="relative flex shrink-0">
                     {item.icon}
-                    {item.syncFailed ? <span className="apple-count-badge" aria-hidden="true">!</span> : item.badgeDot ? <span className="apple-sidebar-update-dot" aria-hidden="true" /> : null}
+                    {item.syncFailed ? <span className="apple-count-badge" aria-hidden="true">!</span> : statusText ? <span className="apple-sidebar-update-dot" aria-hidden="true" /> : null}
                   </span>
-                  <span className="apple-sidebar-label" aria-hidden={sidebar.sidebarCollapsed}>{t(item.labelKey)}</span>
-                  {sidebar.sidebarCollapsed && sidebar.sidebarFlyoutArmed ? <span className="apple-sidebar-flyout" aria-hidden="true">{t(item.labelKey)}</span> : null}
-                </button>
-              ))}
+                  <span className="apple-sidebar-label" aria-hidden={sidebar.sidebarCollapsed}>{label}</span>
+                  {sidebar.sidebarFlyoutArmed && (sidebar.sidebarCollapsed || statusText) ? (
+                    <span className="apple-sidebar-flyout" aria-hidden="true">{label}{statusText ? <span className="opacity-75"> · {statusText}</span> : null}</span>
+                  ) : null}
+                </button>;
+              })}
             </div>
           </div>
         ) : null)}
@@ -227,8 +231,6 @@ export default function AppShell() {
   const [startupReady, setStartupReady] = useState(false);
   const [windowControlsHovered, setWindowControlsHovered] = useState(false);
   const { t } = useTranslation();
-  // 侧栏角标复用 MCP 页的差异计数文案，避免同一件事在两处各写一份
-  const { t: tMcp } = useTranslation("mcp");
   const { state, stateRef, loadError, authStatusReady, refresh, refreshAuthStatus, updateAuthStatus, updateCodex, updateClaudeDesktopRunning, updateClaudeDesktopMembers, updateSettings, previewTheme } = useAppState();
   useThemeMode(state?.settings.theme);
   // 设置保存后即时切换语言；托盘沿用已加载的状态，不增加原生冷启动读取。
@@ -254,11 +256,10 @@ export default function AppShell() {
   // 真正查一次差异放到 startupReady 之后延迟执行，不进首屏与冷启动关键路径。
   const mcpDiffBadge = useSyncExternalStore(subscribeMcpDiffBadge, getMcpDiffBadge);
   const claudeMcpDiffBadge = useSyncExternalStore(subscribeMcpDiffBadge, () => getMcpDiffBadge("claude"));
-  const mcpBadge = mcpDiffBadgeText(mcpDiffBadge) || mcpDiffBadgeText(claudeMcpDiffBadge);
   const mcpDiffCount = (mcpDiffBadge?.count ?? 0) + (claudeMcpDiffBadge?.count ?? 0);
-  const mcpBadgeTitle = mcpDiffCount
-    ? tMcp("list.updateDiffAria", { count: mcpDiffCount })
-    : mcpDiffBadge?.error || claudeMcpDiffBadge?.error ? tMcp("list.diffUnavailable") : undefined;
+  const mcpStatusText = mcpDiffBadge?.error || claudeMcpDiffBadge?.error
+    ? t("sidebar.checkFailed")
+    : mcpDiffCount ? t("sidebar.mcpChanges", { count: mcpDiffCount }) : undefined;
   const codexCliUpdate = useSyncExternalStore(subscribeCliUpdate, () => getCachedCliUpdate("codex"), () => getCachedCliUpdate("codex"));
   const claudeCliUpdate = useSyncExternalStore(subscribeCliUpdate, () => getCachedCliUpdate("claude"), () => getCachedCliUpdate("claude"));
 
@@ -469,8 +470,8 @@ export default function AppShell() {
     {
       key: "clients",
       items: ([
-        { view: "codexProfiles", labelKey: "nav.groupCodex", icon: <img src="/codex.svg" alt="" />, syncFailed: state?.sync_failures.some((failure) => failure.client === "codex"), badgeDot: Boolean(codexCliUpdate?.available), titleText: codexCliUpdate ? t("cliUpdate.upgradeTitle", { client: "Codex", version: codexCliUpdate.latest_version, channel: codexCliUpdate.channel }) : undefined, onSelect: () => navTo("codexProfiles") },
-        { view: "claudeProfiles", labelKey: "nav.groupClaude", icon: <img src="/claude-code.svg" alt="" />, syncFailed: state?.sync_failures.some((failure) => failure.client === "claude"), badgeDot: Boolean(claudeCliUpdate?.available), titleText: claudeCliUpdate ? t("cliUpdate.upgradeTitle", { client: "Claude Code", version: claudeCliUpdate.latest_version, channel: claudeCliUpdate.channel }) : undefined, onSelect: () => navTo("claudeProfiles") },
+        { view: "codexProfiles", labelKey: "nav.groupCodex", icon: <img src="/codex.svg" alt="" />, syncFailed: state?.sync_failures.some((failure) => failure.client === "codex"), statusText: codexCliUpdate?.available ? t("sidebar.updateAvailable") : undefined, onSelect: () => navTo("codexProfiles") },
+        { view: "claudeProfiles", labelKey: "nav.groupClaude", icon: <img src="/claude-code.svg" alt="" />, syncFailed: state?.sync_failures.some((failure) => failure.client === "claude"), statusText: claudeCliUpdate?.available ? t("sidebar.updateAvailable") : undefined, onSelect: () => navTo("claudeProfiles") },
         { view: "claudeDesktopProfiles", labelKey: "nav.groupClaudeDesktop", icon: <img src="/claude.svg" alt="" />, syncFailed: state?.sync_failures.some((failure) => failure.client === "claude-desktop"), onSelect: () => navTo("claudeDesktopProfiles") },
       ] satisfies SidebarGroup["items"]).filter((item) => !hiddenClients.has(item.view)),
     },
@@ -478,7 +479,7 @@ export default function AppShell() {
       key: "common",
       items: [
         { view: "plugins", labelKey: "nav.plugins", icon: <Blocks strokeWidth={2} aria-hidden="true" />, onSelect: () => navTo("plugins") },
-        { view: "mcp", labelKey: "nav.mcp", icon: <McpIcon />, badgeDot: Boolean(mcpBadge), titleText: mcpBadgeTitle, onSelect: () => navTo("mcp") },
+        { view: "mcp", labelKey: "nav.mcp", icon: <McpIcon />, statusText: mcpStatusText, onSelect: () => navTo("mcp") },
         { view: "skills", labelKey: "nav.skills", icon: <BookOpenText strokeWidth={2} aria-hidden="true" />, onSelect: () => navTo("skills") },
       ],
     },

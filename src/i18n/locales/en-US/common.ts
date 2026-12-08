@@ -33,6 +33,10 @@ export default {
   sidebar: {
     expand: "Expand sidebar",
     collapse: "Collapse sidebar",
+    updateAvailable: "Update available",
+    syncFailed: "Sync failed",
+    mcpChanges: "Changes ({{count}})",
+    checkFailed: "Check failed",
   },
   window: {
     minimize: "Minimize",

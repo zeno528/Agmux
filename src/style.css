@@ -1263,7 +1263,7 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
 }
 
 /* 显示态：悬停/聚焦缩放到 1 并换全局进场曲线；移出回落到基础态的出场曲线。 */
-.apple-sidebar--collapsed .apple-sidebar-nav-button:is(:hover, :focus-visible) .apple-sidebar-flyout,
+.apple-sidebar-nav-button:is(:hover, :focus-visible) .apple-sidebar-flyout,
 :is(.apple-sidebar-brand:has(> img:is(:hover, :focus-visible)), .apple-sidebar-collapse:is(:hover, :focus-visible)) + .apple-sidebar-flyout {
   --sidebar-flyout-scale: 1;
   opacity: 1;
@@ -1712,14 +1712,9 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   width: fit-content;
   align-items: center;
   gap: 0.375rem;
-  border-radius: 0.5rem;
   padding: 0.25rem 0.5rem 0.25rem 0.25rem;
   text-align: left;
   transition: background-color 150ms ease-out;
-}
-
-.apple-back-button:hover {
-  background: var(--hover-bg);
 }
 
 .codex-status-control {
@@ -1788,7 +1783,6 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   margin: 1px;
   place-items: center;
   border: 0;
-  border-radius: 50%;
   color: inherit;
   transition: background-color 150ms ease-out;
 }
@@ -1989,12 +1983,15 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   background: var(--secondary-button-hover-bg);
 }
 
+.apple-back-button,
 .apple-action-button--plain,
 .plugin-toolbar > .apple-action-button,
 .codex-status__action {
+  border-radius: 999px;
   background: transparent;
 }
 
+.apple-back-button:focus-visible:not(:disabled),
 :is(.apple-action-button--plain, .plugin-toolbar > .apple-action-button, .codex-status__action):is(:hover, :focus-visible):not(:disabled) {
   background: var(--hover-bg);
 }

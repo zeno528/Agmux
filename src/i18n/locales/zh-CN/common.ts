@@ -32,6 +32,10 @@ export default {
   sidebar: {
     expand: "展开侧边栏",
     collapse: "收缩侧边栏",
+    updateAvailable: "可更新",
+    syncFailed: "回写失败",
+    mcpChanges: "{{count}} 项差异",
+    checkFailed: "检查失败",
   },
   window: {
     minimize: "最小化",

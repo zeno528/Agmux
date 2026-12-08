@@ -31,9 +31,9 @@ describe("AppShell 布局", () => {
     // 客户端按钮与下方功能入口复用全局侧栏文字动画，不能用 display:none 瞬间切换。
     expect(styles).not.toContain(".apple-sidebar-group-label");
     expect(styles).toContain(".apple-sidebar-nav-button img");
-    // 每个导航项必须渲染可见文案 + 收缩态悬浮提示（曾因修复闭合标签丢失过，钉死）
-    expect(source).toContain('<span className="apple-sidebar-label" aria-hidden={sidebar.sidebarCollapsed}>{t(item.labelKey)}</span>');
-    expect(source).toContain('sidebar.sidebarCollapsed && sidebar.sidebarFlyoutArmed ? <span className="apple-sidebar-flyout"');
+    // 收缩态提示入口名称，展开态只为带状态的入口显示浮标。
+    expect(source).toContain('<span className="apple-sidebar-label" aria-hidden={sidebar.sidebarCollapsed}>{label}</span>');
+    expect(source).toContain("sidebar.sidebarFlyoutArmed && (sidebar.sidebarCollapsed || statusText)");
     // 底部绝对定位的手写按钮容器已由分组数据驱动渲染取代
     expect(source).not.toContain("absolute inset-x-1.5 bottom-4");
   });
@@ -90,7 +90,7 @@ describe("AppShell 布局", () => {
   it("侧栏 MCP 角标首屏只读缓存，差异查询延迟到首屏之后再执行", () => {
     // 首屏：useSyncExternalStore 从 localStorage 缓存直出，不发起任何查询
     expect(source).toContain("useSyncExternalStore(subscribeMcpDiffBadge, getMcpDiffBadge)");
-    expect(source).toContain('badgeDot: Boolean(mcpBadge)');
+    expect(source).toContain("statusText: mcpStatusText");
     expect(source).not.toContain("item.badgeText");
     // 查询：必须被 startupReady 门控 + 固定延迟，禁止直接进首屏/冷启动关键路径
     expect(source).toContain("if (!startupReady) return;");
@@ -101,8 +101,8 @@ describe("AppShell 布局", () => {
 
   it("客户端更新缓存驱动展开/收缩侧栏的状态圆点", () => {
     expect(source).toContain("subscribeCliUpdate");
-    expect(source).toContain("badgeDot: Boolean(codexCliUpdate?.available)");
-    expect(source).toContain("badgeDot: Boolean(claudeCliUpdate?.available)");
+    expect(source).toContain('codexCliUpdate?.available ? t("sidebar.updateAvailable")');
+    expect(source).toContain('claudeCliUpdate?.available ? t("sidebar.updateAvailable")');
     expect(source).toContain('className="apple-sidebar-update-dot"');
     expect(styles).toContain(".apple-sidebar-update-dot {");
   });
@@ -119,7 +119,7 @@ describe("AppShell 布局", () => {
     // 启动后的静默刷新同理：失败不能被吞掉
     expect(source).toContain("setMcpDiffBadge({ count: 0, error: true }, target)");
     // 侧栏圆点、客户端数字和更新入口使用同一份差异状态。
-    expect(source).toContain("const mcpBadge = mcpDiffBadgeText(mcpDiffBadge)");
+    expect(source).toMatch(/mcpDiffBadge\?\.error \|\| claudeMcpDiffBadge\?\.error\s*\? t\("sidebar.checkFailed"\)/);
     expect(mcpViewSource).toContain("mcpDiffBadgeText(targetBadge)");
   });
 
@@ -227,7 +227,7 @@ describe("AppShell 布局", () => {
     expect(styles).toMatch(/:root \{[^}]*--hover-bg: rgb\(0 0 0 \/ 0\.05\);/);
     expect(styles).toMatch(/:root\.dark \{[^}]*--hover-bg: rgb\(255 255 255 \/ 0\.08\);/);
     expect(styles.match(/--hover-bg:/g)).toHaveLength(2);
-    for (const selector of ['[data-window-controls-hover="true"] .window-control-button:hover', ".apple-back-button:hover", ".editor-ghost-group:hover", ".app-dialog-close:hover", ".app-toast__close:hover"]) {
+    for (const selector of ['[data-window-controls-hover="true"] .window-control-button:hover', ".editor-ghost-group:hover", ".app-dialog-close:hover", ".app-toast__close:hover"]) {
       expect(styles).toContain(`${selector} {\n  background: var(--hover-bg);`);
     }
     expect(styles).toContain(":where(.apple-icon-button:hover:not(:disabled), .apple-icon-button:focus-visible:not(:disabled)) {\n  background: var(--hover-bg);");
