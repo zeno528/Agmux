@@ -1327,6 +1327,44 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   height: var(--brand-logo-size);
 }
 
+/* Claude Code 页头 logo：触发时在同一个方框里原地换成官方 Clawd 像素动画（见 ClaudeCodeLogo）。
+   动画数据的取景已保证整段运动竖向不出方框；SVG 溢出可见，伸懒腰时手臂可略超出方框两侧。 */
+.provider-page-brand__logo-wrap {
+  position: relative;
+  display: inline-grid;
+  flex-shrink: 0;
+}
+
+.provider-page-brand__clawd {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  animation: provider-logo-fade-in 160ms ease-out;
+}
+
+/* 标志与动画交叉淡入淡出（时长与 ClaudeCodeLogo 的 FADE_MS 一致）：
+   归位时不再从最后一帧硬切回标志；标志只是变透明，仍撑着方框尺寸。 */
+.provider-page-brand__logo,
+.provider-page-brand__clawd {
+  transition: opacity 160ms ease-out;
+}
+
+.provider-page-brand__logo--hidden,
+.provider-page-brand__clawd--hidden {
+  opacity: 0;
+}
+
+@keyframes provider-logo-fade-in {
+  from { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .provider-page-brand__clawd { animation: none; }
+}
+
 .update-notice--sidebar {
   margin-bottom: 0.25rem;
 }

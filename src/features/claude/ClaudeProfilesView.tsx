@@ -18,6 +18,8 @@ import { useProfileBalance } from "../profiles/useProfileBalance";
 import ProfileNameDialog from "../profiles/ProfileNameDialog";
 import { claudeBalanceQueryKinds } from "../../presets";
 import ClaudeProfileEdit from "./ClaudeProfileEdit";
+import ClaudeCodeLogo from "./ClaudeCodeLogo";
+import { randomScene, type ClawdScene } from "./clawdMotion";
 import type { ClaudeProfileDetail, ClaudeProfileSummary, ProfileBalanceInfo, SyncFailure } from "../../types";
 import ProfileModelSelector from "../profiles/ProfileModelSelector";
 import { claudeEffortLevels } from "../../components/ReasoningEffortSlider";
@@ -125,6 +127,9 @@ export default function ClaudeProfilesView({ activeId, onChanged, activationEpoc
   const [editDetail, setEditDetail] = useState<ClaudeProfileDetail | null>(null);
   const [creatingProfile, setCreatingProfile] = useState(false);
   const [testingId, setTestingId] = useState<string | null>(null);
+  // 页头 logo 的 Clawd 动效：进页面播官方「趴笔记本」，应用供应商时从四支里随机播一支，播完清空；
+  // CLI 升级期间由升级胶囊切到官方「横走」循环。loop 随场景一起记，避免复用上一个场景的值。
+  const [logoScene, setLogoScene] = useState<{ name: ClawdScene; loop: boolean } | null>({ name: "laptop", loop: false });
 
   const refresh = async () => {
     try {
@@ -222,6 +227,7 @@ export default function ClaudeProfilesView({ activeId, onChanged, activationEpoc
         () => feedback.confirm({ title: t("writeback.overwriteTitle", { ns: "common" }), description: t("writeback.overwriteDescription", { ns: "common", file: "settings.json", name: profile.name }), confirmText: t("writeback.overwriteConfirm", { ns: "common" }), destructive: true }),
       );
       if (!applied) return;
+      setLogoScene({ name: randomScene(), loop: false });
       feedback.success(t("feedback.applySuccess", { ns: "common" }));
       onChanged();
     } catch (error) {
@@ -288,10 +294,10 @@ export default function ClaudeProfilesView({ activeId, onChanged, activationEpoc
     <section className="apple-scroll-page mx-auto w-full max-w-none">
       <header className="apple-page-bar flex-wrap justify-between gap-4">
         <div className="provider-page-brand">
-          <img src="/claude-code.svg" alt="" className="provider-page-brand__logo" draggable="false" />
+          <ClaudeCodeLogo scene={logoScene?.name ?? null} loop={logoScene?.loop ?? false} onSceneEnd={() => setLogoScene(null)} />
           <span>Claude Code</span>
           <SyncFailureIndicator failure={syncFailure} />
-          <CliUpgradePill client="claude" />
+          <CliUpgradePill client="claude" onUpgradingChange={(upgrading) => setLogoScene(upgrading ? { name: "crabwalk", loop: true } : null)} />
         </div>
         <div className="flex items-center gap-2">
           <button type="button" className="apple-action-button apple-action-button--plain disabled:!opacity-100" disabled={busy} onClick={openCreate}>
