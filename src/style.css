@@ -1282,13 +1282,13 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   transition:
     gap var(--motion-sidebar) var(--motion-sidebar-ease),
     padding var(--motion-sidebar) var(--motion-sidebar-ease),
-    background-color var(--motion-fast) ease-out;
+    background-color 110ms cubic-bezier(0.2, 0, 0.38, 0.9);
 }
 
-/* 减弱动态效果：侧栏宽度与导航项间距直接到位，只保留悬停底色渐变。 */
+/* 减弱动态效果：侧栏宽度与导航项间距直接到位。 */
 @media (prefers-reduced-motion: reduce) {
-  .apple-sidebar { transition: none; }
-  .apple-sidebar-nav-button { transition: background-color var(--motion-fast) ease-out; }
+  .apple-sidebar,
+  .apple-sidebar-nav-button { transition: none; }
 }
 
 /* 图标包在角标锚点 span 里（MCP 角标/通用 badge），不能用 > 直接子选择器 */
