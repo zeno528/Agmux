@@ -693,7 +693,7 @@ function CodexProfileEditor({
                   <span className="field-label">{t("edit.modelsLabel")}</span>
                   <button type="button" className="apple-inline-btn apple-inline-btn--quiet !h-5" disabled={useLocalCatalog || fetchingModels || saving || (isOfficial && authSource === "desktop" && authDirty) || (!isOfficial && (!apiKey.trim() || !baseUrl.trim()))} onClick={() => void fetchModelList()}>
                     {fetchingModels ? <LoadingSpinner /> : <Download className="h-3 w-3" strokeWidth={2} aria-hidden="true" />}
-                    {t("edit.fetchModels")}
+                    {t("edit.fetchModelsShort")}
                   </button>
                   {!!models.length && <span className="muted text-xs">{t("edit.modelsAvailable", { count: models.length })}</span>}
                 </div>
