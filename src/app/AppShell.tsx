@@ -152,19 +152,9 @@ function AppSidebar({ view, sidebarGroups }: { view: AppView; sidebarGroups: Sid
       <div className="apple-sidebar-brand-row" data-tauri-drag-region onMouseLeave={() => sidebar.setSidebarFlyoutArmed(true)}>
         <div className="apple-sidebar-brand flex w-fit items-center">
           {/* 折叠热区只在 logo 上：文字不参与点击，避免误触 */}
-          <img
-            src="/logo.svg"
-            alt=""
-            className="app-logo cursor-pointer"
-            draggable="false"
-            role="button"
-            tabIndex={0}
-            aria-label="Agmux"
-            onClick={sidebar.toggleSidebar}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" || event.key === " ") sidebar.toggleSidebar();
-            }}
-          />
+          <button type="button" className="apple-icon-button shrink-0" aria-label="Agmux" onClick={sidebar.toggleSidebar}>
+            <img src="/logo.svg" alt="" draggable="false" />
+          </button>
           <span className="apple-wordmark whitespace-nowrap">Agmux</span>
         </div>
         {sidebar.sidebarFlyoutArmed ? (
@@ -501,7 +491,6 @@ export default function AppShell() {
       <AppUpdateProvider enabled={Boolean(state?.settings.auto_check_update)} ready={startupReady} proxyMode={state?.settings.proxy_mode} proxyUrl={state?.settings.proxy_url}>
       <div className={`flex h-full min-h-0 flex-col ${isMacWindow ? "is-mac" : ""}`} onMouseDown={(event) => void handleWindowDrag(event, appWindow)}>
         <div className="apple-window-chrome">
-          {isMacWindow ? <div className="apple-chrome-inset" data-tauri-drag-region aria-hidden="true" /> : null}
           <div data-tauri-drag-region className="min-w-0 flex-1 self-stretch" />
           {!isMacWindow ? (
             <div

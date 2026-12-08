@@ -41,7 +41,9 @@
   /* 品牌本色（主题不变量，两套主题同值）：Claude 星芒的品牌橙，启停状态只调不透明度 */
   --brand-claude: #d97757;
   --text-primary: #1c1c1e;
-  --text-secondary: rgba(60, 60, 67, 0.68);
+  --text-secondary-rgb: 60 60 67;
+  --text-secondary-opacity: 0.68;
+  --text-secondary: rgb(var(--text-secondary-rgb) / var(--text-secondary-opacity));
   /* 全局交互高亮：复用侧边栏原有的悬停与激活底色。 */
   --hover-bg: rgb(0 0 0 / 0.05);
   --active-bg: var(--tile-bg);
@@ -130,7 +132,7 @@
   --page-toolbar-height: var(--toolbar-height);
   /* 窗口控件行的默认高度。 */
   --window-chrome-height: 2.2083333333rem; /* 53px 物理像素 ÷ 1.5 = 35.3333px CSS 像素 */
-  --window-content-top: var(--window-chrome-height);
+  --window-content-top: calc(var(--window-chrome-height) - 0.25rem);
   /* 卡片、高亮分区和配置编辑器容器统一圆角 */
   --radius-card: 1.125rem;
   /* 右侧滚动条占位宽度，启动时由 JS 实测写入，保证左右视觉间距完全一致 */
@@ -161,7 +163,7 @@
   --brand-gradient-blend-mix: 68%;
   --brand-gradient-fade-mix: 38%;
   --text-primary: #ffffff;
-  --text-secondary: rgba(255, 255, 255, 0.68);
+  --text-secondary-rgb: 255 255 255;
   --hover-bg: rgb(255 255 255 / 0.08);
   --sidebar-bg: var(--panel-bg);
   --flyout-bg: #ffffff;
@@ -197,11 +199,11 @@ body {
   line-height: 1.6;
 }
 
-/* macOS 页头与原生窗口控件共用一行，交通灯位置见 tauri.macos.conf.json。 */
+/* macOS 原生窗口控件在页头上方，交通灯位置见 tauri.macos.conf.json。 */
 body:has(.is-mac) {
-  --window-chrome-height: 3.25rem;
-  --page-toolbar-height: var(--window-chrome-height);
-  --window-content-top: 0px;
+  --window-chrome-height: 1.5rem;
+  --window-content-top: var(--window-chrome-height);
+  --page-toolbar-height: 3.25rem;
 }
 
 /* 所有语义化交互控件统一使用可点击光标，禁用控件明确显示不可用。 */
@@ -836,15 +838,6 @@ main:has(.apple-edit-page) {
   pointer-events: auto;
 }
 
-/* Mac 页头自行处理拖窗，悬浮标题栏只接收交通灯区的鼠标事件。 */
-.is-mac .apple-window-chrome {
-  pointer-events: none;
-}
-
-.is-mac .apple-chrome-inset {
-  pointer-events: auto;
-}
-
 /* 主内容区贴满窗口上下与右侧，侧栏单独为窗口标题栏留位。 */
 .apple-workspace {
   --sidebar-divider-width: 0.5px;
@@ -920,21 +913,15 @@ body:has(> .app-dialog-overlay) .window-control-button {
   color: #ffffff;
 }
 
-/* macOS 原生交通灯（titleBarStyle: Overlay）占位：顶栏左侧空白由系统渲染窗口按钮 */
-.apple-chrome-inset {
-  align-self: stretch;
-  flex-shrink: 0;
-  width: 4.75rem;
-}
-
 /* 支持 linear() 的 WebView 用弹簧采样曲线；旧 WebKit 保留上面的 bezier 近似。 */
 @supports (transition-timing-function: linear(0, 1)) {
   :root { --motion-sidebar-ease: linear(0, 0.014, 0.0499, 0.1002, 0.1593, 0.223, 0.2884, 0.3531, 0.4157, 0.4752, 0.531, 0.5826, 0.63, 0.6731, 0.7122, 0.7474, 0.7789, 0.807, 0.832, 0.8541, 0.8737, 0.8909, 0.9061, 0.9193, 0.931, 0.9411, 0.95, 0.9577, 0.9644, 0.9702, 0.9753, 0.9797, 0.9835, 0.9867, 0.9896, 0.992, 0.9941, 0.9959, 0.9975, 0.9988, 1); }
 }
 
 .apple-sidebar {
+  --sidebar-brand-top: calc(var(--window-content-top) + (var(--page-toolbar-height) - var(--icon-button-size)) / 2);
   background: var(--sidebar-bg);
-  padding-top: var(--window-chrome-height);
+  padding-top: var(--sidebar-brand-top);
   width: var(--sidebar-width-expanded);
   transition: width var(--motion-sidebar) var(--motion-sidebar-ease), background-color var(--motion-sidebar) var(--motion-sidebar-ease);
   user-select: none;
@@ -949,12 +936,12 @@ body:has(> .app-dialog-overlay) .window-control-button {
   margin-inline: var(--sidebar-nav-margin);
 }
 
-/* 分割线从窗口控制区下沿开始，避开红绿灯。 */
+/* 分割线从品牌按钮的悬停底色上缘开始。 */
 .apple-sidebar::after {
   content: "";
   position: absolute;
   right: 0;
-  top: var(--window-chrome-height);
+  top: var(--sidebar-brand-top);
   bottom: 0;
   width: var(--sidebar-divider-width);
   background: var(--panel-divider);
@@ -1264,7 +1251,7 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
 
 /* 显示态：悬停/聚焦缩放到 1 并换全局进场曲线；移出回落到基础态的出场曲线。 */
 .apple-sidebar-nav-button:is(:hover, :focus-visible) .apple-sidebar-flyout,
-:is(.apple-sidebar-brand:has(> img:is(:hover, :focus-visible)), .apple-sidebar-collapse:is(:hover, :focus-visible)) + .apple-sidebar-flyout {
+:is(.apple-sidebar-brand:has(> button:is(:hover, :focus-visible)), .apple-sidebar-collapse:is(:hover, :focus-visible)) + .apple-sidebar-flyout {
   --sidebar-flyout-scale: 1;
   opacity: 1;
   transition-timing-function: var(--motion-popover-in);
@@ -1374,6 +1361,12 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   to { opacity: 1; transform: scale(1); visibility: visible; }
 }
 
+/* 整个图标统一应用透明度，避免内线与边框接点加深。 */
+.apple-sidebar-collapse > svg {
+  color: rgb(var(--text-secondary-rgb));
+  opacity: var(--text-secondary-opacity);
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .apple-sidebar-collapse {
     animation: sidebar-collapse-reveal calc(var(--motion-sidebar) / 2) var(--motion-sidebar-ease) calc(var(--motion-sidebar) / 2) backwards;
@@ -1403,10 +1396,13 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
 
 .apple-sidebar--collapsed .apple-wordmark { opacity: 0; }
 
-.apple-sidebar-brand > img {
+.apple-sidebar-brand > .apple-icon-button {
+  margin-inline: calc((var(--brand-logo-size) - var(--icon-button-size)) / 2);
+}
+
+.apple-sidebar-brand img {
   width: var(--brand-logo-size);
   height: var(--brand-logo-size);
-  flex-shrink: 0;
 }
 
 .apple-sidebar--collapsed .apple-sidebar-brand {
@@ -1444,7 +1440,7 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   white-space: nowrap;
 }
 
-/* 页面顶部返回栏：全宽出血越过 main 的 px-8、负上边距顶到窗口顶部，
+/* 页面顶部返回栏：用负边距抵消 main 的内容留白，
    设置页 / 编辑供应商 / 选择图标 共用同一布局定义。
    统一最小高度：各页左侧内容高度不同（状态胶囊 28 / 返回按钮 32 / 图标座 36），
    固定后右侧操作按钮在所有页面落在同一水平线上 */
