@@ -458,7 +458,9 @@ export default function AppShell() {
     };
     return (Object.keys(pages) as AppView[]).map((pageView) =>
       visitedViews.has(pageView) ? (
-        <Activity key={pageView} mode={view === pageView ? "visible" : "hidden"}>{pages[pageView]}</Activity>
+        <Activity key={pageView} mode={view === pageView ? "visible" : "hidden"}>
+          <div className="contents" data-active-page={view === pageView || undefined}>{pages[pageView]}</div>
+        </Activity>
       ) : null,
     );
   };

@@ -1712,6 +1712,8 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   width: fit-content;
   align-items: center;
   gap: 0.375rem;
+  border-radius: var(--radius-control);
+  background: transparent;
   padding: 0.25rem 0.5rem 0.25rem 0.25rem;
   text-align: left;
   transition: background-color 150ms ease-out;
@@ -1983,7 +1985,6 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   background: var(--secondary-button-hover-bg);
 }
 
-.apple-back-button,
 .apple-action-button--plain,
 .plugin-toolbar > .apple-action-button,
 .codex-status__action {
@@ -1991,8 +1992,7 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   background: transparent;
 }
 
-.apple-back-button:focus-visible:not(:disabled),
-:is(.apple-action-button--plain, .plugin-toolbar > .apple-action-button, .codex-status__action):is(:hover, :focus-visible):not(:disabled) {
+:is(.apple-back-button, .apple-action-button--plain, .plugin-toolbar > .apple-action-button, .codex-status__action):is(:hover, :focus-visible):not(:disabled) {
   background: var(--hover-bg);
 }
 
@@ -3074,84 +3074,122 @@ button:focus-visible {
 }
 
 .app-toast-viewport {
-  --toast-line-height: 22.4px;
-  --toast-padding-block: 10px;
   position: fixed;
-  /* 与各平台页面顶栏的控件中心对齐。 */
-  top: calc(var(--window-content-top) + var(--page-toolbar-height) / 2 - var(--toast-line-height) / 2 - var(--toast-padding-block));
-  left: 0;
-  right: 0;
+  bottom: calc(1.5rem + var(--toast-footer-inset, 0px));
+  inset-inline: var(--toast-sidebar-inset, 0px) 0;
   z-index: 6000;
   display: grid;
-  grid-template-rows: 0;
-  height: 0;
-  overflow: visible;
-  place-items: start center;
-  padding: 0;
+  width: fit-content;
+  min-width: min(12.5rem, calc(100% - var(--toast-sidebar-inset, 0px) - 2rem));
+  max-width: min(22.5rem, calc(100% - var(--toast-sidebar-inset, 0px) - 2rem));
+  place-items: end center;
+  margin-inline: auto;
   outline: none;
-  transition: height 360ms cubic-bezier(0.16, 1, 0.3, 1), grid-template-rows 360ms cubic-bezier(0.16, 1, 0.3, 1);
+  pointer-events: none;
+  transition: inset-inline-start var(--motion-sidebar) var(--motion-sidebar-ease);
+}
+
+:root:has(.apple-sidebar) .app-toast-viewport {
+  --toast-sidebar-inset: var(--sidebar-width-expanded);
+}
+
+:root:has(.apple-sidebar--collapsed) .app-toast-viewport {
+  --toast-sidebar-inset: var(--sidebar-width-collapsed);
+}
+
+:root:has([data-active-page] .apple-edit-toolbar--footer) .app-toast-viewport {
+  --toast-footer-inset: var(--toolbar-height);
 }
 
 .app-toast {
-  box-sizing: border-box;
   grid-area: 1 / 1;
   display: flex;
-  flex: 0 0 auto;
   position: relative;
-  width: fit-content;
-  min-width: min(200px, calc(100vw - 24px));
-  max-width: min(720px, calc(100vw - 24px));
+  z-index: 1;
+  width: 100%;
   align-items: center;
-  justify-content: center;
-  margin: 0;
-  overflow: hidden;
-  border: 0;
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--panel-bg) 88%, white);
-  box-shadow:
-    0 0 0 1px var(--panel-ring),
-    0 3px 6px -4px rgb(0 0 0 / 0.06),
-    0 6px 16px 0 rgb(0 0 0 / 0.04),
-    0 9px 28px 8px rgb(0 0 0 / 0.025);
-  padding: var(--toast-padding-block) 12px;
-  color: inherit;
-  font-size: 14px;
-  line-height: var(--toast-line-height);
+  gap: 0.625rem;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-control);
+  background: var(--main-surface-bg);
+  box-shadow: 0 4px 8px rgb(0 0 0 / 0.05), 0 12px 28px rgb(0 0 0 / 0.14);
+  padding: 0.75rem;
+  color: var(--text-primary);
+  font-size: var(--font-size-base);
+  line-height: 1.55;
   opacity: 1;
-  transform: translateY(var(--toast-offset)) scale(var(--toast-scale));
-  transform-origin: top center;
+  pointer-events: auto;
   translate: 0 0;
-  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1) var(--toast-transition-delay), translate 200ms ease-out, opacity 200ms ease-out;
-  will-change: transform, opacity;
+  transition: translate 200ms ease-out, opacity 200ms ease-out;
 }
 
-.app-toast-viewport[data-expanded="true"] {
-  height: var(--toast-stack-height);
-  grid-template-rows: var(--toast-stack-height);
-}
-
-.app-toast-viewport[data-expanded="true"] .app-toast {
-  transform: translateY(var(--toast-expanded-offset)) scale(1);
+:root.dark .app-toast {
+  background: var(--panel-bg);
 }
 
 .app-toast[data-state="closed"] {
+  z-index: 0;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 120ms ease-out;
-}
-
-.app-toast[data-state="closed"][data-last-exit="true"] {
-  translate: 0 -16px;
+  translate: 0 16px;
   transition: translate 200ms ease-in, opacity 200ms ease-in;
 }
 
+@property --toast-handoff-progress {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 1;
+}
+
+@keyframes toast-handoff {
+  from { --toast-handoff-progress: 0; }
+  /* 前卡仍在 200ms 到位，后卡用 300ms 淡出。 */
+  40% {
+    --toast-handoff-progress: 0.5;
+    animation-timing-function: ease-in-out;
+  }
+  to { --toast-handoff-progress: 1; }
+}
+
+.app-toast-viewport[data-handoff] {
+  --toast-handoff-place: min(1, calc(2 * var(--toast-handoff-progress)));
+  --toast-handoff-exit: max(0, calc(2 * var(--toast-handoff-progress) - 1));
+  animation: toast-handoff 500ms ease-out both;
+}
+
+.app-toast-viewport[data-handoff] .app-toast {
+  transition: none;
+}
+
+.app-toast-viewport[data-handoff] .app-toast[data-state="open"] {
+  opacity: var(--toast-handoff-place);
+  translate: 0 calc((1 - var(--toast-handoff-place)) * 16px);
+}
+
+.app-toast-viewport[data-handoff] .app-toast[data-exit="replace"] {
+  --toast-fade-edge: calc(16px * var(--toast-handoff-exit) * var(--toast-handoff-exit));
+  --toast-fade-mask: linear-gradient(to bottom, transparent calc(var(--toast-fade-edge) - 6px), black var(--toast-fade-edge));
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  -webkit-mask-image: var(--toast-fade-mask);
+  mask-image: var(--toast-fade-mask);
+  opacity: calc(1 - var(--toast-handoff-exit));
+  transform-origin: bottom center;
+  scale: calc(1 - 0.04 * var(--toast-handoff-place));
+  translate: 0 calc(-10px * var(--toast-handoff-place) - 2px * var(--toast-handoff-exit));
+}
+
+.app-toast[data-exit="replace"] > * {
+  /* 等新卡的内容足够清晰后，再淡掉旧卡的内容。 */
+  opacity: calc(1 - var(--toast-handoff-place) * var(--toast-handoff-place));
+}
+
 .app-toast__icon {
-  box-sizing: border-box;
-  flex: 0 0 20px;
-  width: 20px;
-  height: 20px;
-  margin: 0 10px 0 0;
-  padding: 3px;
+  flex: 0 0 1rem;
+  width: 1rem;
+  height: 1rem;
+  padding: 2px;
   border-radius: 50%;
 }
 
@@ -3160,25 +3198,28 @@ button:focus-visible {
 .app-toast__icon--info { color: var(--toast-icon-foreground); background: var(--accent); }
 
 .app-toast__content {
-  display: inline-block;
-  flex: 0 1 auto;
   min-width: 0;
-  font-size: inherit;
-  line-height: inherit;
+  max-height: 22vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .app-toast__close {
   display: grid;
-  flex: 0 0 20px;
-  width: 20px;
-  height: 20px;
-  margin-left: 6px;
+  flex: 0 0 1.5rem;
+  align-self: flex-start;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin-left: auto;
   place-items: center;
   border-radius: 50%;
+  background: transparent;
   color: var(--text-secondary);
   transition: background-color var(--motion-fast) ease-out, color var(--motion-fast) ease-out;
 }
 
+.app-toast__close:focus-visible,
 .app-toast__close:hover {
   background: var(--hover-bg);
   color: inherit;
@@ -3877,7 +3918,7 @@ textarea.app-input::-webkit-scrollbar { width: 0; height: 0; display: none; }
   @starting-style {
     .app-toast[data-state="open"] {
       opacity: 0;
-      translate: 0 -16px;
+      translate: 0 16px;
     }
   }
 }

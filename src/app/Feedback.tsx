@@ -3,7 +3,7 @@ import { DialogSurface } from "../components/DialogSurface";
 import * as Toast from "@radix-ui/react-toast";
 import i18next from "i18next";
 import { Check, Info, Trash2, TriangleAlert, X } from "lucide-react";
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 type ToastTone = "success" | "error" | "warning" | "info";
@@ -32,7 +32,7 @@ interface ToastState {
   id: number;
   tone: ToastTone;
   message: string;
-  exit?: { index: number; last: boolean };
+  exit?: "dismiss" | "replace";
 }
 
 interface ConfirmationState extends ConfirmOptions {
@@ -42,15 +42,18 @@ interface ConfirmationState extends ConfirmOptions {
 }
 
 const toastIcons = { success: Check, error: X, warning: TriangleAlert, info: Info } as const;
-const MAX_TOASTS = 3;
 const TOAST_REMOVE_MS = 220;
+const TOAST_HANDOFF_REMOVE_MS = 550;
+
+export function replaceToast(toasts: ToastState[], next: ToastState): ToastState[] {
+  const current = toasts[toasts.length - 1];
+  if (!current || current.exit) return [next];
+  return [toasts[0].exit === "replace" ? toasts[0] : { ...current, exit: "replace" }, next];
+}
 
 export function beginToastExit(toasts: ToastState[], id: number): ToastState[] {
-  const active = toasts.filter((toast) => !toast.exit);
-  const index = active.findIndex((toast) => toast.id === id);
-  if (index === -1) return toasts;
-  const exit = { index: active.length - 1 - index, last: active.length === 1 };
-  return toasts.map((toast) => toast.id === id ? { ...toast, exit } : toast);
+  const current = toasts[toasts.length - 1];
+  return current?.id === id && !current.exit ? [{ ...current, exit: "dismiss" }] : toasts;
 }
 
 export function normalizeToastMessage(message: string) {
@@ -71,20 +74,18 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
   const nextConfirmationId = useRef(0);
   const nextToastId = useRef(0);
 
+  const closeToast = useCallback((id: number) => {
+    setToasts((current) => beginToastExit(current, id));
+  }, []);
+
   const removeToast = useCallback((id: number) => {
     setToasts((current) => current.filter((toast) => toast.id !== id));
   }, []);
 
-  const closeToast = useCallback((id: number) => {
-    setToasts((current) => beginToastExit(current, id));
-    window.setTimeout(() => removeToast(id), TOAST_REMOVE_MS);
-  }, [removeToast]);
-
   const showToast = useCallback((tone: ToastTone, message: string) => {
-    const id = ++nextToastId.current;
-    setToasts((current) => [...current, { id, tone, message: normalizeToastMessage(message) }].slice(-MAX_TOASTS));
-    window.setTimeout(() => closeToast(id), 3200);
-  }, [closeToast]);
+    const toast = { id: ++nextToastId.current, tone, message: normalizeToastMessage(message) };
+    setToasts((current) => replaceToast(current, toast));
+  }, []);
 
   const confirm = useCallback((options: ConfirmOptions) => {
     // 连续确认可能合并到同一次渲染，新请求必须重新挂载才能播放进场。
@@ -96,7 +97,22 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
     setConfirmation((current) => current && current.result === undefined ? { ...current, result: confirmed } : current);
   };
 
-  const [toastExpanded, setToastExpanded] = useState(false);
+  const currentToast = toasts[toasts.length - 1];
+  const activeToastId = currentToast?.exit ? undefined : currentToast?.id;
+  const exitingToast = toasts[0]?.exit ? toasts[0] : undefined;
+
+  useEffect(() => {
+    if (activeToastId === undefined) return;
+    const timer = window.setTimeout(() => closeToast(activeToastId), 3200);
+    return () => window.clearTimeout(timer);
+  }, [activeToastId, closeToast]);
+
+  useEffect(() => {
+    if (!exitingToast) return;
+    const timer = window.setTimeout(() => removeToast(exitingToast.id),
+      exitingToast.exit === "replace" ? TOAST_HANDOFF_REMOVE_MS : TOAST_REMOVE_MS);
+    return () => window.clearTimeout(timer);
+  }, [exitingToast, removeToast]);
 
   // context value 必须引用稳定：toast 出现/消失只动 toasts state，不能反过来让
   // 依赖 useFeedback() 的 effect（编辑页加载、更新检查等）跟着重跑。
@@ -109,58 +125,37 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
     confirm,
   }), [showToast, confirm]);
 
-  const activeToastCount = toasts.filter((toast) => !toast.exit).length;
-  let activeToastIndex = 0;
-
   return (
     <FeedbackContext.Provider value={value}>
       <Toast.Provider swipeDirection="right">
         {children}
-        {[...toasts].reverse().map((toast, stackIndex) => {
-          const index = toast.exit?.index ?? activeToastIndex++;
+        {toasts.map((toast) => {
           const ToastIcon = toastIcons[toast.tone];
-          const collapsedScale = Math.max(0.84, 1 - index * 0.04);
-          const collapsedOffset = index * 10;
-          const expandedOffset = index * 52;
-          const toastStyle = {
-            "--toast-offset": `${collapsedOffset}px`,
-            "--toast-scale": collapsedScale,
-            "--toast-expanded-offset": `${expandedOffset}px`,
-            "--toast-transition-delay": `${Math.min(index * 18, 72)}ms`,
-            zIndex: toasts.length - stackIndex,
-          } as CSSProperties;
           return (
             <Toast.Root
               key={toast.id}
               forceMount
               open={!toast.exit}
-              data-last-exit={toast.exit?.last}
+              data-exit={toast.exit}
+              inert={Boolean(toast.exit)}
               duration={Infinity}
               onOpenChange={(open) => {
                 if (!open) closeToast(toast.id);
               }}
-              style={toastStyle}
-              className={`app-toast app-toast--${toast.tone}`}
+              className="app-toast"
             >
-              <ToastIcon className={`app-toast__icon app-toast__icon--${toast.tone}`} size={20} strokeWidth={2.5} aria-hidden="true" />
+              <ToastIcon className={`app-toast__icon app-toast__icon--${toast.tone}`} size={16} strokeWidth={2.5} aria-hidden="true" />
               <Toast.Description className="app-toast__content">{toast.message}</Toast.Description>
               <Toast.Close className="app-toast__close" aria-label={t("feedback.dismissToast")} title={t("feedback.dismissToast")}>
-                <X size={14} strokeWidth={2.5} aria-hidden="true" />
+                <X size={12} strokeWidth={2} aria-hidden="true" />
               </Toast.Close>
             </Toast.Root>
           );
         })}
-        <Toast.Viewport
-          className="app-toast-viewport"
-          style={{ "--toast-stack-height": `${activeToastCount ? (activeToastCount - 1) * 52 + 48 : 0}px` } as CSSProperties}
-          data-expanded={toastExpanded}
-          onPointerEnter={() => setToastExpanded(true)}
-          onPointerLeave={() => setToastExpanded(false)}
-          onFocusCapture={() => setToastExpanded(true)}
-          onBlurCapture={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setToastExpanded(false);
-          }}
-        />
+        <Toast.Viewport className="app-toast-viewport" data-handoff={exitingToast?.exit === "replace" || undefined}
+          onAnimationEnd={(event) => {
+            if (event.target === event.currentTarget && exitingToast?.exit === "replace") removeToast(exitingToast.id);
+          }} />
       </Toast.Provider>
 
       <DialogSurface
