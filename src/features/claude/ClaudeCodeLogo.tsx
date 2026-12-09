@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { frameAt, isGroupVisible, type ClawdScene, type ClawdSceneData } from "./clawdMotion";
+import stand from "./clawd/stand.json";
 
 const loaders: Record<ClawdScene, () => Promise<{ default: unknown }>> = {
   laptop: () => import("./clawd/laptop.json"),
@@ -8,7 +9,10 @@ const loaders: Record<ClawdScene, () => Promise<{ default: unknown }>> = {
   snooze: () => import("./clawd/snooze.json"),
 };
 
-/** 标志与动画交叉淡入淡出的时长，须与 style.css 里对应的 transition / animation 一致。 */
+/** 站立姿态随主包加载：首帧就有 logo，不必等动画数据块。 */
+const STAND = stand as unknown as ClawdSceneData;
+
+/** 末帧淡出的时长，须与 style.css 里 provider-logo-fade-out 一致。 */
 const FADE_MS = 160;
 
 /** 同色像素块合成一条路径：官方播放器就是整组一个 path，按帧整体显隐。 */
@@ -18,68 +22,69 @@ function pathD(rects: number[]): string {
   return d;
 }
 
+function ClawdSvg({ data, frame, leaving = false }: { data: ClawdSceneData; frame: number; leaving?: boolean }) {
+  const paths = useMemo(() => data.groups.map((group) => pathD(group.rects)), [data]);
+  return (
+    <svg className={`provider-page-brand__clawd${leaving ? " provider-page-brand__clawd--out" : ""}`} viewBox={data.viewBox} aria-hidden="true">
+      {data.groups.map((group, index) => (
+        <path key={index} fill={group.fill} d={paths[index]} visibility={isGroupVisible(group.opacity, frame) ? "visible" : "hidden"} />
+      ))}
+    </svg>
+  );
+}
+
 /**
- * Claude Code 页头 logo：静止时是原标志，触发时在同一个方框里换成官方 Clawd 像素动画，播完换回。
+ * Claude Code 页头 logo：静止与动画都是官方 Clawd 像素画，不存在「标志 ↔ 动画」两张图交替。
  * 帧号与显隐规则照搬 Claude 桌面端的 Clawd 播放器：12fps 向下取整、透明度 hold 关键帧、
  * 播一次停在最后一帧、循环按总帧数取模；系统「减弱动态效果」开启时不播。
  */
 export default function ClaudeCodeLogo({ scene, loop, onSceneEnd }: { scene: ClawdScene | null; loop: boolean; onSceneEnd: () => void }) {
-  const [loaded, setLoaded] = useState<{ scene: ClawdScene; data: ClawdSceneData } | null>(null);
-  // active = 动画在场。置 false 后 SVG 淡出、标志同时淡入，淡完再卸载，归位不硬切。
-  const [active, setActive] = useState(false);
+  // play = 正在播的那支；leaving = 刚播完那支的末帧，淡出后露出下面的站立姿态。
+  const [play, setPlay] = useState<ClawdSceneData | null>(null);
+  const [leaving, setLeaving] = useState<ClawdSceneData | null>(null);
   const [frame, setFrame] = useState(0);
   // 结束回调经 ref 转发：父组件每次渲染都会传入新的内联函数，不能让它重启动画。
   const endRef = useRef(onSceneEnd);
   useEffect(() => { endRef.current = onSceneEnd; });
 
   useEffect(() => {
-    if (!scene) { setActive(false); return; }
+    if (!scene) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { endRef.current(); return; }
-    setActive(true);
-    setFrame(0);
     let cancelled = false;
     void loaders[scene]().then(
-      (mod) => { if (!cancelled) setLoaded({ scene, data: mod.default as ClawdSceneData }); },
+      (mod) => { if (!cancelled) { setLeaving(null); setFrame(0); setPlay(mod.default as ClawdSceneData); } },
       () => { if (!cancelled) endRef.current(); },
     );
     return () => { cancelled = true; };
   }, [scene]);
 
   useEffect(() => {
-    if (active || !loaded) return;
-    const timer = window.setTimeout(() => setLoaded(null), FADE_MS + 40);
+    if (!leaving) return;
+    const timer = window.setTimeout(() => setLeaving(null), FADE_MS + 40);
     return () => window.clearTimeout(timer);
-  }, [active, loaded]);
-
-  // 淡出期间沿用刚播完的那支，让最后一帧留在原地淡出而不是直接消失。
-  const data = loaded && (scene ? loaded.scene === scene : true) ? loaded.data : null;
-  const paths = useMemo(() => data?.groups.map((group) => pathD(group.rects)), [data]);
+  }, [leaving]);
 
   useEffect(() => {
-    if (!scene || !data) return;
+    if (!play) return;
+    // 循环场景（CLI 升级中）由外部结束：场景一撤，同样走「末帧淡出回到站立」。
+    if (!scene) { setLeaving(play); setPlay(null); return; }
     const start = performance.now();
     let last = 0;
     let raf = 0;
     const tick = (now: number) => {
-      const next = frameAt(now - start, data.fr, data.op, loop);
-      if (next === null) { setFrame(data.op - 1); endRef.current(); return; }
+      const next = frameAt(now - start, play.fr, play.op, loop);
+      if (next === null) { setLeaving(play); setPlay(null); endRef.current(); return; }
       if (next !== last) { last = next; setFrame(next); }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [scene, data, loop]);
+  }, [scene, play, loop]);
 
   return (
-    <span className="provider-page-brand__logo-wrap">
-      <img src="/claude-code.svg" alt="" className={`provider-page-brand__logo${active ? " provider-page-brand__logo--hidden" : ""}`} draggable="false" />
-      {data && paths ? (
-        <svg className={`provider-page-brand__clawd${active ? "" : " provider-page-brand__clawd--hidden"}`} viewBox={data.viewBox} aria-hidden="true">
-          {data.groups.map((group, index) => (
-            <path key={index} fill={group.fill} d={paths[index]} visibility={isGroupVisible(group.opacity, frame) ? "visible" : "hidden"} />
-          ))}
-        </svg>
-      ) : null}
+    <span className="provider-page-brand__logo provider-page-brand__logo-wrap">
+      <ClawdSvg data={play ?? STAND} frame={play ? frame : 0} />
+      {leaving ? <ClawdSvg data={leaving} frame={leaving.op - 1} leaving /> : null}
     </span>
   );
 }

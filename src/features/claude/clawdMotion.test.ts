@@ -2,10 +2,11 @@ import { describe, expect, it } from "vitest";
 import crabwalk from "./clawd/crabwalk.json";
 import laptop from "./clawd/laptop.json";
 import snooze from "./clawd/snooze.json";
+import stand from "./clawd/stand.json";
 import stretch from "./clawd/stretch.json";
 import { clawdScenes, frameAt, isGroupVisible, randomScene, type ClawdSceneData } from "./clawdMotion";
 
-const scenes = { laptop, stretch, crabwalk, snooze } as unknown as Record<string, ClawdSceneData>;
+const scenes = { laptop, stretch, crabwalk, snooze, stand } as unknown as Record<string, ClawdSceneData>;
 
 describe("clawdMotion", () => {
   it("透明度按 hold 取值：不晚于当前帧的最后一个关键帧生效，首个关键帧之前不可见", () => {
@@ -29,7 +30,7 @@ describe("clawdMotion", () => {
     expect(frameAt(2050, 12, 20, true)).toBe(4);
   });
 
-  it("四支官方动画每一帧都有可见像素块，且体积不超过 16KB", () => {
+  it("四支官方动画与站立姿态每一帧都有可见像素块，且体积不超过 16KB", () => {
     for (const [name, scene] of Object.entries(scenes)) {
       expect(scene.fr).toBe(12);
       for (let frame = 0; frame < scene.op; frame += 1) {
