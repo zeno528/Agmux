@@ -1660,6 +1660,53 @@ fn update_profile_config_clears_active_live_auth_when_editor_is_empty() {
     assert!(!context.paths.codex_home.join("auth.json").exists());
 }
 
+/// live 配置损坏时改端点：必须失败，且库里的端点保持原值（先写 live 后提交库）
+#[test]
+fn update_profile_keeps_database_when_active_live_config_is_corrupt() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = crate::paths::from_home(home.path()).unwrap();
+    paths.ensure().unwrap();
+    std::fs::create_dir_all(&paths.codex_home).unwrap();
+    std::fs::write(
+        paths.codex_config(),
+        r#"
+model = "glm-5.3"
+model_provider = "ZAI"
+
+[model_providers.ZAI]
+name = "ZAI"
+base_url = "https://old.example"
+experimental_bearer_token = "old-key"
+"#,
+    )
+    .unwrap();
+
+    let context = AppContext::new(paths).unwrap();
+    let profile = context.codex_capture_profile("ZAI").unwrap();
+    context.codex_apply_profile(&profile.id).unwrap();
+    // 运行中的 Codex 或用户把 live 配置改坏
+    std::fs::write(context.paths.codex_config(), "broken = [toml").unwrap();
+
+    assert!(context
+        .codex_update_profile(
+            &profile.id,
+            "ZAI",
+            None,
+            Some("https://new.example"),
+            None,
+            None,
+        )
+        .is_err());
+
+    let stored = context.database.codex_profile(&profile.id).unwrap();
+    let body = stored.payload.provider_body.unwrap();
+    assert!(body.contains("https://old.example"));
+    assert!(
+        !body.contains("https://new.example"),
+        "live 写入失败后库里已经是新端点"
+    );
+}
+
 #[test]
 fn update_profile_writes_back_to_active_live_config() {
     let home = tempfile::tempdir().unwrap();

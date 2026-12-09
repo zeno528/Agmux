@@ -32,8 +32,6 @@ function cardProfile(profile: ClaudeProfileSummary) {
     icon: profile.icon,
     kind: "third_party" as const,
     provider: profile.kind ?? null,
-    model: profile.model,
-    reasoning_effort: profile.reasoning_effort,
     plan_type: null,
     admin_url: profile.admin_url,
     show_balance: profile.show_balance,
@@ -77,7 +75,7 @@ function ClaudeProfileCard({ profile, active, busy, testing, activationEpoch, co
   });
   return (
     <SortableCard id={profile.id} active={active} onClick={onEdit} title={t("card.clickToEdit")} handleTitle={t("card.dragToReorder")}>
-      <ProfileCardContent profile={cardProfile(profile)} hideModel balanceInfos={balance.balanceInfos} balanceError={balance.balanceError} balanceRefreshing={balance.balanceRefreshing} onRefreshBalance={balance.refreshBalance} onOpenAdmin={() => void api.openUrl(profile.admin_url!).catch((error) => feedback.error(String(error)))} />
+      <ProfileCardContent profile={cardProfile(profile)} balanceInfos={balance.balanceInfos} balanceError={balance.balanceError} balanceRefreshing={balance.balanceRefreshing} onRefreshBalance={balance.refreshBalance} onOpenAdmin={() => void api.openUrl(profile.admin_url!).catch((error) => feedback.error(String(error)))} />
       <ProfileCardActions modelControl={
         <ProfileModelSelector model={explicitModel || (preference?.saved ? preference.model : "")} effort={profile.reasoning_effort} levels={claudeEffortLevels} disabled={busy}
           formatModelLabel={(value) => setOneMillionModelSuffix(value, false)}

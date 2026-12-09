@@ -30,30 +30,34 @@ fn find_main_process_ids(manual_path: Option<&str>) -> Vec<u32> {
     collect_process_ids(|process| is_windows_main_process(process, manual_path))
 }
 
-/// PID 复用防御：优雅等待窗口内 PID 可能被系统复用，击杀前必须复核进程
-/// 仍是 Codex，避免误杀无辜进程。
-pub fn terminate_process_ids(ids: &[u32]) {
+/// 桌面应用进程的身份判定：重启阶梯的强杀与退出复核都按它鉴别 PID。
+pub type ProcessIdentity = fn(&sysinfo::Process) -> bool;
+
+/// Codex 桌面进程的身份判定（不含手动路径覆盖）。
+pub(crate) fn is_codex_process(process: &sysinfo::Process) -> bool {
+    is_codex_desktop_process(process, None)
+}
+
+/// PID 复用防御：优雅等待窗口内 PID 可能被系统复用，击杀前必须重新取进程表复核身份
+/// （Codex 与 Claude Desktop 各自传入判定），避免误杀无辜进程。
+pub fn terminate_process_ids(ids: &[u32], is_client: ProcessIdentity) {
     let system = process_system();
     for id in ids {
         if let Some(process) = system.process(Pid::from_u32(*id)) {
-            if is_codex_desktop_process(process, None) {
+            if is_client(process) {
                 let _ = process.kill();
             }
         }
     }
 }
 
-/// 同样的身份复核用于退出判定：PID 被复用成非 Codex 进程时按“已退出”处理，
+/// 同样的身份复核用于退出判定：PID 被复用成其他进程时按“已退出”处理，
 /// 重启流程可以继续，而不是等到超时后报错。
-pub fn running_process_ids(ids: &[u32]) -> Vec<u32> {
+pub fn running_process_ids(ids: &[u32], is_client: ProcessIdentity) -> Vec<u32> {
     let system = process_system();
     ids.iter()
         .copied()
-        .filter(|id| {
-            system
-                .process(Pid::from_u32(*id))
-                .is_some_and(|process| is_codex_desktop_process(process, None))
-        })
+        .filter(|id| system.process(Pid::from_u32(*id)).is_some_and(is_client))
         .collect()
 }
 
@@ -84,15 +88,16 @@ pub enum ShutdownOutcome {
     Timeout,
 }
 
-/// 结束 Codex 进程的先礼后兵阶梯：请求优雅退出 → 等待 → 超时强杀兜底。
-pub fn shutdown_process_ids(ids: &[u32]) -> ShutdownOutcome {
+/// 结束桌面应用进程的先礼后兵阶梯：请求优雅退出 → 等待 → 超时强杀兜底；
+/// `is_client` 鉴别 PID 仍属于目标应用（Codex 或 Claude Desktop）。
+pub fn shutdown_process_ids(ids: &[u32], is_client: ProcessIdentity) -> ShutdownOutcome {
     shutdown_process_ids_with(
         ids,
         GRACEFUL_EXIT_TIMEOUT_MS,
         FORCE_EXIT_TIMEOUT_MS,
         request_graceful_quit,
-        terminate_process_ids,
-        running_process_ids,
+        |ids| terminate_process_ids(ids, is_client),
+        |ids| running_process_ids(ids, is_client),
         std::thread::sleep,
     )
 }
@@ -342,7 +347,7 @@ pub fn launch_codex(manual_path: Option<&str>) -> AppResult<()> {
         let app = manual_path
             .map(PathBuf::from)
             .filter(|path| path.extension().and_then(|value| value.to_str()) == Some("app"))
-            .or_else(macos_app_candidate)
+            .or_else(|| macos_app_candidate(&CODEX_APPS))
             .ok_or_else(|| app_err!("未找到可启动的 Codex/ChatGPT 桌面应用"))?;
         // 先走常规 open -a；SIGKILL 结束主进程后 LaunchServices 的“运行中”状态
         // 存在短暂窗口未同步，open -a 会向已死实例转发激活事件而失败
@@ -350,10 +355,10 @@ pub fn launch_codex(manual_path: Option<&str>) -> AppResult<()> {
         // “重启后拉不起来”。此时改用 open -n 强制启动新实例绕开陈旧状态；
         // 若真有实例存活的竞态，应用自身的单实例机制会让新进程转发事件后
         // 退出并激活旧实例，同样无害。
-        if macos_open_app(&app, false).is_ok() {
+        if macos_open_app(&app, false, "Codex").is_ok() {
             return Ok(());
         }
-        macos_open_app(&app, true)
+        macos_open_app(&app, true, "Codex")
     }
 
     #[cfg(not(any(windows, target_os = "macos")))]
@@ -367,12 +372,12 @@ pub fn launch_codex(manual_path: Option<&str>) -> AppResult<()> {
 /// 只 spawn 不查退出码，-600 等失败会被静默吞掉，只能靠上层轮询超时暴露）。
 /// 通用原语：Claude Desktop 的重启同样复用。
 #[cfg(target_os = "macos")]
-pub(crate) fn macos_open_app(app: &Path, force_new_instance: bool) -> AppResult<()> {
+pub(crate) fn macos_open_app(app: &Path, force_new_instance: bool, client: &str) -> AppResult<()> {
     let output = Command::new("open")
         .args(macos_open_args(app, force_new_instance))
         .stdin(Stdio::null())
         .output()
-        .map_err(|error| app_err!("无法启动 Codex: {error}"))?;
+        .map_err(|error| app_err!("无法启动 {client}: {error}"))?;
     if output.status.success() {
         return Ok(());
     }
@@ -382,7 +387,7 @@ pub(crate) fn macos_open_app(app: &Path, force_new_instance: bool) -> AppResult<
     } else {
         detail
     };
-    Err(app_err!("无法启动 Codex: {detail}"))
+    Err(app_err!("无法启动 {client}: {detail}"))
 }
 
 #[cfg(target_os = "macos")]
@@ -477,14 +482,17 @@ fn windows_standalone_executable(manual_path: Option<&str>) -> Option<PathBuf> {
 }
 
 #[cfg(target_os = "macos")]
-fn macos_app_candidate() -> Option<PathBuf> {
+const CODEX_APPS: [&str; 4] = [
+    "Codex.app",
+    "OpenAI Codex.app",
+    "OpenAI.Codex.app",
+    "ChatGPT.app",
+];
+
+/// 在 /Applications 与 ~/Applications 下按候选名顺序找第一个存在的应用包。
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_app_candidate(names: &[&str]) -> Option<PathBuf> {
     let home = crate::paths::home_dir();
-    let names = [
-        "Codex.app",
-        "OpenAI Codex.app",
-        "OpenAI.Codex.app",
-        "ChatGPT.app",
-    ];
     let roots = [PathBuf::from("/Applications"), home.join("Applications")];
     roots
         .iter()
@@ -537,7 +545,7 @@ pub fn codex_display_path(manual_path: Option<&str>) -> (String, String) {
 
     #[cfg(target_os = "macos")]
     {
-        let path = macos_app_candidate()
+        let path = macos_app_candidate(&CODEX_APPS)
             .map(|value| value.display().to_string())
             .unwrap_or_else(|| "未识别".into());
         (path, "auto".into())

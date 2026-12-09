@@ -339,10 +339,7 @@ impl AppContext {
     }
 
     pub fn mcp_sync_preview(&self, tool: SkillTool) -> Result<McpSyncPreview, McpSyncError> {
-        let _guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _guard = self.operation_guard()?;
         let mut records = self.database.mcp_server_records()?;
         if self.import_new_mcp_servers(tool, &records)? {
             records = self.database.mcp_server_records()?;
@@ -605,10 +602,7 @@ impl AppContext {
     /// 用户显式操作：数据库镜像写回 live config.toml（配置损坏/段丢失后的恢复）。
     /// 返回恢复的服务器数量。
     pub fn restore_mcp_from_database(&self) -> AppResult<usize> {
-        let _guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _guard = self.operation_guard()?;
         let records = self.database.mcp_server_records()?;
         if !records.iter().any(|record| record.codex_installed) {
             return Err(app_err!("数据库中没有 MCP 镜像可恢复"));
@@ -652,10 +646,7 @@ impl AppContext {
         spec: McpServerSpec,
         fragment: Option<&str>,
     ) -> AppResult<()> {
-        let _guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _guard = self.operation_guard()?;
 
         let name = spec.name.trim().to_string();
         if name.is_empty() {
@@ -805,10 +796,7 @@ impl AppContext {
         tool: SkillTool,
         enabled: bool,
     ) -> AppResult<()> {
-        let _guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _guard = self.operation_guard()?;
         if codex_config::is_managed_mcp_name(name) {
             return Err(app_err!("「{name}」由 Codex 官方应用自动管理，不能切换"));
         }
@@ -928,10 +916,7 @@ impl AppContext {
     /// 不改任何 live 文件或 Claude 快照。不能用 codex_save_mcp_server / codex_delete_mcp_server
     /// 代替，因为它们会同时修改 live，无法表达仅采纳外部差异。
     pub fn set_mcp_mirror_entries(&self, actions: &[McpDiffEntryAction]) -> AppResult<usize> {
-        let _guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _guard = self.operation_guard()?;
         if actions.is_empty() {
             return Ok(0);
         }
@@ -997,10 +982,7 @@ impl AppContext {
     /// （逐条调用会各备份一次，把保留池里操作前的备份挤掉）。
     /// 不能走 write_mcp_section_to_live——那是整段替换语义，会清掉 live 里其他服务器并重排段内条目。
     pub fn revert_mcp_live_entries(&self, actions: &[McpDiffEntryAction]) -> AppResult<usize> {
-        let _guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _guard = self.operation_guard()?;
         if actions.is_empty() {
             return Ok(0);
         }
@@ -1044,10 +1026,7 @@ impl AppContext {
     }
 
     pub(super) fn delete_mcp_server_for_tool(&self, name: &str, tool: SkillTool) -> AppResult<()> {
-        let _guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _guard = self.operation_guard()?;
         uninstall_mcp_server(&self.database, &self.paths, name, tool)?;
         tauri_plugin_log::log::info!(
             "[mcp.config.delete] server={name:?} tool={tool:?} outcome=success msg=\"MCP 已从当前客户端卸载\""

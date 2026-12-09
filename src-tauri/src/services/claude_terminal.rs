@@ -223,10 +223,7 @@ impl AppContext {
     /// 激活项直接启动 Claude Code；非激活项写覆盖文件再启动终端。
     /// 目录缺失、终端起不来都返回 Err，由调用方透出给用户——这是用户主动点的操作。
     pub fn claude_open_terminal(&self, id: &str, cwd: Option<&str>) -> AppResult<()> {
-        let guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let guard = self.operation_guard()?;
         let profile = self.database.claude_profile(id)?;
         let dir = checked_cwd(cwd)?;
 
@@ -501,6 +498,16 @@ pub(super) fn macos_login_shell(
     path.ok_or_else(|| app_err!("无法识别用户登录 shell"))
 }
 
+/// 能跑 POSIX 启动脚本的登录 shell；nushell/tcsh 等解析不了，回退系统 zsh（PATH 靠 -l 登录态加载）。
+#[cfg(target_os = "macos")]
+pub(super) fn macos_posix_login_shell() -> AppResult<PathBuf> {
+    let shell = macos_login_shell(std::env::var_os("SHELL").as_deref(), macos_shell_record)?;
+    Ok(match shell.file_name().and_then(|name| name.to_str()) {
+        Some("sh" | "bash" | "zsh" | "dash" | "fish") => shell,
+        _ => PathBuf::from("/bin/zsh"),
+    })
+}
+
 #[cfg(target_os = "macos")]
 pub(super) fn macos_shell_record() -> AppResult<String> {
     let user = Command::new("/usr/bin/id")
@@ -549,16 +556,7 @@ fn launch_ghostty(
     if !Path::new(GHOSTTY_BIN).is_file() {
         return Err(app_err!("未安装 Ghostty（/Applications/Ghostty.app）"));
     }
-    let shell = macos_login_shell(std::env::var_os("SHELL").as_deref(), macos_shell_record)?;
-    // nushell/tcsh 等解析不了 POSIX 启动脚本，回退系统 zsh（PATH 靠 -l 登录态加载）
-    let shell = if matches!(
-        shell.file_name().and_then(|name| name.to_str()),
-        Some("sh" | "bash" | "zsh" | "dash" | "fish")
-    ) {
-        shell
-    } else {
-        PathBuf::from("/bin/zsh")
-    };
+    let shell = macos_posix_login_shell()?;
     let native = super::claude_cli::native_path(&crate::paths::home_dir());
     let script = ghostty_launch_script(
         dir,

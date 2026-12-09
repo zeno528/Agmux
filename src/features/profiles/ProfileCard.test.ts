@@ -19,7 +19,7 @@ it.each(["official", "minimax", "ZAI", "zhipu"])("%s 用量药丸统一显示剩
   const i18n = createInstance();
   void i18n.init({ lng: "zh", resources: { zh: { profiles: zhProfiles }, en: { profiles: enProfiles } }, initAsync: false });
   const render = () => renderToStaticMarkup(createElement(I18nextProvider, { i18n }, createElement(ProfileCardContent, {
-    profile: { name: "Test", icon: null, kind: kind === "official" ? "official" : "third_party", provider: kind === "official" ? null : kind, model: null, reasoning_effort: null, plan_type: null, admin_url: null, show_balance: true },
+    profile: { name: "Test", icon: null, kind: kind === "official" ? "official" : "third_party", provider: kind === "official" ? null : kind, plan_type: null, admin_url: null, show_balance: true },
     balanceInfos: [{ currency: "", total_balance: "", usage_percent: 20, usage_label: "5小时", usage_reset: "2h", weekly_usage_percent: 90, weekly_label: "7天", weekly_reset: "3d" }],
     balanceError: "", balanceRefreshing: false,
   })));
@@ -101,11 +101,6 @@ describe("ProfileCard 官网入口", () => {
   it("让浅色模式的用量成功百分比使用高对比度绿色", () => {
     expect(styles).toContain("--success-text: #27c840;");
     expect(styles).toContain(".chip-success {\n  color: var(--success-text);");
-  });
-
-  it("用普通文字显示推理等级", () => {
-    expect(source).toContain('{profile.reasoning_effort ? <><span aria-hidden="true">·</span><span>{profile.reasoning_effort}</span></> : null}');
-    expect(source).not.toContain('<span className="apple-chip">{profile.reasoning_effort}</span>');
   });
 
   it("卡片只常驻使用与更多，菜单保留测试和删除门控", () => {

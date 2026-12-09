@@ -232,7 +232,50 @@ pub(super) fn distribute_skill(
     repository: &Path,
     name: &str,
 ) -> AppResult<()> {
-    replace_skill(&repository.join(name), &tool.skills_dir(home).join(name))
+    let target = tool.skills_dir(home).join(name);
+    // 目标目录里可能是用户自己的同名 Skill：内容不同就先留存再覆盖
+    if target.is_dir() && !directories_equal(&repository.join(name), &target) {
+        stash_distributed_skill(tool, repository, name, &target)?;
+    }
+    replace_skill(&repository.join(name), &target)
+}
+
+/// 分发副本无法判定归属（可能是用户自己的同名 Skill，或被用户改过）：
+/// 与仓库正本逐字节一致才直接移除，否则先复制进备份目录留存。
+pub(super) fn remove_distributed_skill(
+    tool: SkillTool,
+    home: &Path,
+    repository: &Path,
+    name: &str,
+) -> AppResult<()> {
+    let distributed = tool.skills_dir(home).join(name);
+    if !distributed.is_dir() {
+        return Ok(());
+    }
+    if !directories_equal(&repository.join(name), &distributed) {
+        stash_distributed_skill(tool, repository, name, &distributed)?;
+    }
+    skill_io(fs::remove_dir_all(distributed))
+}
+
+/// 与 backup_skill 同一备份目录，按端加前缀区分（正本备份是纯时间戳目录）。
+fn stash_distributed_skill(
+    tool: SkillTool,
+    repository: &Path,
+    name: &str,
+    distributed: &Path,
+) -> AppResult<()> {
+    let tool_dir = match tool {
+        SkillTool::Codex => "codex",
+        SkillTool::Claude => "claude",
+    };
+    copy_skill_directory(
+        distributed,
+        &repository
+            .join(SKILL_BACKUP_DIRECTORY)
+            .join(name)
+            .join(format!("{tool_dir}-{}", now_ms())),
+    )
 }
 
 pub(super) fn replace_skill(source: &Path, target: &Path) -> AppResult<()> {
@@ -444,13 +487,10 @@ impl AppContext {
         let Some(home) = self.paths.codex_home.parent().map(Path::to_path_buf) else {
             return Err(app_err!("无法定位用户主目录"));
         };
+        let repository = skill_repository(&self.paths.root);
         let name = name.to_string();
         tauri::async_runtime::spawn_blocking(move || {
-            let distributed = tool.skills_dir(&home).join(&name);
-            if distributed.is_dir() {
-                skill_io(fs::remove_dir_all(distributed))?;
-            }
-            Ok(())
+            remove_distributed_skill(tool, &home, &repository, &name)
         })
         .await
         .map_err(|error| app_err!("Skill 停用任务失败: {error}"))?
@@ -468,13 +508,11 @@ impl AppContext {
             if !stored.is_dir() {
                 return Err(app_err!("Skill 不存在"));
             }
-            skill_io(fs::remove_dir_all(&stored))?;
+            // 先处理分发副本：正本还在，才能据此判断副本是否被改过
             for tool in [SkillTool::Codex, SkillTool::Claude] {
-                let distributed = tool.skills_dir(&home).join(&name);
-                if distributed.is_dir() {
-                    skill_io(fs::remove_dir_all(distributed))?;
-                }
+                remove_distributed_skill(tool, &home, &repository, &name)?;
             }
+            skill_io(fs::remove_dir_all(&stored))?;
             let mut sources = read_skill_sources(&repository);
             sources.remove(&name);
             write_skill_sources(&repository, &sources)
@@ -784,6 +822,66 @@ mod tests {
                 .unwrap(),
             0
         );
+    }
+
+    #[tokio::test]
+    async fn distributed_copy_that_differs_from_repository_is_stashed_not_lost() {
+        let (home, context) = test_context();
+        let source = home.path().join("Downloads/mine");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(source.join("SKILL.md"), "---\ndescription: 正本\n---\n").unwrap();
+        context
+            .import_skill(&source.display().to_string())
+            .await
+            .unwrap();
+        // 用户自己的同名 Skill 先占着目标目录
+        let mine = SkillTool::Claude.skills_dir(home.path()).join("mine");
+        std::fs::create_dir_all(&mine).unwrap();
+        std::fs::write(mine.join("SKILL.md"), "user owned\n").unwrap();
+        let backups = skill_repository(&context.paths.root)
+            .join(SKILL_BACKUP_DIRECTORY)
+            .join("mine");
+        let stashed = |marker: &str| {
+            std::fs::read_dir(&backups)
+                .map(|entries| {
+                    entries.flatten().any(|entry| {
+                        std::fs::read_to_string(entry.path().join("SKILL.md"))
+                            .is_ok_and(|text| text.contains(marker))
+                    })
+                })
+                .unwrap_or(false)
+        };
+
+        // 启用：覆盖之前把用户的那一份留存
+        context
+            .enable_skill("mine", SkillTool::Claude)
+            .await
+            .unwrap();
+        assert!(std::fs::read_to_string(mine.join("SKILL.md"))
+            .unwrap()
+            .contains("正本"));
+        assert!(stashed("user owned"), "用户自己的同名 Skill 被直接覆盖了");
+
+        // 被用户改过的副本：停用时同样留存，不直接删
+        std::fs::write(mine.join("SKILL.md"), "user edit\n").unwrap();
+        context
+            .disable_skill("mine", SkillTool::Claude)
+            .await
+            .unwrap();
+        assert!(!mine.exists());
+        assert!(stashed("user edit"), "被用户改过的副本被直接删除了");
+
+        // 与正本一致的副本没有可丢的内容：不留存
+        context
+            .enable_skill("mine", SkillTool::Codex)
+            .await
+            .unwrap();
+        let before = std::fs::read_dir(&backups).unwrap().count();
+        context
+            .disable_skill("mine", SkillTool::Codex)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_dir(&backups).unwrap().count(), before);
     }
 
     #[tokio::test]

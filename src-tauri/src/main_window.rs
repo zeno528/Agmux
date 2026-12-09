@@ -328,4 +328,139 @@ mod tests {
         assert_eq!(lifecycle.phase, Phase::Ready);
         assert_eq!(lifecycle.finish_startup(), None);
     }
+
+    /// 固定种子的随机调用序列逐步对照期望值模型：从全部 20 个初始状态出发，
+    /// 每一步后相位、排队目标与 keep_alive 都必须与模型一致。
+    #[test]
+    fn random_operation_sequences_follow_the_lifecycle_model() {
+        /// splitmix64：固定种子，失败可复现。
+        struct Rng(u64);
+        impl Rng {
+            fn next(&mut self) -> u64 {
+                self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+                let mut z = self.0;
+                z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+                z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+                z ^ (z >> 31)
+            }
+        }
+
+        const OPERATIONS: [&str; 5] = [
+            "queue",
+            "finish_startup",
+            "take_destination",
+            "finish_destruction",
+            "allow_close",
+        ];
+        const PHASES: [Phase; 5] = [
+            Phase::Starting,
+            Phase::Ready,
+            Phase::Destroying,
+            Phase::TrayOnly,
+            Phase::Rebuilding,
+        ];
+        const QUEUED: [Option<Destination>; 4] = [
+            None,
+            Some(Destination::Main),
+            Some(Destination::Settings),
+            Some(Destination::Accounts),
+        ];
+        let destinations = [
+            Destination::Main,
+            Destination::Settings,
+            Destination::Accounts,
+        ];
+        let mut rng = Rng(0x5EED_C0DE);
+        let mut seen = [false; OPERATIONS.len() * PHASES.len()];
+        for phase in PHASES {
+            for queued in QUEUED {
+                for _ in 0..25 {
+                    let window = MainWindow(Mutex::new(Lifecycle {
+                        phase,
+                        destination: queued,
+                    }));
+                    let (mut expected_phase, mut expected) = (phase, queued);
+                    let mut log = Vec::new();
+                    for _ in 0..40 {
+                        let operation = (rng.next() % OPERATIONS.len() as u64) as usize;
+                        let destination = destinations[(rng.next() % 3) as usize];
+                        log.push((OPERATIONS[operation], destination));
+                        seen[operation * PHASES.len() + expected_phase as usize] = true;
+                        if operation == 4 {
+                            window.allow_close();
+                            if expected_phase != Phase::Destroying {
+                                expected_phase = Phase::Ready;
+                                expected = None;
+                            }
+                        } else {
+                            let mut lifecycle = window.0.lock().unwrap();
+                            match operation {
+                                0 => {
+                                    lifecycle.queue(destination);
+                                    if destination != Destination::Main || expected.is_none() {
+                                        expected = Some(destination);
+                                    }
+                                }
+                                1 => {
+                                    let completes = matches!(
+                                        expected_phase,
+                                        Phase::Starting | Phase::Rebuilding
+                                    );
+                                    let model = completes.then(|| {
+                                        (expected_phase == Phase::Rebuilding, expected.take())
+                                    });
+                                    assert_eq!(lifecycle.finish_startup(), model, "{log:?}");
+                                    if completes {
+                                        expected_phase = Phase::Ready;
+                                    }
+                                }
+                                2 => {
+                                    let model = if matches!(
+                                        expected_phase,
+                                        Phase::Starting | Phase::Rebuilding
+                                    ) {
+                                        expected.take()
+                                    } else {
+                                        None
+                                    };
+                                    assert_eq!(lifecycle.take_destination(), model, "{log:?}");
+                                }
+                                _ => {
+                                    let model = (expected_phase == Phase::Destroying).then(|| {
+                                        if expected.is_some() {
+                                            Phase::Rebuilding
+                                        } else {
+                                            Phase::TrayOnly
+                                        }
+                                    });
+                                    assert_eq!(lifecycle.finish_destruction(), model, "{log:?}");
+                                    if let Some(phase) = model {
+                                        expected_phase = phase;
+                                    }
+                                }
+                            }
+                        }
+                        assert_eq!(
+                            window.keep_alive(),
+                            matches!(
+                                expected_phase,
+                                Phase::Destroying | Phase::TrayOnly | Phase::Rebuilding
+                            ),
+                            "{log:?}"
+                        );
+                        let lifecycle = window.0.lock().unwrap();
+                        assert_eq!(
+                            (lifecycle.phase, lifecycle.destination),
+                            (expected_phase, expected),
+                            "{log:?}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(
+            seen.iter().all(|&hit| hit),
+            "随机序列未覆盖全部 (操作, 相位) 组合: {seen:?}"
+        );
+    }
 }

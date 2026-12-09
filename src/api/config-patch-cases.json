@@ -1,0 +1,652 @@
+{
+  "cases": [
+    {
+      "name": "context override: enable writes both keys beside existing root keys",
+      "patch": "contextOverride",
+      "text": "model = \"gpt-5.6\"\n",
+      "args": {
+        "enabled": true,
+        "compactTokenLimit": 900000
+      },
+      "present": [
+        "model = \"gpt-5.6\"",
+        "model_context_window = 1000000",
+        "model_auto_compact_token_limit = 900000"
+      ],
+      "absent": []
+    },
+    {
+      "name": "context override: enable replaces the previous values",
+      "patch": "contextOverride",
+      "text": "model = \"gpt-5.6\"\nmodel_context_window = 272000\nmodel_auto_compact_token_limit = 200000\n",
+      "args": {
+        "enabled": true,
+        "compactTokenLimit": 900000
+      },
+      "present": [
+        "model = \"gpt-5.6\"",
+        "model_context_window = 1000000",
+        "model_auto_compact_token_limit = 900000"
+      ],
+      "absent": [
+        "model_context_window = 272000",
+        "model_auto_compact_token_limit = 200000"
+      ]
+    },
+    {
+      "name": "context override: enable keeps every other line and table",
+      "patch": "contextOverride",
+      "text": "model = \"gpt-5.6\"\n\n[features]\n# keep this comment\ngoals = true\n\n[mcp_servers.test]\ncommand = \"node\"\n",
+      "args": {
+        "enabled": true,
+        "compactTokenLimit": 750000
+      },
+      "present": [
+        "model = \"gpt-5.6\"",
+        "model_context_window = 1000000",
+        "model_auto_compact_token_limit = 750000",
+        "[features]",
+        "# keep this comment",
+        "goals = true",
+        "[mcp_servers.test]",
+        "command = \"node\""
+      ],
+      "absent": []
+    },
+    {
+      "name": "context override: enable on a document without root keys",
+      "patch": "contextOverride",
+      "text": "[features]\ngoals = true\n",
+      "args": {
+        "enabled": true,
+        "compactTokenLimit": 900000
+      },
+      "present": [
+        "model_context_window = 1000000",
+        "model_auto_compact_token_limit = 900000",
+        "[features]",
+        "goals = true"
+      ],
+      "absent": []
+    },
+    {
+      "name": "context override: CRLF input keeps the patched keys",
+      "patch": "contextOverride",
+      "text": "model = \"gpt-5.6\"\r\nmodel_context_window = 272000\r\n",
+      "args": {
+        "enabled": true,
+        "compactTokenLimit": 900000
+      },
+      "present": [
+        "model = \"gpt-5.6\"",
+        "model_context_window = 1000000",
+        "model_auto_compact_token_limit = 900000"
+      ],
+      "absent": [
+        "model_context_window = 272000"
+      ]
+    },
+    {
+      "name": "context override: disable removes both keys and nothing else",
+      "patch": "contextOverride",
+      "text": "model = \"gpt-5.6\"\nmodel_context_window = 1000000\nmodel_auto_compact_token_limit = 900000\n\n[features]\ngoals = true\n",
+      "args": {
+        "enabled": false
+      },
+      "present": [
+        "model = \"gpt-5.6\"",
+        "[features]",
+        "goals = true"
+      ],
+      "absent": [
+        "model_context_window = 1000000",
+        "model_auto_compact_token_limit = 900000"
+      ]
+    },
+    {
+      "name": "context override: disable on a document without the keys is a no-op",
+      "patch": "contextOverride",
+      "text": "model = \"gpt-5.6\"\n\n[features]\ngoals = true\n",
+      "args": {
+        "enabled": false
+      },
+      "present": [
+        "model = \"gpt-5.6\"",
+        "[features]",
+        "goals = true"
+      ],
+      "absent": [
+        "model_context_window = 1000000",
+        "model_auto_compact_token_limit = 900000"
+      ]
+    },
+    {
+      "name": "system proxy: enable creates the features table",
+      "patch": "systemProxy",
+      "text": "model = \"gpt-5.6\"\n",
+      "args": {
+        "enabled": true
+      },
+      "present": [
+        "model = \"gpt-5.6\"",
+        "[features]",
+        "respect_system_proxy = true"
+      ],
+      "absent": []
+    },
+    {
+      "name": "system proxy: enable keeps the features table and its neighbours",
+      "patch": "systemProxy",
+      "text": "[features]\n# user comment stays\ngoals = true\n\n[mcp_servers.test]\ncommand = \"node\"\n",
+      "args": {
+        "enabled": true
+      },
+      "present": [
+        "[features]",
+        "# user comment stays",
+        "goals = true",
+        "respect_system_proxy = true",
+        "[mcp_servers.test]",
+        "command = \"node\""
+      ],
+      "absent": []
+    },
+    {
+      "name": "system proxy: enable overwrites an explicit false",
+      "patch": "systemProxy",
+      "text": "[features]\nrespect_system_proxy = false\ngoals = true\n",
+      "args": {
+        "enabled": true
+      },
+      "present": [
+        "[features]",
+        "goals = true",
+        "respect_system_proxy = true"
+      ],
+      "absent": [
+        "respect_system_proxy = false"
+      ]
+    },
+    {
+      "name": "system proxy: enable finds a features table that only exists as a parent table",
+      "patch": "systemProxy",
+      "text": "[features.context_management]\nexperimental_mode = true\n",
+      "args": {
+        "enabled": true
+      },
+      "present": [
+        "[features]",
+        "respect_system_proxy = true",
+        "[features.context_management]",
+        "experimental_mode = true"
+      ],
+      "absent": []
+    },
+    {
+      "name": "system proxy: disable removes only the key",
+      "patch": "systemProxy",
+      "text": "[features]\ngoals = true\nrespect_system_proxy = true\n\n[mcp_servers.test]\ncommand = \"node\"\n",
+      "args": {
+        "enabled": false
+      },
+      "present": [
+        "[features]",
+        "goals = true",
+        "[mcp_servers.test]",
+        "command = \"node\""
+      ],
+      "absent": [
+        "respect_system_proxy = true"
+      ]
+    },
+    {
+      "name": "system proxy: disable on a document without the key is a no-op",
+      "patch": "systemProxy",
+      "text": "[features]\ngoals = true\n",
+      "args": {
+        "enabled": false
+      },
+      "present": [
+        "[features]",
+        "goals = true"
+      ],
+      "absent": [
+        "respect_system_proxy = true"
+      ]
+    },
+    {
+      "name": "context management: enable writes the section under features",
+      "patch": "contextManagement",
+      "text": "[features]\ngoals = true\n\n[mcp_servers.test]\ncommand = \"node\"\n",
+      "args": {
+        "enabled": true
+      },
+      "present": [
+        "[features]",
+        "goals = true",
+        "[features.context_management]",
+        "experimental_mode = true",
+        "[mcp_servers.test]",
+        "command = \"node\""
+      ],
+      "absent": []
+    },
+    {
+      "name": "context management: enable on a document without features",
+      "patch": "contextManagement",
+      "text": "model = \"gpt-5.6\"\n",
+      "args": {
+        "enabled": true
+      },
+      "present": [
+        "model = \"gpt-5.6\"",
+        "[features.context_management]",
+        "experimental_mode = true"
+      ],
+      "absent": []
+    },
+    {
+      "name": "context management: enable keeps the other keys of an existing section",
+      "patch": "contextManagement",
+      "text": "[features.context_management]\nexperimental_mode = false\n\n[features.context_management.extra]\nfoo = 1\n\n[features]\ngoals = true\n",
+      "args": {
+        "enabled": true
+      },
+      "present": [
+        "[features.context_management]",
+        "experimental_mode = true",
+        "[features.context_management.extra]",
+        "foo = 1",
+        "[features]",
+        "goals = true"
+      ],
+      "absent": [
+        "experimental_mode = false"
+      ]
+    },
+    {
+      "name": "context management: disable removes the whole section",
+      "patch": "contextManagement",
+      "text": "[features]\ngoals = true\n\n[features.context_management]\n# section comment\nexperimental_mode = true\n\n[mcp_servers.test]\ncommand = \"node\"\n",
+      "args": {
+        "enabled": false
+      },
+      "present": [
+        "[features]",
+        "goals = true",
+        "[mcp_servers.test]",
+        "command = \"node\""
+      ],
+      "absent": [
+        "[features.context_management]",
+        "experimental_mode = true",
+        "# section comment"
+      ]
+    },
+    {
+      "name": "context management: disable removes the section when sub-tables and the parent header follow",
+      "patch": "contextManagement",
+      "text": "[features.context_management]\nexperimental_mode = false\n\n[features.context_management.extra]\nfoo = 1\n\n[features]\ngoals = true\n",
+      "args": {
+        "enabled": false
+      },
+      "present": [
+        "[features]",
+        "goals = true"
+      ],
+      "absent": [
+        "[features.context_management]",
+        "experimental_mode = false"
+      ]
+    },
+    {
+      "name": "context management: disable on a document without the section is a no-op",
+      "patch": "contextManagement",
+      "text": "[features]\ngoals = true\n",
+      "args": {
+        "enabled": false
+      },
+      "present": [
+        "[features]",
+        "goals = true"
+      ],
+      "absent": [
+        "[features.context_management]",
+        "experimental_mode = true"
+      ]
+    }
+  ],
+  "knownDivergences": [
+    {
+      "note": "非法 TOML：Rust 先解析，失败即报错（三个补丁相同）；web 不解析，照常改写并返回同样非法的文本。",
+      "examples": [
+        {
+          "patch": "contextOverride",
+          "text": "model = \"unterminated\"\n",
+          "args": {
+            "enabled": true,
+            "compactTokenLimit": 900000
+          },
+          "rust": "Err：Codex 配置不是有效 TOML",
+          "web": [
+            "model = \"unterminated\"",
+            "model_context_window = 1000000",
+            "model_auto_compact_token_limit = 900000"
+          ]
+        }
+      ]
+    },
+    {
+      "note": "行级正则不认 TOML 结构，Rust 只认根表 / features 表里的键：嵌套表、多行字符串里的同名行会被 web 删掉；多行数组里以 [ 开头的行被 web 当成表头，键被插进数组中间。",
+      "examples": [
+        {
+          "patch": "contextOverride",
+          "text": "[model_providers.x]\nmodel_context_window = 1\n",
+          "args": {
+            "enabled": false
+          },
+          "rust": [
+            "[model_providers.x]",
+            "model_context_window = 1"
+          ],
+          "web": [
+            "[model_providers.x]"
+          ]
+        },
+        {
+          "patch": "systemProxy",
+          "text": "[features]\ngoals = true\n\n[other]\nrespect_system_proxy = false\n",
+          "args": {
+            "enabled": false
+          },
+          "rust": [
+            "[features]",
+            "goals = true",
+            "[other]",
+            "respect_system_proxy = false"
+          ],
+          "web": [
+            "[features]",
+            "goals = true",
+            "[other]"
+          ]
+        },
+        {
+          "patch": "contextOverride",
+          "text": "instructions = \"\"\"\nmodel_context_window = 1\n\"\"\"\n",
+          "args": {
+            "enabled": false
+          },
+          "rust": [
+            "instructions = \"\"\"",
+            "model_context_window = 1",
+            "\"\"\""
+          ],
+          "web": [
+            "instructions = \"\"\"",
+            "\"\"\""
+          ]
+        },
+        {
+          "patch": "contextOverride",
+          "text": "roots = [\n  [\"/a\", \"/b\"],\n]\n\n[features]\ngoals = true\n",
+          "args": {
+            "enabled": true,
+            "compactTokenLimit": 900000
+          },
+          "rust": [
+            "roots = [",
+            "  [\"/a\", \"/b\"],",
+            "]",
+            "model_context_window = 1000000",
+            "model_auto_compact_token_limit = 900000",
+            "[features]",
+            "goals = true"
+          ],
+          "web": [
+            "roots = [",
+            "model_context_window = 1000000",
+            "model_auto_compact_token_limit = 900000",
+            "  [\"/a\", \"/b\"],",
+            "]",
+            "[features]",
+            "goals = true"
+          ]
+        }
+      ]
+    },
+    {
+      "note": "已有键的替换方式：Rust 原位换值，位置不变，但该键的前缀注释和行内注释随旧条目一起丢弃；web 删行后在固定位置重插，行内注释丢弃、前缀注释留成孤儿、键在表内的位置会移动。",
+      "examples": [
+        {
+          "patch": "contextOverride",
+          "text": "# tuning\nmodel_context_window = 272000 # keep me\nmodel = \"gpt-5.6\"\n\n[features]\ngoals = true\n",
+          "args": {
+            "enabled": true,
+            "compactTokenLimit": 900000
+          },
+          "rust": [
+            "model_context_window = 1000000",
+            "model = \"gpt-5.6\"",
+            "model_auto_compact_token_limit = 900000",
+            "[features]",
+            "goals = true"
+          ],
+          "web": [
+            "# tuning",
+            "model = \"gpt-5.6\"",
+            "model_context_window = 1000000",
+            "model_auto_compact_token_limit = 900000",
+            "[features]",
+            "goals = true"
+          ]
+        }
+      ]
+    },
+    {
+      "note": "context_management 段的增删范围不同。开启：Rust 只写 experimental_mode，段内其他键与注释保留；web 先删整段再重建，段内其他键与注释全部丢失。关闭：Rust 连子表一起删；web 的表头正则只匹配本段，子表 [features.context_management.extra] 原样留下。",
+      "examples": [
+        {
+          "patch": "contextManagement",
+          "text": "[features]\ngoals = true\n\n[features.context_management]\n# keep\nfoo = 1\nexperimental_mode = false\n",
+          "args": {
+            "enabled": true
+          },
+          "rust": [
+            "[features]",
+            "goals = true",
+            "[features.context_management]",
+            "# keep",
+            "foo = 1",
+            "experimental_mode = true"
+          ],
+          "web": [
+            "[features]",
+            "goals = true",
+            "[features.context_management]",
+            "experimental_mode = true"
+          ]
+        },
+        {
+          "patch": "contextManagement",
+          "text": "[features.context_management]\nexperimental_mode = false\n\n[features.context_management.extra]\nfoo = 1\n\n[features]\ngoals = true\n",
+          "args": {
+            "enabled": false
+          },
+          "rust": [
+            "[features]",
+            "goals = true"
+          ],
+          "web": [
+            "[features.context_management.extra]",
+            "foo = 1",
+            "[features]",
+            "goals = true"
+          ]
+        }
+      ]
+    },
+    {
+      "note": "features 或 features.context_management 已存在但不是表（内联表、标量、表数组）：Rust 报「…不是 TOML table」；web 找不到表头就追加新段，产出重复定义的无效 TOML。",
+      "examples": [
+        {
+          "patch": "systemProxy",
+          "text": "features = { goals = true }\n",
+          "args": {
+            "enabled": true
+          },
+          "rust": "Err：features 不是 TOML table",
+          "web": [
+            "features = { goals = true }",
+            "[features]",
+            "respect_system_proxy = true"
+          ]
+        },
+        {
+          "patch": "systemProxy",
+          "text": "features = 1\n",
+          "args": {
+            "enabled": true
+          },
+          "rust": "Err：features 不是 TOML table",
+          "web": [
+            "features = 1",
+            "[features]",
+            "respect_system_proxy = true"
+          ]
+        },
+        {
+          "patch": "systemProxy",
+          "text": "[[features]]\ngoals = true\n",
+          "args": {
+            "enabled": true
+          },
+          "rust": "Err：features 不是 TOML table",
+          "web": [
+            "[[features]]",
+            "goals = true",
+            "[features]",
+            "respect_system_proxy = true"
+          ]
+        },
+        {
+          "patch": "contextManagement",
+          "text": "[features]\ncontext_management = 1\n",
+          "args": {
+            "enabled": true
+          },
+          "rust": "Err：features.context_management 不是 TOML table",
+          "web": [
+            "[features]",
+            "context_management = 1",
+            "[features.context_management]",
+            "experimental_mode = true"
+          ]
+        }
+      ]
+    },
+    {
+      "note": "等价写法只有 Rust 认得：带空白的表头 [ features ]、带引号的键 \"model_context_window\"。web 会另起一个 features 表（重复定义），或留下带引号的旧键再追加一个新键。",
+      "examples": [
+        {
+          "patch": "systemProxy",
+          "text": "[ features ]\ngoals = true\n",
+          "args": {
+            "enabled": true
+          },
+          "rust": [
+            "[ features ]",
+            "goals = true",
+            "respect_system_proxy = true"
+          ],
+          "web": [
+            "[ features ]",
+            "goals = true",
+            "[features]",
+            "respect_system_proxy = true"
+          ]
+        },
+        {
+          "patch": "contextOverride",
+          "text": "\"model_context_window\" = 272000\nmodel = \"gpt-5.6\"\n",
+          "args": {
+            "enabled": false
+          },
+          "rust": [
+            "model = \"gpt-5.6\""
+          ],
+          "web": [
+            "\"model_context_window\" = 272000",
+            "model = \"gpt-5.6\""
+          ]
+        },
+        {
+          "patch": "contextOverride",
+          "text": "\"model_context_window\" = 272000\nmodel = \"gpt-5.6\"\n",
+          "args": {
+            "enabled": true,
+            "compactTokenLimit": 900000
+          },
+          "rust": [
+            "model_context_window = 1000000",
+            "model = \"gpt-5.6\"",
+            "model_auto_compact_token_limit = 900000"
+          ],
+          "web": [
+            "\"model_context_window\" = 272000",
+            "model = \"gpt-5.6\"",
+            "model_context_window = 1000000",
+            "model_auto_compact_token_limit = 900000"
+          ]
+        }
+      ]
+    },
+    {
+      "note": "仅排版、语义相同，不断言：features 表不存在时 Rust 写出一个显式空 [features] 表头，web 不写；新键和新段的落点两侧也不同（web 插在第一个表头之前或紧跟表头，Rust 追加在已有键之后）。用例只按 trim 后的整行比对，不比对顺序与空行。",
+      "examples": [
+        {
+          "patch": "contextManagement",
+          "text": "model = \"gpt-5.6\"\n",
+          "args": {
+            "enabled": true
+          },
+          "rust": [
+            "model = \"gpt-5.6\"",
+            "[features]",
+            "[features.context_management]",
+            "experimental_mode = true"
+          ],
+          "web": [
+            "model = \"gpt-5.6\"",
+            "[features.context_management]",
+            "experimental_mode = true"
+          ]
+        },
+        {
+          "patch": "contextOverride",
+          "text": "model = \"gpt-5.6\"\n\n# features comment\n[features]\ngoals = true\n",
+          "args": {
+            "enabled": true,
+            "compactTokenLimit": 900000
+          },
+          "rust": [
+            "model = \"gpt-5.6\"",
+            "model_context_window = 1000000",
+            "model_auto_compact_token_limit = 900000",
+            "# features comment",
+            "[features]",
+            "goals = true"
+          ],
+          "web": [
+            "model = \"gpt-5.6\"",
+            "# features comment",
+            "model_context_window = 1000000",
+            "model_auto_compact_token_limit = 900000",
+            "[features]",
+            "goals = true"
+          ]
+        }
+      ]
+    }
+  ]
+}

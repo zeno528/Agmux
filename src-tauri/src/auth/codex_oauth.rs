@@ -257,10 +257,10 @@ pub(crate) fn account_subject(account_id: &str, email: Option<&str>) -> String {
 /// 多账号认证管理器
 pub struct CodexOAuthManager {
     client: Mutex<Option<(Option<String>, reqwest::Client)>>,
-    accounts: Arc<RwLock<HashMap<String, CodexAccountData>>>,
-    default_account_id: Arc<RwLock<Option<String>>>,
-    access_tokens: Arc<RwLock<HashMap<String, CachedAccessToken>>>,
-    refresh_locks: Arc<RwLock<HashMap<String, Arc<Mutex<()>>>>>,
+    accounts: RwLock<HashMap<String, CodexAccountData>>,
+    default_account_id: RwLock<Option<String>>,
+    access_tokens: RwLock<HashMap<String, CachedAccessToken>>,
+    refresh_locks: RwLock<HashMap<String, Arc<Mutex<()>>>>,
     /// live auth.json 因「不比账号新」被拒时记一次 workspace，避免轮询周期反复刷同一条 Debug
     last_stale_live_sync_workspace: std::sync::Mutex<Option<String>>,
     /// 浏览器登录同一时刻只有一个；无跨 await 持锁，用同步锁避免 Send 问题
@@ -364,10 +364,10 @@ impl CodexOAuthManager {
     pub fn new(database: Arc<Database>) -> Self {
         let manager = Self {
             client: Mutex::new(None),
-            accounts: Arc::new(RwLock::new(HashMap::new())),
-            default_account_id: Arc::new(RwLock::new(None)),
-            access_tokens: Arc::new(RwLock::new(HashMap::new())),
-            refresh_locks: Arc::new(RwLock::new(HashMap::new())),
+            accounts: RwLock::new(HashMap::new()),
+            default_account_id: RwLock::new(None),
+            access_tokens: RwLock::new(HashMap::new()),
+            refresh_locks: RwLock::new(HashMap::new()),
             last_stale_live_sync_workspace: std::sync::Mutex::new(None),
             pending_browser: std::sync::Mutex::new(None),
             last_unmanaged_live_sync_workspace: std::sync::Mutex::new(None),
@@ -671,18 +671,7 @@ impl CodexOAuthManager {
                     ])
             })
             .await?;
-        #[cfg(debug_assertions)]
-        let subject = {
-            let email = self
-                .accounts
-                .read()
-                .await
-                .get(account_id)
-                .and_then(|account| account.email.clone());
-            account_subject(account_id, email.as_deref())
-        };
-        #[cfg(not(debug_assertions))]
-        let subject = account_subject(account_id, None);
+        let subject = self.account_subject_for(account_id).await;
         if text.contains(REGION_BLOCKED_MARKER) {
             tauri_plugin_log::log::warn!(
                 "[auth.token.refresh] {subject} outcome=failure failure_kind=region_blocked status_code={} msg=\"Token 刷新被地区限制拦截\"",
@@ -925,24 +914,14 @@ impl CodexOAuthManager {
                 .map(|account| account.account_id.clone())
                 .collect();
             if !same_workspace_accounts.is_empty() {
-                let should_log = self
-                    .last_mismatched_live_sync_workspace
-                    .lock()
-                    .map(|mut last| should_log_unmanaged_live_sync(&mut last, workspace))
-                    .unwrap_or(false);
-                if should_log {
+                if self.live_sync_should_log(&self.last_mismatched_live_sync_workspace, workspace) {
                     tauri_plugin_log::log::warn!(
                         "[auth.live_sync] workspace={workspace:?} account_id={} outcome=failure failure_kind=auth_error msg=\"live auth.json 已被外部刷新且 workspace 匹配托管账号，但身份或邮箱对不上、无法归属，跳过同步\"",
                         same_workspace_accounts.join(",")
                     );
                 }
             } else {
-                let should_log = self
-                    .last_unmanaged_live_sync_workspace
-                    .lock()
-                    .map(|mut last| should_log_unmanaged_live_sync(&mut last, workspace))
-                    .unwrap_or(false);
-                if should_log {
+                if self.live_sync_should_log(&self.last_unmanaged_live_sync_workspace, workspace) {
                     tauri_plugin_log::log::debug!(
                         "[auth.live_sync.skip] workspace={workspace:?} source=live_auth_json outcome=skipped reason=unowned msg=\"实时凭证不属于托管账号，跳过同步\""
                     );
@@ -962,14 +941,10 @@ impl CodexOAuthManager {
             let is_newer =
                 matches!(live_issued_at, Some(live_iat) if live_iat > account.authenticated_at);
             if !is_newer {
-                let should_log = self
-                    .last_stale_live_sync_workspace
-                    .lock()
-                    .map(|mut last| {
-                        should_log_unmanaged_live_sync(&mut last, auth.account_id.as_str())
-                    })
-                    .unwrap_or(false);
-                if should_log {
+                if self.live_sync_should_log(
+                    &self.last_stale_live_sync_workspace,
+                    auth.account_id.as_str(),
+                ) {
                     tauri_plugin_log::log::debug!(
                         "[auth.live_sync.skip] {} source=live_auth_json outcome=skipped reason=stale_skip msg=\"实时凭证无更新，跳过回写\"",
                         account_subject(&row_id, account.email.as_deref())
@@ -1111,6 +1086,17 @@ impl CodexOAuthManager {
     }
 
     /// 日志定位字段：account_id 恒输出，email 仅 debug 构建附加（供连接层标注 OAuth 账号行为）。
+    /// 同一 workspace 的同步结论每个进程只记一次，避免轮询周期反复刷同一条日志。
+    fn live_sync_should_log(
+        &self,
+        last: &std::sync::Mutex<Option<String>>,
+        workspace: &str,
+    ) -> bool {
+        last.lock()
+            .map(|mut last| should_log_unmanaged_live_sync(&mut last, workspace))
+            .unwrap_or(false)
+    }
+
     pub async fn account_subject_for(&self, row_id: &str) -> String {
         let email = self
             .accounts

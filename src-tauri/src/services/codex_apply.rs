@@ -1,8 +1,8 @@
 use super::codex_profile_config::{is_builtin_placeholder, provider_api_key};
 use super::sync;
 use super::{
-    app_err, atomic_write, backup_file, codex_config, normalize_auth_override, now_ms,
-    parse_external_auth_json, read_optional_text, AppContext, AppResult, AuthSource,
+    app_err, atomic_write, auth_source_label, backup_file, codex_config, normalize_auth_override,
+    now_ms, parse_external_auth_json, read_optional_text, AppContext, AppResult, AuthSource,
     CodexProfileKind, CodexProfilePayload, Path, PathBuf,
 };
 use crate::auth::codex_oauth::CodexOAuthManager;
@@ -11,10 +11,7 @@ use crate::error::ProfileApplyError;
 
 impl AppContext {
     pub fn codex_apply_profile(&self, id: &str) -> AppResult<()> {
-        let _guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _guard = self.operation_guard()?;
         self.codex_apply_profile_locked(id, None, false)
             .map_err(|error| app_err!("{error}"))
     }
@@ -48,10 +45,7 @@ impl AppContext {
             }
             _ => None,
         };
-        let _operation = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _operation = self.operation_guard()?;
         self.codex_apply_profile_locked(id, oauth_auth.as_deref(), overwrite)
     }
 
@@ -167,10 +161,7 @@ impl AppContext {
                 .commit_codex_profile_apply(id, &payload, message, &now_ms().to_string())
         })?;
         // 操作审计与激活位一起提交；文件日志留一行，也能重建切换史。
-        let source_label = match auth_source {
-            Some(AuthSource::Oauth) => "oauth",
-            _ => "desktop",
-        };
+        let source_label = auth_source_label(auth_source.unwrap_or(AuthSource::Desktop));
         tauri_plugin_log::log::info!(
             "[apply.profile.switch] profile_id={id} profile_name={:?} source={source_label} outcome=success msg=\"配置切换成功\"",
             profile.name
@@ -217,19 +208,24 @@ impl AppContext {
         atomic_write(&config_path, &rendered)?;
 
         if let Some((target, bytes)) = template.catalog {
-            let destination = self.paths.codex_home.join(target);
-            let stem = Path::new(target)
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("codex-file");
-            backup_file(&destination, &self.paths.codex_files_backup, stem)?;
-            match &payload.raw_catalog {
-                Some(raw) => atomic_write(&destination, raw.as_bytes())?,
-                None => atomic_write(&destination, bytes)?,
-            }
+            self.write_builtin_catalog(
+                target,
+                payload.raw_catalog.as_deref().map_or(bytes, str::as_bytes),
+            )?;
         }
 
         Ok(())
+    }
+
+    /// 把内置供应商自带的关联文件写到 `~/.codex/<target>`；覆盖前先备份旧文件。
+    fn write_builtin_catalog(&self, target: &str, bytes: &[u8]) -> AppResult<()> {
+        let destination = self.paths.codex_home.join(target);
+        let stem = Path::new(target)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("codex-file");
+        backup_file(&destination, &self.paths.codex_files_backup, stem)?;
+        atomic_write(&destination, bytes)
     }
 
     /// model_catalog_json 指向的目录文件位置；raw_catalog 回写与切换回滚清单必须共用同一解析，
@@ -270,14 +266,7 @@ impl AppContext {
         let Some((target, bytes)) = crate::codex_builtin::template(kind)?.catalog else {
             return Ok(());
         };
-        let destination = self.paths.codex_home.join(target);
-        let stem = Path::new(target)
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("codex-file");
-        backup_file(&destination, &self.paths.codex_files_backup, stem)?;
-        atomic_write(&destination, bytes)?;
-        Ok(())
+        self.write_builtin_catalog(target, bytes)
     }
 
     /// 应用第三方配置时，同一 ChatGPT 账号的 live 认证优先于旧快照，避免覆盖外部刷新令牌。
@@ -289,15 +278,12 @@ impl AppContext {
         if payload.auth_auto_sync != Some(false) {
             if let Some(snapshot_auth) = parse_external_auth_json(&snapshot) {
                 let same_live_account = snapshot_auth.account_id != "codex-external"
-                    && read_optional_text(&self.paths.codex_home.join("auth.json"))
-                        .as_deref()
-                        .and_then(parse_external_auth_json)
-                        .is_some_and(|live_auth| {
-                            live_auth.account_id == snapshot_auth.account_id
-                                && (live_auth.user_identity.is_none()
-                                    || snapshot_auth.user_identity.is_none()
-                                    || live_auth.user_identity == snapshot_auth.user_identity)
-                        });
+                    && self.read_external_codex_auth().is_some_and(|live_auth| {
+                        live_auth.account_id == snapshot_auth.account_id
+                            && (live_auth.user_identity.is_none()
+                                || snapshot_auth.user_identity.is_none()
+                                || live_auth.user_identity == snapshot_auth.user_identity)
+                    });
                 if same_live_account {
                     return Ok(());
                 }

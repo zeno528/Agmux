@@ -15,11 +15,10 @@ import { localizeBalanceLabel } from "./balanceLabel";
 import ProfileTerminalMenu from "./ProfileTerminalMenu";
 
 interface ProfileCardContentProps {
-  profile: Pick<CodexProfileSummary, "name" | "icon" | "kind" | "provider" | "model" | "reasoning_effort" | "plan_type" | "admin_url" | "show_balance">;
+  profile: Pick<CodexProfileSummary, "name" | "icon" | "kind" | "provider" | "plan_type" | "admin_url" | "show_balance">;
   balanceInfos: ProfileBalanceInfo[];
   balanceError: string;
   balanceRefreshing: boolean;
-  hideModel?: boolean;
   titleBadge?: string;
   onRefreshBalance?: (manual?: boolean) => void;
   onOpenAdmin?: () => void;
@@ -30,7 +29,6 @@ export function ProfileCardContent({
   balanceInfos,
   balanceError,
   balanceRefreshing,
-  hideModel = false,
   titleBadge,
   onRefreshBalance,
   onOpenAdmin,
@@ -68,13 +66,12 @@ export function ProfileCardContent({
           {isSubscriptionProfile ? <PlanBadge plan={profile.plan_type} /> : null}
           {titleBadge ? <span className="plan-badge">{titleBadge}</span> : null}
         </div>
-        {!hideModel || (supportsBalance && profile.show_balance) ? <div className="profile-card-meta muted mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
-          {!hideModel ? <><span className="min-w-0 truncate">{profile.model ?? t("card.notSet")}</span>{profile.reasoning_effort ? <><span aria-hidden="true">·</span><span>{profile.reasoning_effort}</span></> : null}</> : null}
+        <div className="profile-card-meta muted mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs">
           {supportsBalance && profile.show_balance ? <button type="button" className="apple-chip" title={balanceError === t("balance.queryFailed") ? t("balance.queryFailedRetry") : balanceError || t("balance.clickToRefresh")} aria-label={isSubscriptionProfile ? t("balance.chatgptQuota") : balanceLabel} aria-busy={balanceRefreshing} onClick={(event) => { event.stopPropagation(); onRefreshBalance?.(true); }}>
             {balanceRefreshing ? <LoadingSpinner size="sm" /> : <Gauge className={`h-3 w-3${balanceError ? " chip-danger" : ""}`} strokeWidth={2} aria-hidden="true" />}
             {balanceError ? <span>{balanceError}</span> : primaryUsagePercent != null ? <><span>{primaryUsageText}</span><span className={balanceChipClass(balanceInfo?.usage_percent ?? null)}>{primaryUsagePercent}%</span>{balanceInfo?.usage_reset ? <span> {balanceInfo.usage_reset}</span> : null}{weeklyUsagePercent != null ? <><span> · {weeklyUsageText}</span><span className={balanceChipClass(balanceInfo?.weekly_usage_percent ?? null)}>{weeklyUsagePercent}%</span>{balanceInfo?.weekly_reset ? <span> {balanceInfo.weekly_reset}</span> : null}</> : null}</> : balanceInfo && !isUsageProvider ? <><span>{t("balance.balancePrefix")}</span>{balanceInfos.map((info, index) => <span key={info.currency || index} className="inline-flex items-center gap-1">{index > 0 ? <span aria-hidden="true">/</span> : null}<span className={balanceChipClass(null, info.total_balance)}>{info.total_balance.startsWith("-") ? "-" : ""}{info.currency === "USD" ? "$" : "¥"}{info.total_balance.replace(/^-/, "")}</span><span> {info.currency}</span></span>)}</> : <span>{`${balanceLabel} --`}</span>}
           </button> : null}
-        </div> : null}
+        </div>
       </div>
     </div>
   );

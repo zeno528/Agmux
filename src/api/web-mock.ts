@@ -256,7 +256,7 @@ const webSkills: SkillSummary[] = [
 const webLocalSkillPath = "C:\\Users\\<user>\\.agents\\skills\\local-skill";
 
 // Claude Code 供应商 fixture：与后端 claude_profiles 表同构，save/apply/delete 有状态
-const webClaudeProfiles: ClaudeProfileDetail[] = ["claude-account", "zhipu", "deepseek"].map((kind, sortOrder) => {
+const webClaudeProfiles: ClaudeProfileDetail[] = ["claude-account", "zhipu", "deepseek"].map((kind) => {
   const preset = claudePresetByKind(kind)!;
   const authToken = preset.base_url ? "demo-token" : "";
   return {
@@ -273,7 +273,6 @@ const webClaudeProfiles: ClaudeProfileDetail[] = ["claude-account", "zhipu", "de
     raw_settings: patchEnvFields("{}", { baseUrl: preset.base_url, authToken, model: "" }, preset.kind),
     icon: preset.icon,
     show_balance: claudeBalanceQueryKinds.has(preset.kind),
-    sort_order: sortOrder,
     updated_at: "1700000000000",
   };
 });
@@ -1361,7 +1360,6 @@ export async function webInvoke<T>(command: string, args?: Record<string, unknow
         } }, null, 2),
         icon: null,
         show_balance: false,
-        sort_order: webClaudeProfiles.length,
         updated_at: timestamp,
       };
       webClaudeProfiles.push(captured);
@@ -1388,8 +1386,7 @@ export async function webInvoke<T>(command: string, args?: Record<string, unknow
         Object.assign(profile, base, { updated_at: timestamp });
         return { ...profile } as T;
       }
-      const maxSort = webClaudeProfiles.reduce((max, item) => Math.max(max, item.sort_order), -1);
-      const created: ClaudeProfileDetail = { id: `cla-web-${timestamp}`, ...base, sort_order: maxSort + 1, updated_at: timestamp };
+      const created: ClaudeProfileDetail = { id: `cla-web-${timestamp}`, ...base, updated_at: timestamp };
       webClaudeProfiles.push(created);
       return { ...created } as T;
     }
@@ -1408,11 +1405,10 @@ export async function webInvoke<T>(command: string, args?: Record<string, unknow
     }
     case "claude_reorder_profiles": {
       const ids = (args?.ids as string[] | undefined) ?? [];
-      ids.forEach((id, index) => {
-        const profile = webClaudeProfiles.find((item) => item.id === id);
-        if (profile) profile.sort_order = index;
-      });
-      webClaudeProfiles.sort((a, b) => a.sort_order - b.sort_order);
+      // 数组顺序即卡片顺序；未出现在 ids 里的卡片保持原相对位置
+      const ranked = webClaudeProfiles.map((profile, index) => ({ profile, rank: ids.indexOf(profile.id) < 0 ? index : ids.indexOf(profile.id) }));
+      ranked.sort((a, b) => a.rank - b.rank);
+      webClaudeProfiles.splice(0, webClaudeProfiles.length, ...ranked.map((item) => item.profile));
       return undefined as T;
     }
     case "claude_duplicate_profile": {
@@ -1420,9 +1416,8 @@ export async function webInvoke<T>(command: string, args?: Record<string, unknow
       if (!source) throw new Error("Claude 供应商配置不存在");
       const timestamp = String(Date.now());
       const { name, index } = profileCopyPlan(webClaudeProfiles, source);
-      const copy: ClaudeProfileDetail = { ...source, id: `cla-web-${timestamp}`, name, sort_order: index, updated_at: timestamp };
+      const copy: ClaudeProfileDetail = { ...source, id: `cla-web-${timestamp}`, name, updated_at: timestamp };
       webClaudeProfiles.splice(index, 0, copy);
-      webClaudeProfiles.forEach((profile, sortOrder) => { profile.sort_order = sortOrder; });
       return { ...copy } as T;
     }
     case "claude_test_profile": {

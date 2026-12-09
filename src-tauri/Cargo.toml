@@ -38,7 +38,7 @@ thiserror = "2.0.21"
 tempfile = "3.27.0"
 directories = "6.0.0"
 reqwest = { version = "0.13.5", features = ["form", "json", "system-proxy"] }
-tokio = { version = "1.53.1", features = ["sync", "time", "macros", "rt", "net", "io-util"] }
+tokio = { version = "1.53.1", features = ["sync", "time", "macros", "rt", "net"] }
 # Claude Desktop 路由网关的本地 HTTP 服务（与 reqwest 共用 http/hyper 1.x）
 axum = "0.8"
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
@@ -48,7 +48,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 chrono = "0.4"
 url = "2.5.8"
 getrandom = "0.4.3"
-sha2 = "0.11.0"
+sha2 = "0.10.9"
 taplo = "0.14.0"
 
 [target.'cfg(windows)'.dependencies]

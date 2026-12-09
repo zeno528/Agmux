@@ -11,7 +11,7 @@ import { LoadingSpinner } from "../../components/LoadingSpinner";
 import { ManagementPageTitle } from "../../components/ManagementPageTitle";
 import { TrashIcon } from "../../components/TrashIcon";
 import ClaudePluginMarketplaceView from "./ClaudePluginMarketplaceView";
-import { claudeInstalledIdSet, claudePluginParts, isClaudeOfficialMarketplace } from "./claudePluginMeta";
+import { claudePluginParts, isClaudeOfficialMarketplace } from "./claudePluginMeta";
 import { PluginCardSkeletons } from "./components/PluginCardSkeletons";
 import { PluginCard } from "./components/PluginCard";
 import { matchesQuery } from "./pluginMeta";
@@ -76,7 +76,7 @@ export default function ClaudePluginsView({ activationEpoch, popEpoch, query, se
     [inventory.installed, query],
   );
   const available = useMemo(() => {
-    const installedIds = claudeInstalledIdSet(inventory.installed);
+    const installedIds = new Set(inventory.installed.map((entry) => entry.id));
     return inventory.available.filter((plugin) => !isClaudeOfficialMarketplace(plugin.marketplaceName)
       && !installedIds.has(plugin.pluginId)
       && matchesQuery({ name: `${plugin.name} ${plugin.description ?? ""} ${plugin.marketplaceName}` }, query));

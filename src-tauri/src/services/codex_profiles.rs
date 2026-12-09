@@ -84,13 +84,9 @@ impl AppContext {
             .database
             .codex_insert_profile(&name, &payload, &timestamp)?;
         // 捕获只保存快照；保留当前激活供应商，并把它在 live 中的累计改动同步回快照。
-        sync::registry().harvest(
-            self,
-            &sync::SyncTrigger::AfterCapture {
-                client: sync::ClientId::Codex,
-            },
-            sync::SyncMaterial::default(),
-        )?;
+        self.harvest(&sync::SyncTrigger::AfterCapture {
+            client: sync::ClientId::Codex,
+        })?;
         self.database.record_event(
             Some(&summary.id),
             "capture",
@@ -323,14 +319,10 @@ impl AppContext {
         // 非激活配置不参与 live→库同步，不发起也不留日志
         let active = self.is_active_profile(id)?;
         if active {
-            let _ = sync::registry().harvest(
-                self,
-                &sync::SyncTrigger::BeforeProfileClone {
-                    client: sync::ClientId::Codex,
-                    target_id: id.to_string(),
-                },
-                sync::SyncMaterial::default(),
-            );
+            let _ = self.harvest(&sync::SyncTrigger::BeforeProfileClone {
+                client: sync::ClientId::Codex,
+                target_id: id.to_string(),
+            });
         }
         let mut stored = self.database.codex_profile(id)?;
         stored.payload.raw_auth = normalize_auth_override(stored.payload.raw_auth.as_deref());
@@ -390,14 +382,10 @@ impl AppContext {
         // 非激活配置不参与 live→库同步（结局注定 TargetMismatch），不发起也不留日志
         let active = self.is_active_profile(id)?;
         if active {
-            let _ = sync::registry().harvest(
-                self,
-                &sync::SyncTrigger::BeforeProfileRead {
-                    client: sync::ClientId::Codex,
-                    target_id: id.to_string(),
-                },
-                sync::SyncMaterial::default(),
-            );
+            let _ = self.harvest(&sync::SyncTrigger::BeforeProfileRead {
+                client: sync::ClientId::Codex,
+                target_id: id.to_string(),
+            });
         }
         let stored = self.database.codex_profile(id)?;
         let payload = &stored.payload;
@@ -513,10 +501,7 @@ impl AppContext {
         catalog_text: Option<&str>,
         auth_text: Option<&str>,
     ) -> AppResult<CodexProfileDetail> {
-        let _operation = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _operation = self.operation_guard()?;
         self.update_profile_config_locked(id, config_text, catalog_text, auth_text)
     }
 
@@ -528,10 +513,7 @@ impl AppContext {
         effort: Option<&str>,
         fast: Option<bool>,
     ) -> AppResult<CodexProfileDetail> {
-        let _operation = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _operation = self.operation_guard()?;
         let detail = self.codex_get_profile(id)?;
         if fast.is_some() && (detail.auth_source.is_none() || detail.provider.is_some()) {
             return Err(app_err!("快速模式只支持官方 ChatGPT 订阅配置"));
@@ -680,6 +662,7 @@ impl AppContext {
         api_key: Option<&str>,
         admin_url: Option<&str>,
     ) -> AppResult<CodexProfileSummary> {
+        let _operation = self.operation_guard()?;
         let name = validated_name(name)?;
         let stored = self.database.codex_profile(id)?;
         let mut payload = stored.payload;
@@ -708,9 +691,7 @@ impl AppContext {
         let write_back = (base_url.is_some() || api_key.is_some())
             && payload.provider_id.is_some()
             && self.is_active_profile(id)?;
-        let updated =
-            self.database
-                .codex_update_profile(id, &name, &payload, &now_ms().to_string())?;
+        // 先写 live 再提交库：live 损坏或写入失败时库保持原值，两者不分叉
         if write_back {
             // 使用中：只就地更新 live 的供应商段落，保留 Codex 期间生成的其他内容
             write_live_provider_update(
@@ -721,6 +702,9 @@ impl AppContext {
                 api_key,
             )?;
         }
+        let updated =
+            self.database
+                .codex_update_profile(id, &name, &payload, &now_ms().to_string())?;
         let mut fields = Vec::new();
         if admin_url.is_some() {
             fields.push("admin_url");

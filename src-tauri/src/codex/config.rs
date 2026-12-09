@@ -1659,4 +1659,65 @@ url = "https://mcp.tavily.com/mcp"
         let no_mcp = "[a]\nx = 1\n";
         assert_eq!(consolidate_mcp_blocks(no_mcp), no_mcp);
     }
+
+    /// 与浏览器 mock（src/api/web-mock.ts）共用同一份补丁用例：这里断言的事实必须在两种实现里都成立。
+    #[test]
+    fn config_patch_shared_cases_hold() {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct PatchCase {
+            name: String,
+            patch: String,
+            text: String,
+            args: PatchArgs,
+            #[serde(default)]
+            present: Vec<String>,
+            #[serde(default)]
+            absent: Vec<String>,
+        }
+
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct PatchArgs {
+            enabled: bool,
+            #[serde(default)]
+            compact_token_limit: i64,
+        }
+
+        #[derive(serde::Deserialize)]
+        struct Cases {
+            cases: Vec<PatchCase>,
+        }
+
+        let cases: Cases =
+            serde_json::from_str(include_str!("../../../src/api/config-patch-cases.json")).unwrap();
+        for case in &cases.cases {
+            let patched = match case.patch.as_str() {
+                "contextOverride" => patch_context_override(
+                    &case.text,
+                    case.args.enabled,
+                    case.args.compact_token_limit,
+                ),
+                "systemProxy" => patch_system_proxy(&case.text, case.args.enabled),
+                "contextManagement" => patch_context_management(&case.text, case.args.enabled),
+                other => panic!("未知补丁：{other}"),
+            }
+            .unwrap_or_else(|error| panic!("{}：{error}", case.name));
+            let lines: Vec<&str> = patched.lines().map(str::trim).collect();
+            for line in &case.present {
+                assert!(
+                    lines.contains(&line.as_str()),
+                    "{}：应存在 {line:?}\n{patched}",
+                    case.name
+                );
+            }
+            for line in &case.absent {
+                assert!(
+                    !lines.contains(&line.as_str()),
+                    "{}：不应存在 {line:?}\n{patched}",
+                    case.name
+                );
+            }
+        }
+    }
 }

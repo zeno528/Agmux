@@ -189,4 +189,73 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "new = true\n");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
+
+    /// 穷举「原文件存在与否 × 闭包写完第 k 个文件后失败」，内容取固定种子的随机字节：
+    /// 失败后逐文件复原（原不存在的仍不存在），成功则保留写入内容。
+    #[test]
+    fn rollback_restores_originals_whatever_was_written_before_failing() {
+        /// splitmix64：固定种子，失败可复现。
+        struct Rng(u64);
+        impl Rng {
+            fn next(&mut self) -> u64 {
+                self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+                let mut z = self.0;
+                z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+                z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+                z ^ (z >> 31)
+            }
+
+            fn bytes(&mut self) -> Vec<u8> {
+                (0..self.next() % 32).map(|_| self.next() as u8).collect()
+            }
+        }
+
+        let mut rng = Rng(0x5EED_C0DE);
+        for count in 1..=3usize {
+            for existing in 0..1u32 << count {
+                let originals: Vec<Option<Vec<u8>>> = (0..count)
+                    .map(|index| ((existing >> index) & 1 == 1).then(|| rng.bytes()))
+                    .collect();
+                let updates: Vec<Vec<u8>> = (0..count).map(|_| rng.bytes()).collect();
+                // written：写完前几个文件后失败；等于 count 表示全部写完并成功。
+                for written in 0..=count {
+                    let dir = tempfile::tempdir().unwrap();
+                    let paths: Vec<PathBuf> = (0..count)
+                        .map(|index| dir.path().join(format!("file-{index}")))
+                        .collect();
+                    for (path, original) in paths.iter().zip(&originals) {
+                        if let Some(bytes) = original {
+                            fs::write(path, bytes).unwrap();
+                        }
+                    }
+                    let case = format!("{count} 个文件，原值掩码 {existing}，写完 {written} 个");
+
+                    let result = with_file_rollback(&paths, || {
+                        for (path, bytes) in paths.iter().zip(&updates).take(written) {
+                            fs::write(path, bytes).unwrap();
+                        }
+                        if written < count {
+                            Err(app_err!("fixture"))
+                        } else {
+                            Ok(())
+                        }
+                    });
+                    let actual: Vec<Option<Vec<u8>>> =
+                        paths.iter().map(|path| fs::read(path).ok()).collect();
+
+                    if written < count {
+                        result.unwrap_err();
+                        assert_eq!(actual, originals, "{case} 后失败");
+                    } else {
+                        result.unwrap();
+                        assert_eq!(
+                            actual,
+                            updates.iter().cloned().map(Some).collect::<Vec<_>>(),
+                            "{case} 后成功"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

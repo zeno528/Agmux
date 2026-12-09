@@ -405,17 +405,12 @@ impl Database {
         icon: Option<&str>,
         timestamp: &str,
     ) -> AppResult<()> {
-        let connection = self.lock()?;
-        let changed = connection
-            .execute(
-                "UPDATE profiles SET icon=?2, updated_at=?3 WHERE id=?1",
-                params![id, icon, timestamp],
-            )
-            .map_err(|error| app_err!("无法更新供应商配置图标: {error}"))?;
-        if changed == 0 {
-            return Err(app_err!("供应商配置不存在"));
-        }
-        Ok(())
+        self.exec_required(
+            "UPDATE profiles SET icon=?2, updated_at=?3 WHERE id=?1",
+            params![id, icon, timestamp],
+            "无法更新供应商配置图标",
+            "供应商配置不存在",
+        )
     }
 
     pub fn codex_set_profile_account(
@@ -424,17 +419,12 @@ impl Database {
         account_id: Option<&str>,
         timestamp: &str,
     ) -> AppResult<()> {
-        let connection = self.lock()?;
-        let changed = connection
-            .execute(
-                "UPDATE profiles SET account_id=?2, updated_at=?3 WHERE id=?1",
-                params![id, account_id, timestamp],
-            )
-            .map_err(|error| app_err!("无法更新供应商配置: {error}"))?;
-        if changed == 0 {
-            return Err(app_err!("供应商配置不存在"));
-        }
-        Ok(())
+        self.exec_required(
+            "UPDATE profiles SET account_id=?2, updated_at=?3 WHERE id=?1",
+            params![id, account_id, timestamp],
+            "无法更新供应商配置",
+            "供应商配置不存在",
+        )
     }
 
     pub fn codex_update_profile(
@@ -466,32 +456,25 @@ impl Database {
         timestamp: &str,
         tool: SkillTool,
     ) -> AppResult<()> {
-        let connection = self.lock()?;
         let table = match tool {
             SkillTool::Codex => "profiles",
             SkillTool::Claude => "claude_profiles",
         };
-        let changed = connection
-            .execute(
-                &format!("UPDATE {table} SET name=?2, updated_at=?3 WHERE id=?1"),
-                params![id, name, timestamp],
-            )
-            .map_err(|error| app_err!("无法重命名供应商配置: {error}"))?;
-        if changed == 0 {
-            return Err(app_err!("供应商配置不存在"));
-        }
-        Ok(())
+        self.exec_required(
+            &format!("UPDATE {table} SET name=?2, updated_at=?3 WHERE id=?1"),
+            params![id, name, timestamp],
+            "无法重命名供应商配置",
+            "供应商配置不存在",
+        )
     }
 
     pub fn codex_delete_profile(&self, id: &str) -> AppResult<()> {
-        let connection = self.lock()?;
-        let changed = connection
-            .execute("DELETE FROM profiles WHERE id=?1", params![id])
-            .map_err(|error| app_err!("无法删除供应商配置: {error}"))?;
-        if changed == 0 {
-            return Err(app_err!("供应商配置不存在"));
-        }
-        Ok(())
+        self.exec_required(
+            "DELETE FROM profiles WHERE id=?1",
+            params![id],
+            "无法删除供应商配置",
+            "供应商配置不存在",
+        )
     }
 
     pub fn accounts(&self) -> AppResult<Vec<StoredAccount>> {
@@ -612,14 +595,12 @@ impl Database {
     }
 
     pub fn delete_account(&self, id: &str) -> AppResult<()> {
-        let connection = self.lock()?;
-        let changed = connection
-            .execute("DELETE FROM accounts WHERE id=?1", params![id])
-            .map_err(|error| app_err!("无法删除订阅账号: {error}"))?;
-        if changed == 0 {
-            return Err(app_err!("订阅账号不存在"));
-        }
-        Ok(())
+        self.exec_required(
+            "DELETE FROM accounts WHERE id=?1",
+            params![id],
+            "无法删除订阅账号",
+            "订阅账号不存在",
+        )
     }
 
     /// 读取 MCP 服务器片段（名称, TOML 片段）按 sort_order；表空返回空列表。
@@ -675,17 +656,12 @@ impl Database {
 
     /// column 只能来自本文件的两个常量调用点，不接收外部输入。
     fn update_mcp_enabled(&self, column: &str, name: &str, enabled: bool) -> AppResult<()> {
-        let connection = self.lock()?;
-        let changed = connection
-            .execute(
-                &format!("UPDATE mcp_servers SET {column} = ?2 WHERE name = ?1"),
-                params![name, enabled as i64],
-            )
-            .map_err(|error| app_err!("无法更新 MCP 开关: {error}"))?;
-        if changed == 0 {
-            return Err(app_err!("MCP 服务器不存在: {name}"));
-        }
-        Ok(())
+        self.exec_required(
+            &format!("UPDATE mcp_servers SET {column} = ?2 WHERE name = ?1"),
+            params![name, enabled as i64],
+            "无法更新 MCP 开关",
+            &format!("MCP 服务器不存在: {name}"),
+        )
     }
 
     pub fn codex_delete_mcp_server(&self, name: &str) -> AppResult<()> {
@@ -838,15 +814,7 @@ impl Database {
     }
 
     pub fn set_active_codex_profile(&self, id: Option<&str>) -> AppResult<()> {
-        let connection = self.lock()?;
-        connection
-            .execute(
-                "INSERT INTO app_state(singleton, active_profile_id) VALUES(1, ?1)
-                 ON CONFLICT(singleton) DO UPDATE SET active_profile_id=excluded.active_profile_id",
-                params![id],
-            )
-            .map_err(|error| app_err!("无法保存应用状态: {error}"))?;
-        Ok(())
+        upsert_app_state(&*self.lock()?, "active_profile_id", id, "无法保存应用状态")
     }
 
     /// 激活位和成功记录一起提交，避免失败记录被用作激活供应商的回退来源。
@@ -869,13 +837,12 @@ impl Database {
                 params![id, payload_json, timestamp],
             )
             .map_err(|error| app_err!("无法更新供应商配置: {error}"))?;
-        transaction
-            .execute(
-                "INSERT INTO app_state(singleton, active_profile_id) VALUES(1, ?1)
-             ON CONFLICT(singleton) DO UPDATE SET active_profile_id=excluded.active_profile_id",
-                params![id],
-            )
-            .map_err(|error| app_err!("无法保存应用状态: {error}"))?;
+        upsert_app_state(
+            &transaction,
+            "active_profile_id",
+            Some(id),
+            "无法保存应用状态",
+        )?;
         transaction
             .execute(
                 "INSERT INTO switch_events(profile_id, action, status, message, created_at)
@@ -889,15 +856,7 @@ impl Database {
     }
 
     pub fn set_default_account(&self, id: Option<&str>) -> AppResult<()> {
-        let connection = self.lock()?;
-        connection
-            .execute(
-                "INSERT INTO app_state(singleton, default_account_id) VALUES(1, ?1)
-                 ON CONFLICT(singleton) DO UPDATE SET default_account_id=excluded.default_account_id",
-                params![id],
-            )
-            .map_err(|error| app_err!("无法保存应用状态: {error}"))?;
-        Ok(())
+        upsert_app_state(&*self.lock()?, "default_account_id", id, "无法保存应用状态")
     }
 
     pub fn active_claude_profile(&self) -> AppResult<Option<String>> {
@@ -927,27 +886,21 @@ impl Database {
     }
 
     pub fn set_claude_common_settings(&self, text: Option<&str>) -> AppResult<()> {
-        let connection = self.lock()?;
-        connection
-            .execute(
-                "INSERT INTO app_state(singleton, claude_common_settings) VALUES(1, ?1)
-                 ON CONFLICT(singleton) DO UPDATE SET claude_common_settings=excluded.claude_common_settings",
-                params![text],
-            )
-            .map_err(|error| app_err!("无法保存 Claude 通用模板: {error}"))?;
-        Ok(())
+        upsert_app_state(
+            &*self.lock()?,
+            "claude_common_settings",
+            text,
+            "无法保存 Claude 通用模板",
+        )
     }
 
     pub fn set_active_claude_profile(&self, id: Option<&str>) -> AppResult<()> {
-        let connection = self.lock()?;
-        connection
-            .execute(
-                "INSERT INTO app_state(singleton, active_claude_profile_id) VALUES(1, ?1)
-                 ON CONFLICT(singleton) DO UPDATE SET active_claude_profile_id=excluded.active_claude_profile_id",
-                params![id],
-            )
-            .map_err(|error| app_err!("无法保存应用状态: {error}"))?;
-        Ok(())
+        upsert_app_state(
+            &*self.lock()?,
+            "active_claude_profile_id",
+            id,
+            "无法保存应用状态",
+        )
     }
 
     pub(crate) fn commit_claude_profile_apply(
@@ -960,11 +913,12 @@ impl Database {
         let transaction = connection
             .transaction()
             .map_err(|error| app_err!("无法开始配置切换事务: {error}"))?;
-        transaction.execute(
-            "INSERT INTO app_state(singleton, active_claude_profile_id) VALUES(1, ?1)
-             ON CONFLICT(singleton) DO UPDATE SET active_claude_profile_id=excluded.active_claude_profile_id",
-            params![id],
-        ).map_err(|error| app_err!("无法保存应用状态: {error}"))?;
+        upsert_app_state(
+            &transaction,
+            "active_claude_profile_id",
+            Some(id),
+            "无法保存应用状态",
+        )?;
         transaction
             .execute(
                 "INSERT INTO switch_events(profile_id, action, status, message, created_at)
@@ -1141,17 +1095,12 @@ impl Database {
         icon: Option<&str>,
         timestamp: &str,
     ) -> AppResult<()> {
-        let connection = self.lock()?;
-        let changed = connection
-            .execute(
-                "UPDATE claude_profiles SET icon=?2, updated_at=?3 WHERE id=?1",
-                params![id, icon, timestamp],
-            )
-            .map_err(|error| app_err!("无法更新 Claude 供应商配置图标: {error}"))?;
-        if changed == 0 {
-            return Err(app_err!("Claude 供应商配置不存在"));
-        }
-        Ok(())
+        self.exec_required(
+            "UPDATE claude_profiles SET icon=?2, updated_at=?3 WHERE id=?1",
+            params![id, icon, timestamp],
+            "无法更新 Claude 供应商配置图标",
+            "Claude 供应商配置不存在",
+        )
     }
 
     pub fn set_claude_profile_show_balance(
@@ -1160,17 +1109,12 @@ impl Database {
         enabled: bool,
         timestamp: &str,
     ) -> AppResult<()> {
-        let connection = self.lock()?;
-        let changed = connection
-            .execute(
-                "UPDATE claude_profiles SET show_balance=?2, updated_at=?3 WHERE id=?1",
-                params![id, enabled, timestamp],
-            )
-            .map_err(|error| app_err!("无法保存 Claude 用量开关: {error}"))?;
-        if changed == 0 {
-            return Err(app_err!("Claude 供应商配置不存在"));
-        }
-        Ok(())
+        self.exec_required(
+            "UPDATE claude_profiles SET show_balance=?2, updated_at=?3 WHERE id=?1",
+            params![id, enabled, timestamp],
+            "无法保存 Claude 用量开关",
+            "Claude 供应商配置不存在",
+        )
     }
 
     pub fn active_claude_desktop_profile(&self) -> AppResult<Option<String>> {
@@ -1207,12 +1151,12 @@ impl Database {
     ) -> AppResult<()> {
         let raw = serde_json::to_string(routing)
             .map_err(|error| app_err!("路由状态序列化失败: {error}"))?;
-        self.lock()?.execute(
-            "INSERT INTO app_state(singleton, claude_desktop_routing) VALUES(1, ?1)
-             ON CONFLICT(singleton) DO UPDATE SET claude_desktop_routing=excluded.claude_desktop_routing",
-            params![raw],
-        ).map_err(|error| app_err!("无法保存路由选择: {error}"))?;
-        Ok(())
+        upsert_app_state(
+            &*self.lock()?,
+            "claude_desktop_routing",
+            Some(&raw),
+            "无法保存路由选择",
+        )
     }
 
     pub(crate) fn commit_claude_desktop_apply(
@@ -1465,17 +1409,12 @@ impl Database {
         icon: Option<&str>,
         timestamp: &str,
     ) -> AppResult<()> {
-        let connection = self.lock()?;
-        let changed = connection
-            .execute(
-                "UPDATE claude_desktop_profiles SET icon=?2, updated_at=?3 WHERE id=?1",
-                params![id, icon, timestamp],
-            )
-            .map_err(|error| app_err!("无法更新 Claude Desktop 供应商配置图标: {error}"))?;
-        if changed == 0 {
-            return Err(app_err!("Claude Desktop 供应商配置不存在"));
-        }
-        Ok(())
+        self.exec_required(
+            "UPDATE claude_desktop_profiles SET icon=?2, updated_at=?3 WHERE id=?1",
+            params![id, icon, timestamp],
+            "无法更新 Claude Desktop 供应商配置图标",
+            "Claude Desktop 供应商配置不存在",
+        )
     }
 
     /// Agmux 拥有的全部 configLibrary 文件名（写 _meta.json 时判定哪些条目是自己的）。
@@ -1545,14 +1484,7 @@ impl Database {
     pub fn restore_from_backup(&self, backup: &Path) -> AppResult<bool> {
         let source = Connection::open_with_flags(backup, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|error| app_err!("无法打开备份文件: {error}"))?;
-        let has_profiles: i64 = source
-            .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='profiles'",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(|error| app_err!("备份文件不是有效的 Agmux 数据库: {error}"))?;
-        if has_profiles == 0 {
+        if !has_table(&source, "profiles", "备份文件不是有效的 Agmux 数据库")? {
             return Err(app_err!("备份文件不是有效的 Agmux 数据库"));
         }
 
@@ -1567,22 +1499,14 @@ impl Database {
             .and_then(|_| transaction.execute("DELETE FROM app_state", []))
             .and_then(|_| transaction.execute("DELETE FROM mcp_servers", []))
             .and_then(|_| transaction.execute("DELETE FROM claude_profiles", []))
+            .and_then(|_| transaction.execute("DELETE FROM claude_desktop_profiles", []))
             .and_then(|_| transaction.execute("DELETE FROM chatgpt_model_cache", []))
             .map_err(|error| app_err!("恢复前清理数据失败: {error}"))?;
 
         // 旧 schema 备份没有身份两列/套餐列：按旧列复制后回填；新备份带列复制
-        let source_column = |name: &str| -> AppResult<i64> {
-            source
-                .query_row(
-                    "SELECT COUNT(*) FROM pragma_table_info('accounts') WHERE name = ?1",
-                    params![name],
-                    |row| row.get(0),
-                )
-                .map_err(|error| app_err!("备份文件不是有效的 Agmux 数据库: {error}"))
-        };
-        let source_has_identity_columns = source_column("chatgpt_account_id")?;
-        let source_has_plan_type = source_column("plan_type")?;
-        if source_has_plan_type > 0 {
+        let source_has_identity_columns = has_column(&source, "accounts", "chatgpt_account_id")?;
+        let source_has_plan_type = has_column(&source, "accounts", "plan_type")?;
+        if source_has_plan_type {
             copy_table(
                 &source,
                 &transaction,
@@ -1593,7 +1517,7 @@ impl Database {
                                       chatgpt_account_id, user_identity, plan_type)
                  VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             )?;
-        } else if source_has_identity_columns > 0 {
+        } else if source_has_identity_columns {
             copy_table(
                 &source,
                 &transaction,
@@ -1621,11 +1545,7 @@ impl Database {
                 .map_err(|error| app_err!("回填账号套餐失败: {error}"))?;
         }
         // 旧备份没有账号模型缓存；恢复后保持空缓存，不混入恢复前的账号数据。
-        let has_model_cache: i64 = source.query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='chatgpt_model_cache'",
-            [], |row| row.get(0),
-        ).map_err(|error| app_err!("读取备份模型缓存失败: {error}"))?;
-        if has_model_cache > 0 {
+        if has_table(&source, "chatgpt_model_cache", "读取备份模型缓存失败")? {
             copy_intersected_columns(
                 &source,
                 &transaction,
@@ -1633,7 +1553,8 @@ impl Database {
                 &["cache_key", "models_json", "updated_at"],
             )?;
         }
-        // app_state 按列交集复制：旧 schema 备份缺 active_claude_profile_id 时落列默认 NULL
+        // app_state 按列交集复制：旧 schema 备份缺 active_claude_profile_id、
+        // 桌面端激活位与路由时落列默认 NULL
         copy_intersected_columns(
             &source,
             &transaction,
@@ -1644,37 +1565,27 @@ impl Database {
                 "default_account_id",
                 "active_claude_profile_id",
                 "claude_common_settings",
+                "active_claude_desktop_profile_id",
+                "claude_desktop_routing",
             ],
         )?;
         // 备份带 sort_order 则原样复制（保留卡片排序）；旧 schema 备份无此列，落列默认 0（创建顺序）
-        let source_has_sort_order: i64 = source
-            .query_row(
-                "SELECT COUNT(*) FROM pragma_table_info('profiles') WHERE name = 'sort_order'",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(|error| app_err!("备份文件不是有效的 Agmux 数据库: {error}"))?;
-        if source_has_sort_order > 0 {
-            copy_table(
-                &source,
-                &transaction,
-                "profiles",
-                "SELECT id, name, payload_json, icon, kind, account_id, created_at, updated_at, sort_order
-                 FROM profiles",
-                "INSERT INTO profiles(id, name, payload_json, icon, kind, account_id, created_at,
-                                      updated_at, sort_order)
-                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            )?;
-        } else {
-            copy_table(
-                &source,
-                &transaction,
-                "profiles",
-                "SELECT id, name, payload_json, icon, kind, account_id, created_at, updated_at FROM profiles",
-                "INSERT INTO profiles(id, name, payload_json, icon, kind, account_id, created_at, updated_at)
-                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            )?;
-        }
+        copy_intersected_columns(
+            &source,
+            &transaction,
+            "profiles",
+            &[
+                "id",
+                "name",
+                "payload_json",
+                "icon",
+                "kind",
+                "account_id",
+                "created_at",
+                "updated_at",
+                "sort_order",
+            ],
+        )?;
         copy_table(
             &source,
             &transaction,
@@ -1684,14 +1595,8 @@ impl Database {
              VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
         )?;
         // 旧备份可能还没有 mcp_servers 表：无表跳过（保持 live 现状，不误清）
-        let has_mcp_servers: i64 = source
-            .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='mcp_servers'",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(|error| app_err!("备份文件不是有效的 Agmux 数据库: {error}"))?;
-        if has_mcp_servers > 0 {
+        let has_mcp_servers = has_table(&source, "mcp_servers", "备份文件不是有效的 Agmux 数据库")?;
+        if has_mcp_servers {
             copy_intersected_columns(
                 &source,
                 &transaction,
@@ -1710,14 +1615,11 @@ impl Database {
             )?;
         }
         // 旧备份可能还没有 claude_profiles 表：无表跳过（Claude 供应商从零开始）
-        let has_claude_profiles: i64 = source
-            .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='claude_profiles'",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(|error| app_err!("备份文件不是有效的 Agmux 数据库: {error}"))?;
-        if has_claude_profiles > 0 {
+        if has_table(
+            &source,
+            "claude_profiles",
+            "备份文件不是有效的 Agmux 数据库",
+        )? {
             // 列与 CLAUDE_PROFILE_COLUMNS 正典序求交集：备份有哪些列就复制哪些，缺列落默认 NULL
             copy_intersected_columns(
                 &source,
@@ -1726,11 +1628,45 @@ impl Database {
                 &CLAUDE_PROFILE_COLUMNS.split(", ").collect::<Vec<_>>(),
             )?;
         }
+        // 旧备份可能还没有 claude_desktop_profiles 表：无表跳过（桌面端供应商从零开始）
+        if has_table(
+            &source,
+            "claude_desktop_profiles",
+            "备份文件不是有效的 Agmux 数据库",
+        )? {
+            copy_intersected_columns(
+                &source,
+                &transaction,
+                "claude_desktop_profiles",
+                &CLAUDE_DESKTOP_PROFILE_COLUMNS
+                    .split(", ")
+                    .collect::<Vec<_>>(),
+            )?;
+        }
 
         transaction
             .commit()
             .map_err(|error| app_err!("恢复事务提交失败: {error}"))?;
-        Ok(has_mcp_servers > 0)
+        Ok(has_mcp_servers)
+    }
+
+    /// 必须命中一行的 UPDATE/DELETE：0 行即按 missing_error 报「不存在」。
+    /// sql 与列名只来自本文件常量调用点，不接收外部输入。
+    fn exec_required(
+        &self,
+        sql: &str,
+        params: impl rusqlite::Params,
+        write_error: &str,
+        missing_error: &str,
+    ) -> AppResult<()> {
+        let changed = self
+            .lock()?
+            .execute(sql, params)
+            .map_err(|error| app_err!("{write_error}: {error}"))?;
+        if changed == 0 {
+            return Err(app_err!("{missing_error}"));
+        }
+        Ok(())
     }
 
     fn lock(&self) -> AppResult<std::sync::MutexGuard<'_, Connection>> {
@@ -1738,6 +1674,25 @@ impl Database {
             .lock()
             .map_err(|_| app_err!("数据库连接锁已损坏，请重启 Agmux"))
     }
+}
+
+/// app_state 单列 upsert：行不存在则建 singleton=1。column 只来自本文件常量调用点。
+fn upsert_app_state(
+    connection: &Connection,
+    column: &str,
+    value: Option<&str>,
+    write_error: &str,
+) -> AppResult<()> {
+    connection
+        .execute(
+            &format!(
+                "INSERT INTO app_state(singleton, {column}) VALUES(1, ?1)
+                 ON CONFLICT(singleton) DO UPDATE SET {column}=excluded.{column}"
+            ),
+            params![value],
+        )
+        .map_err(|error| app_err!("{write_error}: {error}"))?;
+    Ok(())
 }
 
 fn copy_table(
@@ -1772,6 +1727,30 @@ fn copy_table(
     Ok(())
 }
 
+/// 备份库里是否有该表；探测失败按 message 报（各调用点沿用原提示）。
+fn has_table(source: &Connection, table: &str, message: &str) -> AppResult<bool> {
+    let present: i64 = source
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name = ?1",
+            params![table],
+            |row| row.get(0),
+        )
+        .map_err(|error| app_err!("{message}: {error}"))?;
+    Ok(present > 0)
+}
+
+/// 备份表是否有该列；table 只来自本文件常量调用点。
+fn has_column(source: &Connection, table: &str, column: &str) -> AppResult<bool> {
+    let present: i64 = source
+        .query_row(
+            &format!("SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = ?1"),
+            params![column],
+            |row| row.get(0),
+        )
+        .map_err(|error| app_err!("备份文件不是有效的 Agmux 数据库: {error}"))?;
+    Ok(present > 0)
+}
+
 /// 备份表列与正典列序求交集：备份有哪些列就按正典序复制哪些，缺列由目标表默认值兜底。
 /// （restore_from_backup 的逐档手写分支由此收敛成一条复制语句。）
 fn copy_intersected_columns(
@@ -1782,14 +1761,7 @@ fn copy_intersected_columns(
 ) -> AppResult<()> {
     let mut columns: Vec<&str> = Vec::new();
     for name in canonical_columns {
-        let present: i64 = source
-            .query_row(
-                &format!("SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = ?1"),
-                params![name],
-                |row| row.get(0),
-            )
-            .map_err(|error| app_err!("备份文件不是有效的 Agmux 数据库: {error}"))?;
-        if present > 0 {
+        if has_column(source, table, name)? {
             columns.push(name);
         }
     }
@@ -2101,6 +2073,42 @@ mod tests {
         assert_eq!(profile.api_key.as_deref(), Some("upstream-secret"));
         assert_eq!(profile.base_url.as_deref(), Some("https://fixture.example"));
         assert!(profile.models.unwrap().contains("glm-fixture"));
+        assert_eq!(
+            db.claude_desktop_routing().unwrap().mode,
+            crate::models::ClaudeDesktopMode::Route
+        );
+    }
+
+    /// 恢复备份必须连同桌面端供应商、激活位与路由一起还原（此前漏表，恢复后激活位被静默清空）
+    #[test]
+    fn restore_from_backup_keeps_claude_desktop_profiles_and_routing() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::paths::from_home(dir.path()).unwrap();
+        paths.ensure().unwrap();
+        let db = Database::open(&paths).unwrap();
+        let backup = dir.path().join("desktop-backup.db");
+        db.lock().unwrap().execute_batch(r#"
+            INSERT INTO profiles(id, name, payload_json, kind, created_at, updated_at)
+            VALUES('p1', 'A', '{}', 'custom', '1', '1');
+            INSERT INTO claude_desktop_profiles(id, name, config_uuid, created_at, updated_at)
+            VALUES('cd-1', 'Desktop', 'uuid-1', '1', '1');
+            INSERT INTO app_state(singleton, active_claude_desktop_profile_id, claude_desktop_routing)
+            VALUES(1, 'cd-1', '{"mode":"route"}');
+        "#).unwrap();
+        db.export_database(&backup).unwrap();
+        // 恢复前把库改乱：删行、清空激活位与路由
+        db.lock().unwrap().execute_batch(
+            "DELETE FROM claude_desktop_profiles;
+             UPDATE app_state SET active_claude_desktop_profile_id = NULL, claude_desktop_routing = NULL;",
+        ).unwrap();
+
+        assert!(db.restore_from_backup(&backup).unwrap());
+
+        assert_eq!(db.claude_desktop_profiles().unwrap().len(), 1);
+        assert_eq!(
+            db.active_claude_desktop_profile().unwrap().as_deref(),
+            Some("cd-1")
+        );
         assert_eq!(
             db.claude_desktop_routing().unwrap().mode,
             crate::models::ClaudeDesktopMode::Route
@@ -2464,6 +2472,64 @@ mod tests {
         assert_eq!(show_balance, 1);
     }
 
+    /// 每个历史版本（v0 空库到最新）建库后都能被 `Database::open` 升到最新；
+    /// v1 起插入的供应商行与激活位在升级后逐字段保留。
+    #[test]
+    fn every_schema_version_opens_and_keeps_existing_rows() {
+        let total = migrations()
+            .pending_migrations(&Connection::open_in_memory().unwrap())
+            .unwrap();
+        for version in 0..=total {
+            let dir = tempfile::tempdir().unwrap();
+            let paths = crate::paths::from_home(dir.path()).unwrap();
+            paths.ensure().unwrap();
+            {
+                let mut connection = Connection::open(&paths.database).unwrap();
+                migrations()
+                    .to_version(&mut connection, version as usize)
+                    .unwrap();
+                if version >= 1 {
+                    connection
+                        .execute_batch(
+                            "INSERT INTO profiles(id, name, payload_json, icon, kind, created_at, updated_at)
+                             VALUES('p-1', 'GLM', '{}', 'fixture-icon', 'third_party', '1', '2');
+                             INSERT INTO app_state(singleton, active_profile_id) VALUES(1, 'p-1')",
+                        )
+                        .unwrap();
+                }
+            }
+
+            let db = Database::open(&paths).unwrap_or_else(|error| panic!("v{version}: {error}"));
+            if version >= 1 {
+                let profile = db.codex_profile("p-1").unwrap();
+                assert_eq!(
+                    (
+                        profile.name.as_str(),
+                        profile.kind,
+                        profile.icon.as_deref(),
+                        profile.created_at.as_str(),
+                        profile.updated_at.as_str()
+                    ),
+                    (
+                        "GLM",
+                        CodexProfileKind::ThirdParty,
+                        Some("fixture-icon"),
+                        "1",
+                        "2"
+                    ),
+                    "v{version} 升级后供应商行"
+                );
+                assert_eq!(db.app_state().unwrap().0.as_deref(), Some("p-1"));
+            }
+            let current: i64 = db
+                .lock()
+                .unwrap()
+                .query_row("PRAGMA user_version", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(current, total as i64, "v{version} 升级后");
+        }
+    }
+
     /// 库被更高版本的应用迁移过（装了新版本后又换回旧版本安装包）：
     /// 报错要能直接照做，而不是 rusqlite_migration 的原始 "migration number that is too high"。
     #[test]
@@ -2753,5 +2819,35 @@ mod tests {
             db.codex_profiles().unwrap()[0].account_id.as_deref(),
             Some("ws-1")
         );
+    }
+
+    /// 恢复备份按列交集复制 profiles：卡片排序（sort_order）随备份原样还原。
+    #[test]
+    fn restore_from_backup_keeps_profile_sort_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::paths::from_home(dir.path()).unwrap();
+        let db = Database::open(&paths).unwrap();
+        let first = db
+            .codex_insert_profile("first", &CodexProfilePayload::default(), "1")
+            .unwrap();
+        let second = db
+            .codex_insert_profile("second", &CodexProfilePayload::default(), "2")
+            .unwrap();
+        db.codex_reorder_profiles(&[second.id.clone(), first.id.clone()], "3")
+            .unwrap();
+        let backup = dir.path().join("order.db");
+        db.export_database(&backup).unwrap();
+        db.codex_reorder_profiles(&[first.id.clone(), second.id.clone()], "4")
+            .unwrap();
+
+        db.restore_from_backup(&backup).unwrap();
+
+        let ids: Vec<String> = db
+            .codex_profiles()
+            .unwrap()
+            .into_iter()
+            .map(|profile| profile.id)
+            .collect();
+        assert_eq!(ids, vec![second.id, first.id]);
     }
 }

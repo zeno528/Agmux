@@ -1,8 +1,8 @@
 use super::storage::{backup_keep_count, DATABASE_BACKUP_PREFIX};
 use super::sync;
 use super::{
-    app_err, atomic_write, codex_process, codex_window_state, now_ms, prune_backups, AppContext,
-    AppResult, Path, PathInfo, Settings,
+    app_err, atomic_write, codex_process, codex_window_state, prune_backups, AppContext, AppResult,
+    Path, PathInfo, RestartIdentity, Settings,
 };
 
 fn open_in_file_explorer(path: &Path) -> AppResult<()> {
@@ -95,104 +95,51 @@ fn changed_settings_fields(before: &Settings, after: &Settings) -> String {
 
 impl AppContext {
     pub fn restart_codex(&self) -> AppResult<()> {
-        let _guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _guard = self.operation_guard()?;
         // 拉起前回写快照：严格读 live、读不了只记日志不拦
         // （语义与日志设计见 sync 执行体的 BeforeProcessStart 分支）。
-        sync::registry().harvest(
-            self,
-            &sync::SyncTrigger::BeforeProcessStart {
-                client: sync::ClientId::Codex,
-            },
-            sync::SyncMaterial::default(),
-        )?;
+        self.harvest(&sync::SyncTrigger::BeforeProcessStart {
+            client: sync::ClientId::Codex,
+        })?;
         let process_ids = codex_process::find_process_ids(None);
-        // 本次动作由 Codex 是否在跑决定：在跑＝先停后启的重启，没跑＝纯启动。两者共用本函数，
-        // 收尾日志必须自己区分，否则纯启动也会记成“已重新启动”。
-        let action = if process_ids.is_empty() {
-            "start"
-        } else {
-            "restart"
-        };
         // 强杀会绕过 Electron 的优雅退出落盘，先抓下实时窗口矩形，强杀后写回状态
         // 文件（Windows）；Codex 未运行时无窗口可抓，返回 None，回写自然跳过
         let window_bounds = codex_window_state::capture_main_window_bounds(&process_ids);
         let running_app_path = codex_process::running_app_path(&process_ids)
             .map(|path| path.to_string_lossy().into_owned());
-        let mut force_killed = false;
-        if !process_ids.is_empty() {
-            // 先礼后兵：优雅退出请求（WM_CLOSE / AppleEvent quit）→ 超时强杀兜底；
-            // Codex 未运行时本段整体跳过，直接走下方启动流程
-            let outcome = codex_process::shutdown_process_ids(&process_ids);
-            if outcome == codex_process::ShutdownOutcome::Timeout {
-                let message = "Codex 未在超时时间内退出，已取消重新启动";
-                self.database.record_event(
-                    None,
-                    "restart",
-                    "timeout",
-                    Some(message),
-                    &now_ms().to_string(),
-                )?;
-                tauri_plugin_log::log::warn!(
-                    "[settings.restart] outcome=failure failure_kind=timeout msg=\"Codex 未在超时时间内退出，已取消重新启动\""
-                );
-                return Err(app_err!("{message}"));
-            }
-            // 优雅路径静默失效（权限被拒/托盘拦截/headless）时唯一可观测的痕迹
-            force_killed = outcome == codex_process::ShutdownOutcome::Forced;
-        }
-        let result = (|| {
-            // 强杀完成后、新实例拉起前回写：Codex 进程已退出，无并发写者，
-            // 新实例按回写尺寸建窗。失败只留日志，不影响重启主流程。
-            if let Some(bounds) = &window_bounds {
-                if codex_window_state::persist_window_bounds(&self.paths.codex_home, bounds) {
-                    tauri_plugin_log::log::debug!(
-                        "[settings.restart.window_bounds] outcome=success width={} height={} maximized={} msg=\"回写窗口尺寸\"",
-                        bounds.width,
-                        bounds.height,
-                        bounds.is_maximized
-                    );
-                } else {
-                    tauri_plugin_log::log::warn!(
-                        "[settings.restart.window_bounds] outcome=failure failure_kind=io_error msg=\"回写窗口尺寸失败，跳过还原\""
-                    );
+        self.restart_ladder(
+            RestartIdentity {
+                event: "restart",
+                tag: "restart",
+                name: "Codex",
+            },
+            &process_ids,
+            || codex_process::shutdown_process_ids(&process_ids, codex_process::is_codex_process),
+            || {
+                // 强杀完成后、新实例拉起前回写：Codex 进程已退出，无并发写者，
+                // 新实例按回写尺寸建窗。失败只留日志，不影响重启主流程。
+                if let Some(bounds) = &window_bounds {
+                    if codex_window_state::persist_window_bounds(&self.paths.codex_home, bounds) {
+                        tauri_plugin_log::log::debug!(
+                            "[settings.restart.window_bounds] outcome=success width={} height={} maximized={} msg=\"回写窗口尺寸\"",
+                            bounds.width,
+                            bounds.height,
+                            bounds.is_maximized
+                        );
+                    } else {
+                        tauri_plugin_log::log::warn!(
+                            "[settings.restart.window_bounds] outcome=failure failure_kind=io_error msg=\"回写窗口尺寸失败，跳过还原\""
+                        );
+                    }
                 }
-            }
-            codex_process::launch_codex(running_app_path.as_deref())?;
-            if codex_process::wait_for_running(10_000, 100) {
-                Ok(())
-            } else {
-                Err(app_err!("Codex 启动超时，请检查应用是否可以正常打开"))
-            }
-        })();
-        let status = if result.is_ok() { "success" } else { "failed" };
-        let message = result
-            .as_ref()
-            .err()
-            .map(|error| error.0.clone())
-            .or_else(|| force_killed.then(|| "codex exited via force kill".to_string()));
-        self.database.record_event(
-            None,
-            "restart",
-            status,
-            message.as_deref(),
-            &now_ms().to_string(),
-        )?;
-        match &result {
-            // 只断言验证过的事实：进程拉起来了。start/restart 的区分已经在 action= 字段里，
-            // 而"应用是否真的可用"Agmux 无从验证——配置坏掉时进程照样会起来并弹错误框，
-            // 那时候记"已启动"就是撒谎（19:40 那次就是这么记的）。
-            Ok(()) => tauri_plugin_log::log::info!(
-                "[settings.restart] action={action} outcome=success msg=\"Codex 进程已拉起\""
-            ),
-            Err(error) => tauri_plugin_log::log::warn!(
-                "[settings.restart] action={action} outcome=failure failure_kind=internal error={error:?} msg=\"{}\"",
-                if action == "start" { "Codex 启动失败" } else { "Codex 重启失败" }
-            ),
-        }
-        result
+                codex_process::launch_codex(running_app_path.as_deref())?;
+                if codex_process::wait_for_running(10_000, 100) {
+                    Ok(())
+                } else {
+                    Err(app_err!("Codex 启动超时，请检查应用是否可以正常打开"))
+                }
+            },
+        )
     }
 
     pub fn settings(&self) -> AppResult<Settings> {
@@ -214,10 +161,7 @@ impl AppContext {
     }
 
     pub fn save_settings(&self, settings: &Settings) -> AppResult<Settings> {
-        let _guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _guard = self.operation_guard()?;
         let previous = self.settings().ok();
         let mut settings = settings.clone();
         settings.theme = settings.theme.trim().to_lowercase();

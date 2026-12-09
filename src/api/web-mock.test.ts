@@ -189,11 +189,22 @@ describe("web mock", () => {
       expect(first.name).toBe(`${base} copy`);
       expect(second.name).toBe(`${base} copy 2`);
       expect((await list()).map((profile) => profile.id)).toEqual([originalIds[0], second.id, first.id, ...originalIds.slice(1)]);
-      if (client === "claude") expect((await webInvoke<ClaudeProfileDetail>("claude_get_profile", { id: second.id })).sort_order).toBe(1);
     } finally {
       for (const id of copies) await webInvoke(`${client}_delete_profile`, { id });
       clock.mockRestore();
     }
+  });
+
+  it("Claude 供应商的列表顺序由数组维护：拖拽排序、新建追加到末尾，详情不带排序字段", async () => {
+    vi.resetModules();
+    const { webInvoke: invoke } = await import("./web-mock");
+    const ids = async () => (await invoke<ClaudeProfileSummary[]>("claude_list_profiles")).map((profile) => profile.id);
+    const next = [...await ids()].reverse();
+    await invoke("claude_reorder_profiles", { ids: next });
+    expect(await ids()).toEqual(next);
+    expect(await invoke<ClaudeProfileDetail>("claude_get_profile", { id: next[0] })).not.toHaveProperty("sort_order");
+    const created = await invoke<ClaudeProfileDetail>("claude_save_profile", { name: "reorder-fixture" });
+    expect((await ids()).slice(-1)).toEqual([created.id]);
   });
 
   it("关闭的 MCP 编辑源码不包含应用开关状态", async () => {

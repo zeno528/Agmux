@@ -206,3 +206,15 @@
 - Windows 分支在 Mac 上无法验证，Mac 的结论也不代表 Windows CI。
 - 标「子代理核对」的条目我没有逐条复读原文；动手前建议再核一次行号。
 - 疑似界面缺陷 3 条（下拉菜单里按 Enter 可能触发保存、claude-account 档的卡片测试连接必落警告、终端已打开后记录目录失败仍报错）只核对了代码路径，没有复现。
+
+## 8. 处理进度（2026-12-09 深夜）
+
+本节记录 §6 方案的执行情况，前面的内容保持审计当时的原样。
+
+- **阶段 0 已完成**，四处缺口都是先写失败测试再修：恢复备份补上 `claude_desktop_profiles` 与 `app_state` 的两列（`src-tauri/src/database.rs`）；Skill 分发副本与仓库正本不一致时先留存再覆盖或移除（`src-tauri/src/services/plugins/skills.rs`）；`codex_update_profile` 加操作锁并改成先写 live 后提交库（`src-tauri/src/services/codex_profiles.rs`）；`merge_deployment_mode` 覆盖前留备份（`src-tauri/src/services/claude_desktop.rs`）。
+- **阶段 2 已完成**，未加依赖。Rust 3 条：`main_window.rs` 的状态机随机序列、`fsutil.rs` 的回滚穷举、`database.rs` 的逐版迁移。前端 5 个文件 13 条（`*.property.test.ts`）。查出 1 个缺陷与 1 条不成立的性质，均未修：`patchModelValue` 在没有顶层 `model_provider`、只有表内有该键时，会把 model 行插进那张表（`src/features/codex/profileEditText.ts:273`）；同值重写不会返回原串，会改写目标行并丢掉行尾注释。
+- **阶段 3 已做的批次**（净减行数是实做结果）：41 处取锁样板收敛为 `AppContext::operation_guard()`，净减 118 行；`database.rs` 的同形 SQL 与存在性探测，净减 51 行；`services/` 的重启阶梯、harvest 前奏、网关锁、OAuth 管理器与逐行重复，净减 124 行；前端纯删除项（恒为 true 的 `hideModel`、未传入的插槽、单调用点包装），净减 38 行。合计约 330 行。
+- **审计估计需要更正**：§3 估的约 1,900 行偏高。Rust 两批实做下来，估 700 行只净减 175 行。原因有三：rustfmt 规定实参总宽超过 60 列就竖排，抽出的辅助函数在每个调用点仍占 6 到 7 行；不少「重复」的错误文案或返回类型并不相同，无法等价合并；整段参数化的脚手架行数与被删行数相当。按同样的折损，前端骨架合并（§3 估约 700 行）预计只能净减两三百行。
+- **未做**：阶段 1（`appShellLayout.test.ts` 里 9 个只断言 style.css 声明值的用例保留未删，它们各对应一次真实的视觉修复，且不阻碍后续重构；其余测试转换未开始）；阶段 3 的前端骨架合并（三端编辑页与列表页、两份文本模块、缓存样板、`McpView` 适配表）；`codex/config.rs` 与 `codex_builtin.rs` 里的两处重复；阶段 4 与 5。另有 2 处网关锁的错误文案与其余 4 处不同，统一需要改文案，未动。macOS 上启动 Claude Desktop 失败的报错由「无法启动 Codex」改成了「无法启动 Claude Desktop」，这是有意的一处文案修正。
+- **收尾清理与补测（12-10 凌晨）**：删掉 `managementDataCache.ts` 里永远不触发的过期参数与信封（落盘改为裸数组，旧的信封数据按无效缓存丢弃重拉）、只由 web mock 产出的 `sort_order` 字段、tokio 未使用的 `io-util` feature；`sha2` 对齐到依赖树里的 0.10.9，`Cargo.lock` 少 55 行；网关锁 6 处报错文案统一；`ProfileBalanceInfo` 的四个用量字段改为可选。新增 `src/types.mirror.test.ts`（28 对同名类型的字段与可选性对齐）和 `src/api/config-patch-cases.json` 加两侧测试（web-mock 三个 TOML 补丁函数与 Rust 必须共同满足的事实，19 条；实测出的差异记在 `knownDivergences`）。对齐测试的豁免清单里有 7 个字段方向相反：Rust 恒序列化，TS 声明成可选，无运行时风险，未收紧。`sync/mod.rs` 那个按推导不可达的分支保留，它是 `Result` 的错误处理，删它等于改同步契约的写法。用户确认不再加客户端，前端骨架合并不做。
+- **验证**：完整 `./work/dev-env/run.sh check` 通过，Rust 493 条、前端单测 727 条；`git diff --check` 干净。未提交。
