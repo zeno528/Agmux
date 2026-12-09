@@ -14,7 +14,9 @@ rust-version = "1.98"
 # to make the lib name unique and wouldn't conflict with the bin name.
 # This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
 name = "agmux_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# 桌面专用：bin 静态链接 rlib 即可；staticlib/cdylib 是 Tauri 移动端才需要的输出，
+# 每次全量重编白写约 690MB，见 https://github.com/rust-lang/cargo/issues/16665
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2.6.3", features = [] }
@@ -71,6 +73,19 @@ objc2 = "0.6.5"
 tauri-plugin-single-instance = "2.4.5"
 tauri-plugin-updater = "2.12.0"
 tauri-plugin-process = "2"
+
+# 官方构建性能指南推荐:dev 只留回溯行号表、依赖不带调试信息,
+# 加快编译与链接、缩小 target;需要高质量调试时用 --profile debugging
+# (https://doc.rust-lang.org/stable/cargo/guide/build-performance.html)
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.debugging]
+inherits = "dev"
+debug = true
 
 [profile.release]
 codegen-units = 1
