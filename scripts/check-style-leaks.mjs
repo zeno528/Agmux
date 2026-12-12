@@ -1,5 +1,5 @@
 // 样式泄漏扫描：拦截绕过 token / 全局类的新代码（发版前随 pnpm check 运行）。
-// 规则来源见 AGENTS.md「样式准入」。白名单必须附带理由，且只允许 (文件, 类) 精确匹配。
+// 样式准入规则见下方 RULES。类名白名单必须附带理由，且只允许 (文件, 类) 精确匹配。
 // 字体栈单独有一条准入：style.css 里的 font-family 只允许引用 --font-ui / --font-mono，
 // 组件里禁止出现 fontFamily（当年三处各写一套 Windows 优先栈就是这么攒出来的）。
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -11,7 +11,7 @@ const SRC_ROOT = fileURLToPath(new URL("../src", import.meta.url));
 const WHITELIST = [
   { file: "features/codex/CodexProfileEdit.tsx", class: "text-[13px]", reason: "编辑页 tab：介于 setting-title 与 field-label 之间的既有字号" },
   { file: "features/claude/ClaudeProfileEdit.tsx", class: "text-[13px]", reason: "编辑页 tab：与 Codex ProfileEdit 同款编辑器 tab 的同一字号契约" },
-  { file: "app/AppShell.tsx", class: "overflow-y-auto", reason: "<main> 本身：AGENTS.md 钦定的普通页唯一纵向滚动容器" },
+  { file: "app/AppShell.tsx", class: "overflow-y-auto", reason: "AppShell 的 <main> 是普通页唯一的纵向滚动容器" },
   { file: "features/mcp/McpView.tsx", class: "overflow-y-auto", reason: "展开的 MCP 工具列表有高度上限，超出时在列表内滚动" },
   { file: "features/skills/SkillsView.tsx", class: "overflow-auto", reason: "Skill 内容预览弹窗的长文本滚动：弹窗不在页面流内" },
 ];

@@ -1,19 +1,17 @@
 <p align="center">
-  <img src="src-tauri/icons/icon.svg" width="112" alt="Agmux logo" />
+  <img src="src-tauri/icons/icon.svg" width="80" alt="Agmux" />
 </p>
 
 <h1 align="center">Agmux</h1>
 
-<p align="center"><strong>Your AI, brought together.</strong></p>
-
 <p align="center">
-  An open-source all-in-one desktop manager for OpenAI Codex and Claude Code.<br />
-  Switch provider profiles for either client in one click, manage your ChatGPT accounts, and centrally manage MCP servers, plugins, and Skills.
+  <strong>Switch model providers for Codex, Claude Code, and Claude Desktop on macOS and Windows.</strong><br />
+  Keep your profiles on your computer. Switch from the tray or try one in a single Claude Code session.
 </p>
 
 <p align="center">
-  <a href="README.zh-CN.md">中文</a> ·
-  <a href="https://github.com/zeno528/Agmux/releases/latest">Latest release</a> ·
+  <a href="https://github.com/zeno528/Agmux/releases/latest"><strong>Download</strong></a> ·
+  <a href="README.zh-CN.md">简体中文</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="https://github.com/zeno528/Agmux/issues">Issues</a>
 </p>
@@ -25,306 +23,139 @@
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-555?style=flat-square" alt="Windows and macOS" />
 </p>
 
-Agmux is built for developers who use OpenAI Codex or Claude Code and works with those clients' local environments on your computer. It brings provider profiles, ChatGPT OAuth accounts, MCP servers, plugins, and Skills into one desktop app, reducing the need to move between configuration files and separate tools.
+<p align="center">
+  <a href="docs/screenshots/codex-en.jpg"><img src="docs/screenshots/codex-en.jpg" width="49%" align="top" alt="Codex profiles with model, reasoning effort, and remaining quota" /></a>
+  <a href="docs/screenshots/claude-code-en.jpg"><img src="docs/screenshots/claude-code-en.jpg" width="49%" align="top" alt="Claude Code profiles with shortcuts to launch a project terminal" /></a>
+</p>
 
-## How Agmux fits into your workflow
+<p align="center">
+  <a href="docs/screenshots/plugins-en.jpg"><img src="docs/screenshots/plugins-en.jpg" width="49%" align="top" alt="Installed plugins and marketplaces" /></a>
+  <a href="docs/screenshots/skill-en.jpg"><img src="docs/screenshots/skill-en.jpg" width="49%" align="top" alt="Local Skills with separate switches for each client" /></a>
+</p>
 
-```text
-Provider preset or existing client configuration
-                         ↓
-                  Saved as a profile
-                         ↓
-            Edit · test · use · restore
-```
+## Install
 
-Codex and Claude Code are managed side by side: each client has its own provider page, and using a profile on one never rewrites the other. Agmux backs up the relevant files before switching to a profile. Provider profiles stay separate from global MCP, Plugins, and Skills, so switching providers does not require reconfiguring those resources.
+Open **Assets** on the [latest GitHub release](https://github.com/zeno528/Agmux/releases/latest). Choose the installer by its filename ending.
 
-## Features
-
-### Codex provider profiles
-
-- Start from a built-in provider preset, capture the current `~/.codex/config.toml`, or create a custom provider.
-- Edit `config.toml`, `models.json`, and `auth.json` with TOML/JSON validation.
-- Fetch available models from a provider's `/models` endpoint and select them in the profile editor.
-- Rename, duplicate, reorder, delete, and use profiles.
-- Keep unrelated Codex configuration such as MCP and plugin sections when switching to a provider where possible.
-- Set a custom display name, provider icon, administration URL, optional description, and optional ChatGPT account binding. The description stays inside Agmux and is not written into the Codex configuration.
-- Create the official Codex provider from a desktop sign-in you already have: the auth file is read automatically and saved with the profile, so no ChatGPT account has to be bound. The editor shows the desktop identity, and switching such a profile picks up a refreshed desktop token.
-
-### Supported provider presets
-
-The provider picker groups presets into three categories and can search provider names, plan names, and official URLs:
-
-- **Account authorization** — uses the client's own sign-in and needs no endpoint. `ChatGPT` for Codex, `Claude Account` for Claude Code.
-- **Plans** — billed by subscription. The plan name follows the provider name so the package is obvious at a glance, for example `MiniMax · M Plan`.
-- **Pay as you go** — billed by usage against an API key.
-
-Several plans of the same provider share an icon and a main entry, with the entry name carrying the plan suffix. Xiaomi MiMo is the exception: its pay-as-you-go and Token Plan endpoints differ, so it keeps a single card and switches billing mode inside it instead of splitting the entry. Regional endpoints (CN / Global) are chosen in a version switcher and never enter the entry name.
-
-Each client declares the presets it supports. Presets available on both share a name and icon, but the **endpoint, model, and regional endpoints are filled in independently and never inherited**:
-
-- **Both clients** — `DeepSeek`, `MiniMax`, `Zhipu`, `OpenCode`, `OpenRouter`, `Xiaomi MiMo`, `Kimi`, `Qwen`, `Tencent Hunyuan`, `Volcengine Doubao`, `Baidu Qianfan`, and `Custom`.
-- **Codex only** — `ChatGPT`, `xAI (Grok)`.
-- **Claude Code only** — `Claude Account`, `Anthropic API`, `SiliconFlow`, `LongCat`.
-
-Some `Qwen`, `Tencent Hunyuan`, and `Baidu Qianfan` plans are not offered on both clients — the picker shows exactly what is available. Custom providers can use the Responses API-compatible configuration supported by Codex, or the Anthropic-compatible configuration supported by Claude Code, with their own endpoint, key, and model catalog.
-
-### Claude Code providers
-
-- Start from a built-in Claude preset, save the current `~/.claude/settings.json` as a snapshot, or create a custom provider.
-- Provider fields are written into the `env` block of `~/.claude/settings.json`. The whole file stays editable with JSON validation, and every other top-level key and `env` entry is preserved.
-- Pick the `Anthropic-compatible` protocol and a CN or Global endpoint for third-party gateways; the key is written as `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY` depending on the preset.
-- Map request models onto Claude Code's model roles — Main, Fable, Opus, Sonnet, Haiku, and Subagent — or add a custom `/model` entry. The `1M` flag appends `[1m]` to a model ID to request a million-token context.
-- `Claude Account` uses the account already signed in to Claude Code: run `/login` there first. Switching to it removes third-party endpoint and credential overrides from `settings.json`, and Agmux neither reads nor stores login credentials.
-- Test connectivity against the real `/v1/messages` call path using the stored credentials. Fetching a model list is a separate, optional step — a gateway that exposes no model catalog still passes the connection test.
-- Save shared fields as a common template and fill them into any profile. Endpoints, credentials, model mappings, and app-controlled fields are excluded, and template changes never rewrite existing profiles.
-- Turn the balance or usage indicator on or off per profile, on the presets that support querying it (currently DeepSeek and MiniMax).
-- Open a terminal for a profile in a chosen project directory from the card. The active profile uses the user settings, and other profiles launch with their own process-level `claude --settings` override. Sessions share the Claude Code user directory. When Agmux cannot attribute a preference saved by `/model` to a provider, it keeps that provider's previous model preference. On macOS, choose Terminal.app or Ghostty in settings.
-- Advanced options cover auto-compact and its window, effort level, agent teams, auto memory, hiding AI attribution, bypass permissions, and showing shell file changes.
-
-### ChatGPT accounts and usage
-
-- Sign in to ChatGPT in the system browser via OAuth.
-- Manage multiple accounts, choose a default account, and bind an account to a provider profile.
-- Test ChatGPT authentication and inspect quota information when available.
-- Test third-party provider connectivity, including response status and latency.
-- View provider balance or usage indicators for supported providers; ChatGPT quota is handled separately.
-
-### MCP management
-
-- Switch the MCP page between Codex and Claude Code. Codex manages the global `[mcp_servers.*]` configuration in `~/.codex/config.toml`; Claude Code manages the user-scope MCP configuration in `~/.claude.json`.
-- Configure local `STDIO` servers and remote `HTTP` / Streamable HTTP servers.
-- Edit commands, arguments, URLs, bearer-token environment variables, headers, environment variables, and timeouts.
-- Test server connectivity and inspect the tools a server provides; probes go through the system proxy and each client is probed and cached separately.
-- Enabling, disabling, or uninstalling a server affects only the client you are on — the other client's servers and configuration are left as they are.
-- Switch between a structured form and source editing — TOML for Codex, JSON for Claude Code — with validation and formatting.
-- Compare the live client configuration with Agmux's database mirror before syncing either direction.
-
-### Plugins and Skills
-
-- List installed Codex plugins and inspect their versions, capabilities, contents, source, and install path.
-- Browse installed plugins alongside plugins from added third-party marketplaces, with an Install button on plugins you can add.
-- Install states in marketplace catalogs stay consistent with the Codex desktop app — plugins installed here are recognized there directly.
-- Search the plugin list with Ctrl/Cmd+K.
-- Installing a plugin that requires sign-in prompts you to authorize it in the Codex desktop app.
-- Add marketplaces from GitHub shorthand, Git, SSH, or a local marketplace directory.
-- Check and upgrade third-party marketplace plugins, or uninstall plugins through the Codex CLI.
-- Import local Skills, preview their `SKILL.md`, detect updates and conflicts, and enable, disable, or delete managed Skills.
-- Scan Skills from `~/.codex/skills`, `~/.claude/skills`, and `~/.agents/skills` while keeping the Agmux Skill registry separate from plugin-contained Skills.
-- Enable a managed Skill per client: the Codex and Claude Code copies are toggled independently, and each side shows its own enabled count. Deleting a managed Skill removes the Agmux copy and both client copies.
-
-### Agent tools
-
-- Manage **Codex CLI** and **Claude Code CLI** in **Settings → App → Clients**. Check versions, install or upgrade either CLI, and choose which clients appear in the sidebar.
-- Only native / standalone installations made through the official scripts are managed. If another installation method or multiple copies are detected, Agmux refuses to mix them and explains why. A Codex CLI bundled with the desktop app can coexist with the app and is never taken over.
-- Update checks read version information from official channels only, and an upgrade entry appears only once a newer version is confirmed — upgrading always requires an explicit click. Claude Code upgrades run its native `update`; Codex goes through the official installer, whose result and entry point are verified afterwards.
-- Update results are shared globally behind a 6-hour cooldown: opening this page triggers one silent check, and a background lazy poll runs hourly. Only a genuinely newer version puts the matching upgrade pill next to that client's provider title, and clicking it upgrades directly.
-- The two clients run independent tasks — installing or upgrading one never affects the other.
-
-### Desktop experience
-
-- Windows and macOS desktop builds powered by Tauri 2.
-- Light, dark, and system theme modes.
-- English and Simplified Chinese interface languages, with system-language detection.
-- Optional launch at login, silent start, and minimize-to-tray behavior.
-- Choose the page opened on launch; restoring from the tray is unaffected, and the first frame lands on the target page without a flash.
-- System tray menu with quick actions: switch profiles, open settings, jump to accounts, and show the main window. Single-click on the tray icon can be set to either show the main window or open the tray menu.
-- Optional Codex restart after switching to a Codex profile; Claude Code profiles take effect without restarting anything.
-- Optional automatic update checks with release notes before installation, with an "updated to vX" notification on the next launch.
-- Local backups of the database, configuration files, and Codex files are created automatically; database backups can be browsed and restored from Settings.
-
-### Settings
-
-The settings page is organized into four tabs:
-
-- **General** — appearance and language (theme, interface language); startup behavior (launch at login, silent start, minimize-to-tray, startup page, macOS terminal app).
-- **App** — app and updates (single-click tray action, restart Codex after switching, automatic update checks); ChatGPT account management (OAuth sign-in, multiple accounts, quota and usage, available resets, subscription renewal date, fetch models, and account warm-up).
-- **Data management** — database backup: back up now, export to a file, restore from a file, automatic backups (frequency and retention configured independently), rename and delete backups, and collapsible backup records. A restore overwrites all current provider data and cannot be undone, and the MCP configuration inside the backup is written back to `~/.codex/config.toml`.
-- **About** — application info card (version, update check, GitHub / changelog links) and the data-and-paths list (app data directory, backups directory, logs directory, Codex configuration).
-
-**Network proxy** gets its own group with three modes:
-
-- **Automatic** — prefers environment variables, then reads the Windows / macOS system proxy; connects directly when neither exists.
-- **Off** — forces a direct connection and reads no system proxy settings.
-- **Custom** — enter an HTTP(S) proxy address; only valid addresses are accepted.
-
-The proxy applies to the app's own network requests only (balance and usage queries, connectivity tests, plugin marketplaces, app updates, and Agent CLI installs). It is never written into a client configuration and never changes Codex or Claude Code settings. A configured proxy that is invalid or fails to connect never falls back to a direct connection.
-
-### MCP differences
-
-When a client's live configuration and Agmux's MCP mirror drift apart, MCP opens a dedicated diff page that lists every divergent server with a red/green LCS diff and supports batch or single-row `adopt` / `revert` actions. Codex is compared against `~/.codex/config.toml` and Claude Code against the user-scope `~/.claude.json`. Choosing `revert` replaces only the MCP region — the rest of the file is preserved — and a live file that was corrupted externally is never blindly overwritten, so the last valid snapshot survives.
-
-## Download and installation
-
-Download the latest build from the [GitHub Releases page](https://github.com/zeno528/Agmux/releases/latest).
-
-| Platform | Recommended asset | Notes |
+| Platform | Filename ends in | Installation |
 | --- | --- | --- |
-| Windows x64 | `Agmux-v{VERSION}-Windows-setup.exe` | Standard installer. |
-| Windows x64 | `Agmux-v{VERSION}-Windows.msi` | Useful for deployment or MSI-based installation. |
-| macOS Apple Silicon | `Agmux-v{VERSION}-macOS-arm64.dmg` | For Apple Silicon Macs. |
-| macOS Intel | `Agmux-v{VERSION}-macOS-x64.dmg` | For Intel Macs. |
+| macOS · Apple silicon | `macOS-arm64.dmg` | Open the disk image and drag Agmux to Applications. |
+| macOS · Intel | `macOS-x64.dmg` | Open the disk image and drag Agmux to Applications. |
+| Windows · x64 | `Windows-setup.exe` | Run the installer. Choose `Windows.msi` for MSI deployment. |
 
-### macOS first launch
+The updater uses the `.sig`, `.app.tar.gz`, and `latest.json` files. If your operating system can't verify the publisher, check the download source and filename before proceeding.
 
-Open the DMG, drag **Agmux** to **Applications**, and launch it. If macOS blocks the app, first allow it in **System Settings → Privacy & Security**. If it still reports that the app cannot be opened, run:
+Open **Settings → App → Clients** to see installed clients, manage the Codex and Claude Code CLIs, and choose which clients appear in the sidebar. Install Claude Desktop separately if you plan to use it.
+
+## Switch providers for the first time
+
+Say you use Codex with your ChatGPT account and want to try DeepSeek without losing your usual setup.
+
+1. Keep a working ChatGPT profile. If you don't have one, sign in under **Accounts**, then go to **Codex → Add provider → ChatGPT**. Select that account and save the profile as “Daily”.
+2. Click **Add provider**, choose DeepSeek, enter your API key, select a model, and save. For your own gateway, choose **Custom** and enter a compatible endpoint and model ID.
+3. On the new card, open **… → Test connection**. Review the result, then click **Use**. Restart Codex if automatic restarts are off in **Settings → App**. Send a message to check that the model responds.
+4. To switch back, click **Use** on your original ChatGPT card or select it from the menu bar or system tray. Claude Code and Claude Desktop keep their own providers.
+
+Codex and Claude Code both include presets for DeepSeek, MiniMax, Zhipu GLM, OpenRouter, Kimi, Qwen, and more. Plans and endpoints vary by client. If you already have a working config file, **Create from current config** in the empty profile list saves those settings as a card.
+
+> **Duplicate a profile before experimenting.** Creating or editing an inactive profile leaves the current provider in place. Saving edits to the **active** Codex or Claude Code profile can immediately update the client's files.
+
+## How each client works
+
+### Codex · Accounts and models
+
+Sign in to multiple ChatGPT accounts through your browser under **Accounts**. Check remaining quota and reset times, link different accounts to different profiles, or use an API key for a third-party provider.
+
+Choose a model and reasoning effort on the card. Open the editor to inspect `config.toml`, the model catalog, and the authentication method. Cards show balances or usage where the provider supports it.
+
+### Claude Code · A different provider for one project
+
+Click the terminal icon on an **inactive** profile and choose a project directory. Agmux starts that session with `claude --settings`, leaving other terminals on their existing configuration. Sessions still share Claude Code sign-in, history, and trust decisions. On macOS, choose Terminal or Ghostty.
+
+Map models separately for the main session, Opus, Sonnet, Haiku, and subagents. To return to your Claude login, run `/login` in Claude Code and select **Claude Account** in Agmux. If requests still go to a third party, check your shell environment and project settings for endpoint or credential overrides.
+
+### Claude Desktop · Third-party models (Beta)
+
+Add a provider under **Claude Desktop** and choose a connection mode. Desktop uses its own configuration, separate from Claude Code's `settings.json`.
+
+| Mode | Where requests go | Keep Agmux running? |
+| --- | --- | --- |
+| Direct | Claude Desktop connects straight to one compatible provider. | No |
+| Routing | The local gateway maps desktop model roles to model IDs at one provider. | Yes |
+| Aggregation | The gateway combines multiple providers in one model list and routes each request to the provider for the selected model. | Yes |
+
+For aggregation, select the providers to include, choose a default, and click **Apply aggregation**. The default provider defines the role mappings. If you see **Unapplied changes** after editing, apply the configuration again.
+
+**Fully quit and reopen Claude Desktop after switching.** In Routing and Aggregation modes, open **Status** to inspect the gateway and trace a request to its provider and model. To go back, choose **Status → Switch to official inference** and restart Claude Desktop. Agmux keeps your saved profiles.
+
+## MCP, plugins, and Skills
+
+Your tools stay in place when you switch model providers. Select the client you want to manage before changing a tool.
+
+- **MCP** supports local STDIO and remote HTTP servers. Test a connection, inspect the available tools, and compare changes one server at a time. **Update** keeps edits made in the client file and saves them to Agmux. **Revert** restores the saved version to the client file.
+- Open **Plugins** to browse marketplaces and search for, install, or update plugins for Codex and Claude Code. Claude Code supports user, project, and local scopes. Some Codex connectors also need authorization in the Codex desktop app.
+- Open **Skill** to import local Skills, preview `SKILL.md`, resolve naming conflicts, and enable each Skill separately for Codex and Claude Code. Turn off one client's switch to remove it there. **Delete** removes the managed copies from Agmux and both clients.
+
+## Local data and backups
+
+Agmux stores profiles and account data on your computer. Connection tests, quota checks, model discovery, and update checks contact the relevant services. When you choose a third-party model, that provider processes the content you send it.
+
+| Location | Contents |
+| --- | --- |
+| `~/.agmux/` | SQLite database, settings, managed Skills, logs, and backups |
+| `~/.codex/` | Codex configuration, model catalog, credentials, and MCP settings |
+| `~/.claude/settings.json` | Claude Code user settings, provider, and model mappings |
+| `~/.claude.json` | User-level MCP configuration for Claude Code |
+| `Claude/` and `Claude-3p/` | Claude Desktop inference mode and third-party configuration under the system's application data directory |
+
+Use **Settings → Data management** to create, export, or restore database backups and set a backup schedule and retention limit. To migrate from an older installation, export a backup there first, then restore it in the new installation.
+
+**Export the current database before restoring another one.** A restore overwrites provider data and can also update active Claude Code settings and MCP entries for both Codex and Claude Code. Back up client directories separately if you need a complete copy. Keep databases, backups, authentication files, and screenshots containing credentials private.
+
+## Troubleshooting
+
+<details>
+<summary>Why can I list models but not send a message?</summary>
+
+The Claude Code connection test requests the model list. A key that can list models may lack access to a specific model. Check the key's permissions and the protocol your gateway supports. Codex uses the Responses API and Claude Code uses an Anthropic-compatible Messages API. For gateways without a model list, enter the model ID manually.
+
+</details>
+
+<details>
+<summary>Why did several providers stop connecting at once?</summary>
+
+Check the detected proxy or custom address in **Settings → General → Network**. Agmux won't silently fall back to a direct connection if the selected proxy fails. The app's proxy settings are separate from the clients' settings. Open the log directory from **Settings → About** for more detail.
+
+</details>
+
+<details>
+<summary>Can I close the main window and keep the tray and gateway running?</summary>
+
+Yes. Select **Lightweight mode** from the tray menu. Agmux releases the main window and rebuilds it when you reopen it. Keep the process running while Claude Desktop uses routing or aggregation.
+
+</details>
+
+## Local development
+
+Agmux uses React, TypeScript, and Vite for the UI, with Tauri 2, Rust, and SQLite on the desktop. Use Node.js 24 to match CI, [pnpm 11.9.0](package.json), the [pinned Rust toolchain](rust-toolchain.toml), and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform.
 
 ```bash
-xattr -cr /Applications/Agmux.app
-```
-
-Replace the path if you installed the app somewhere else. Official packages are currently published for Windows and macOS; Linux packages are not included.
-
-## Quick start
-
-1. In the **Codex** group, open **Providers**, add a built-in preset or **Custom**, enter the credentials or bind a ChatGPT account, then use it.
-2. In the **Claude** group, open **Providers** to configure Claude Code, or save the current `~/.claude/settings.json` as a snapshot.
-3. Enable the optional Codex restart behavior in **Settings → App** if you want Agmux to restart Codex after switching to a profile.
-4. Use **MCP**, **Plugins**, or **Skill** to manage shared resources. To install or upgrade Codex CLI or Claude Code CLI, open **Settings → App → Clients**.
-
-## Data and privacy
-
-Agmux keeps its application data under the current user's home directory. The exact files and folders depend on which features have been used:
-
-```text
-~/.agmux/
-├── settings.json
-├── agmux.db
-├── balance-cache.json
-├── logs/
-│   └── agmux.log
-├── skills/            Agmux-managed Skill repository copies
-├── terminal/          per-session override files for Claude Code terminals
-├── update-marker
-└── backups/
-    ├── config/
-    ├── database/
-    └── codex-files/
-```
-
-Agmux keeps its run logs under `~/.agmux/logs/` (1MB × 10 rotation).
-
-Development builds use the separate bundle id `com.zeno528.agmux.dev`, but share the database, settings, logs, and backups under `~/.agmux/` with the installed app, along with the managed client configuration (`~/.codex/`, `~/.claude/`, `~/.claude.json`), for testing with real data. Run one version at a time. If DEV adds database migrations, an older installed version may need updating before it can open the database.
-
-When upgrading from a version with the previous name, the app does not migrate its old data directory automatically. Export a database backup from Settings → Data management in the old version, then restore it in Agmux. The old directory is preserved.
-
-Agmux never reads or stores a Claude Code sign-in: a `Claude Account` profile only tells Claude Code to drop third-party endpoint and credential overrides. The Claude common template lives in the Agmux database and is therefore covered by database backups.
-
-API keys, OAuth credentials, profiles, and backups are local data. Agmux creates backups before relevant configuration writes, but you should still avoid committing or sharing `.agmux`, `auth.json`, `~/.claude.json`, API keys, or backup files.
-
-## FAQ and troubleshooting
-
-### What happens when I use a profile?
-
-Agmux backs up the relevant files, updates the provider-related Codex configuration, and preserves unrelated configuration areas where possible. Whether Codex restarts afterward is controlled by **Settings → App**.
-
-### Are profiles, MCP, Plugins, and Skills the same thing?
-
-No. Profiles describe model/provider settings; MCP describes tool servers; Plugins are Codex extension packages; Skills are reusable instruction directories. They are managed in separate areas of the application.
-
-### Does Agmux take over my Claude Code sign-in?
-
-No. Run `/login` in Claude Code itself, then switch to the `Claude Account` profile — Agmux only removes third-party endpoint and credential overrides from `settings.json` so Claude Code uses its own account. It never reads or stores login credentials, and it leaves the shell environment untouched.
-
-### Why can a third-party plugin still fail after a provider is configured?
-
-A model provider configuration does not guarantee that every App or MCP connector plugin can load. Some connector plugins also require compatible official ChatGPT authentication or their own dependencies. Check the plugin's requirements if its package is installed but a connector is unavailable.
-
-### Why did a connection test fail?
-
-For a third-party provider, check the endpoint and API key first. For the official ChatGPT profile, sign in through the account settings and make sure the selected account is still valid. If both look right, suspect the network: under **Settings → Network**, confirm the proxy mode is **Automatic** or that a custom address is actually filled in — an invalid proxy is never silently replaced by a direct connection, so one machine with a dead proxy fails every networked feature at once. Runtime logs live under **Settings → About → logs directory**, where each line carries a domain prefix that identifies the failing area.
-
-## Development
-
-### Requirements
-
-- Node.js
-- pnpm `11.9.0`
-- Rust toolchain pinned by [`rust-toolchain.toml`](rust-toolchain.toml)
-- The platform prerequisites required by Tauri 2
-
-### Install and run
-
-```bash
-pnpm install
-pnpm dev:tauri
-```
-
-`pnpm dev:tauri` starts the Vite frontend and a real Tauri desktop window. For frontend-only browser development, use:
-
-```bash
+pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-### Checks and builds
+`pnpm dev` starts a local preview server with mock data. The install step also syncs local Skill pointers and hooks for Git, Codex, and Claude Code.
 
-```bash
-pnpm typecheck
-pnpm test:unit
-pnpm check
-pnpm build
-pnpm build:debug
-```
+> **Desktop development uses real data.** `pnpm dev:tauri` shares `~/.agmux/` and client configuration with the installed app. Back up first and run one copy at a time. After a development build migrates the database, an older installed build may need an update to open it.
 
-`pnpm check` runs the frontend and Rust quality checks. `pnpm build` creates the web build; `pnpm build:debug` creates a debug Tauri bundle. To package release installers locally:
+| Command | Result |
+| --- | --- |
+| `pnpm check` | Type checks, unit tests, style and localization checks, Rust formatting checks, Clippy, and Rust tests |
+| `pnpm build` | Web frontend |
+| `pnpm tauri build` | Native packages for the current platform, by default in `src-tauri/target/release/bundle/` |
 
-```bash
-pnpm tauri build
-```
+To trace an action, start in the [feature UI](src/features/) and follow the [frontend API](src/api/index.ts) → [Tauri commands](src-tauri/src/commands.rs) → [Rust services](src-tauri/src/services/). For changes to client configuration sync, start with the [sync module](src-tauri/src/services/sync/).
 
-Release bundles are written under `src-tauri/target/release/bundle/`.
+[Issues](https://github.com/zeno528/Agmux/issues) and pull requests are welcome. Include the OS, Agmux version, client, and reproduction steps in bug reports. Redact credentials and private data from logs.
 
-## Architecture
-
-Agmux is built with Tauri 2 + Rust for native file access, process management, and integration with Codex / Claude Code, with a React frontend and a local SQLite database. The app writes only the slice of live configuration it manages, backs up before writing, and writes external edits back into the database when needed.
-
-The main source areas:
-
-```text
-src/
-├── main.tsx     React entry point
-├── style.css    global tokens, layout conventions, and styles
-├── presets.ts   provider catalog and preset entries
-├── icons.ts     bundled provider icon registry
-├── types.ts     shared TypeScript types
-├── api/         typed IPC methods and browser mock
-├── app/         shell, navigation, state, polling, and management data cache
-├── assets/      bundled provider icons and resources
-├── components/  shared UI components (AppDialog, AppSelect, ConfigTextEditor, CliUpgradePill, …)
-├── features/    profiles, codex, claude, mcp, plugins, skills, accounts, settings, updates
-└── i18n/        English and Simplified Chinese messages
-
-src-tauri/src/
-├── main.rs           executable entry point
-├── lib.rs            Tauri runtime, command registration, and plugin setup
-├── commands.rs       Tauri command boundary
-├── error.rs          typed application errors
-├── fsutil.rs         filesystem helpers (atomic write, …)
-├── network.rs        app network policy (automatic / off / custom proxy)
-├── services/         AppContext and use cases
-│   ├── codex_profiles.rs / codex_apply.rs / codex_profile_config.rs   Codex profile read/write and apply
-│   ├── claude.rs / claude_terminal.rs   Claude Code profiles and dedicated terminals
-│   ├── cli.rs / codex_cli.rs / claude_cli.rs   Agent CLI install, update check, and upgrade
-│   ├── mcp.rs / mcp_probe.rs   MCP mirror, diff handling, and connectivity probes
-│   ├── plugins/      plugin and Skill catalog, store, and installation
-│   ├── connections.rs / model_fetch.rs   connectivity, balance, and usage
-│   ├── settings.rs / storage.rs   app settings and backup storage
-│   └── sync/         the timing layer that writes live configuration back to the database
-├── codex/           Codex config files, processes, and window state
-├── auth/            OAuth and account authentication
-├── database.rs      SQLite connection, schema, and migrations
-├── models.rs        Rust domain models and command DTOs
-├── codex_builtin.rs built-in provider assets and templates
-└── paths.rs         filesystem path helpers
-```
-
-## Contributing
-
-Bug reports, feature ideas, documentation improvements, and pull requests are welcome. For code changes, run the relevant checks above and keep credentials, local databases, and generated bundles out of commits.
-
-- [Open an issue](https://github.com/zeno528/Agmux/issues)
-- [View the changelog](CHANGELOG.md)
-
-## License
-
-Agmux is released under the [MIT License](LICENSE).
+[MIT License](LICENSE)

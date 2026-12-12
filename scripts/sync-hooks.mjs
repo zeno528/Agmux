@@ -2,7 +2,7 @@
 // 安装 agent 侧的 hook（正本随仓库分发，本机副本可随时重建）：
 //   .codex/claude-settings.json  → .claude/settings.json  （整体覆盖；.claude/ 被 gitignore，属本地物料）
 //   scripts/git-hooks/pre-commit → .git/hooks/pre-commit  （整体覆盖 + chmod；.git/hooks 不进版本控制）
-//   .codex/codex-hooks.json      → .codex/hooks.json      （按命令合并，保留他人 hook，如 graphify）
+//   .codex/codex-hooks.json      → .codex/hooks.json      （按命令合并，保留其他 hook）
 // 触发：pnpm install（postinstall）或手动 pnpm hooks:sync。
 // 覆盖型目标是生成物：直接改它会在下次同步时被正本覆盖。个人配置请写 .claude/settings.local.json。
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
