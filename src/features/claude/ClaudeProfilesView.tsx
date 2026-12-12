@@ -109,7 +109,7 @@ function ClaudeProfileCard({ profile, active, busy, testing, activationEpoch, co
 }
 
 // 页面数据只在进页时加载（AppShell 按 view==="claude" 挂载本组件），不入启动关键路径。
-export default function ClaudeProfilesView({ activeId, onChanged, activationEpoch, coldStart, balanceCache, popEpoch, syncFailure }: { activeId: string | null; onChanged: () => void; activationEpoch: number; coldStart: boolean; balanceCache: Record<string, ProfileBalanceInfo>; popEpoch: number; syncFailure: SyncFailure | undefined }) {
+export default function ClaudeProfilesView({ activeId, onChanged, activationEpoch, coldStart, foregroundLaunch, balanceCache, popEpoch, syncFailure }: { activeId: string | null; onChanged: () => void; activationEpoch: number; coldStart: boolean; foregroundLaunch: boolean; balanceCache: Record<string, ProfileBalanceInfo>; popEpoch: number; syncFailure: SyncFailure | undefined }) {
   const feedback = useFeedback();
   const { t } = useTranslation("claude");
   // 卡片外壳/操作行的悬停文案直接用 profiles 资源（与 Codex 同词），不另造 key
@@ -125,14 +125,10 @@ export default function ClaudeProfilesView({ activeId, onChanged, activationEpoc
   const [editDetail, setEditDetail] = useState<ClaudeProfileDetail | null>(null);
   const [creatingProfile, setCreatingProfile] = useState(false);
   const [testingId, setTestingId] = useState<string | null>(null);
-  const [logoScene, setLogoScene] = useState<{ name: ClawdScene; loop: boolean } | null>(null);
-
-  // Activity 重新显示时会重连 effect。切换配置、刷新数据和窗口聚焦都不重播。
-  useEffect(() => {
-    if (logoScene?.loop || creatingProfile || editingProfile) return;
-    const name = randomScene(localStorage.getItem("agmux.clawd-last-entry"));
-    setLogoScene({ name, loop: false });
-  }, []);
+  // 冷启动前台进页才播一次：Activity 保活下初始值只在进程内首次挂载生效，
+  // 再次进页不重播；后台（静默）启动后从托盘进页同样不播。
+  const [logoScene, setLogoScene] = useState<{ name: ClawdScene; loop: boolean } | null>(() =>
+    foregroundLaunch ? { name: randomScene(localStorage.getItem("agmux.clawd-last-entry")), loop: false } : null);
 
   const refresh = async () => {
     try {

@@ -175,6 +175,15 @@ describe("AppShell 布局", () => {
     expect(codexProfileCardSource).toContain("coldStart: boolean;");
   });
 
+  it("Clawd 动画只在冷启动前台首次进页时播一次", () => {
+    const claudeViewSource = readFileSync(new URL("../features/claude/ClaudeProfilesView.tsx", import.meta.url), "utf8");
+    // 后台（静默）启动没有出窗：这种启动下再进页不播
+    expect(source).toContain("foregroundLaunch={!state.settings.silent_start}");
+    // 触发点回到挂载时的初始值：Activity 重新显示不再重连 effect 重播
+    expect(claudeViewSource).toContain('foregroundLaunch ? { name: randomScene(localStorage.getItem("agmux.clawd-last-entry")), loop: false } : null');
+    expect(claudeViewSource).not.toContain("setLogoScene({ name, loop: false });");
+  });
+
   it("首屏完成后才启动自动更新检查", () => {
     const startup = source.slice(source.indexOf("let delayedAuth: number | undefined;"));
     expect(source).toContain("const [startupReady, setStartupReady] = useState(false);");
