@@ -77,6 +77,10 @@ export function useAppState() {
   const updateCodex = useCallback((codex: CodexAppStatus) => {
     const previous = stateRef.current;
     if (!previous) return;
+    // 轮询 IPC 每次返回新对象；状态没变时保持 AppShell 及子页不被这次轮询刷新。
+    if (previous.codex.running === codex.running
+      && previous.codex.display_path === codex.display_path
+      && previous.codex.source === codex.source) return;
     const next = { ...previous, codex };
     stateRef.current = next;
     setState(next);

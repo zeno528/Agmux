@@ -139,6 +139,26 @@ describe("useAppState 启动状态读取", () => {
     expect(mocks.stateUpdates).toEqual([startupState, refreshedState]);
   });
 
+  it("Codex 状态轮询只在运行状态、路径或来源变化时更新外壳", async () => {
+    const codex = { running: false, display_path: "/apps/Codex", source: "auto" };
+    mocks.getState.mockResolvedValueOnce({ codex });
+    const { useAppState } = await import("./appShellHooks");
+    const app = useAppState();
+    await app.refresh();
+
+    app.updateCodex({ ...codex });
+    expect(mocks.stateUpdates).toHaveLength(1);
+
+    const running = { ...codex, running: true };
+    const moved = { ...running, display_path: "/other/Codex" };
+    const newSource = { ...moved, source: "another-source" };
+    for (const status of [running, moved, newSource]) {
+      app.updateCodex(status);
+      expect(app.stateRef.current?.codex).toEqual(status);
+    }
+    expect(mocks.stateUpdates).toEqual([codex, running, moved, newSource].map((status) => ({ codex: status })));
+  });
+
   it("保存聚合草稿后只更新已选成员，不重新读取全局状态", async () => {
     const desktop = { running: true, mode: "route", members: ["old"], selected_members: null };
     mocks.getState.mockResolvedValueOnce({ claude_desktop: desktop });
