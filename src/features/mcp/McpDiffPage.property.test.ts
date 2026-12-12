@@ -1,15 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { seededRandom } from "../../test/random";
 import { mcpDiffLines } from "./McpDiffPage";
-
-// 固定种子的 mulberry32：每次运行生成同一批样本，失败可直接复现。
-function mulberry32(seed: number) {
-  return () => {
-    seed = (seed + 0x6d2b79f5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 /** 去掉首尾空行（与 mcpDiffLines 的约定一致）。 */
 function core(lines: string[]) {
@@ -35,8 +26,7 @@ function lcsLength(a: readonly string[], b: readonly string[]) {
 
 describe("mcpDiffLines 性质", () => {
   it("随机片段：same + del 按原顺序还原库内行，same + add 还原 live 行，same 行数等于最长公共子序列，CRLF 与首尾空行不改变结果", () => {
-    const random = mulberry32(20261209);
-    const pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length)];
+    const { random, pick } = seededRandom(20261209);
     const fragment = () => Array.from({ length: Math.floor(random() * 10) }, () => pick([
       "", " ", "  ", "[mcp_servers.a]", "command = \"npx\"", "command = \"npx\"", "url = \"https://x/#y\"",
       "# 注释", "\t", "args = [\"a\", \"b\"]", "]",

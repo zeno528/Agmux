@@ -11,6 +11,8 @@ pub mod models;
 mod network;
 pub mod paths;
 pub mod services;
+#[cfg(test)]
+mod test_rng;
 mod tray;
 
 use std::sync::atomic::AtomicBool;

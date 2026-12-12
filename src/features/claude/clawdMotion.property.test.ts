@@ -1,15 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { seededRandom } from "../../test/random";
 import { frameAt, isGroupVisible } from "./clawdMotion";
-
-// 固定种子的 mulberry32：每次运行生成同一批样本，失败可直接复现。
-function mulberry32(seed: number) {
-  return () => {
-    seed = (seed + 0x6d2b79f5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 // 能整除 1000 的帧率：每帧毫秒数是整数，帧边界可以精确命中
 const EVEN_RATES = [1, 2, 4, 5, 8, 10, 20, 25, 40, 50, 100, 125, 200, 250, 500, 1000];
@@ -18,8 +9,7 @@ const RATES = [...EVEN_RATES, 12, 29.97, 59.94, 0.5, 7.5, 23.976];
 
 describe("clawdMotion 性质", () => {
   it("任意非负时间、正帧率、正帧数：循环播放的帧号是总帧数范围内的整数，播一次未结束时两种模式显示同一帧", () => {
-    const random = mulberry32(20261209);
-    const pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length)];
+    const { random, pick } = seededRandom(20261209);
     for (let run = 0; run < 500; run += 1) {
       const fr = pick(RATES);
       const op = 1 + Math.floor(random() * 80);
@@ -33,8 +23,7 @@ describe("clawdMotion 性质", () => {
   });
 
   it("播一次：第 0 到 op-2 帧依次各显示一帧时长，到最后一帧返回 null 且之后一直为 null", () => {
-    const random = mulberry32(20261210);
-    const pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length)];
+    const { random, pick } = seededRandom(20261210);
     for (let run = 0; run < 150; run += 1) {
       const fr = pick(EVEN_RATES);
       const op = 1 + Math.floor(random() * 60);
@@ -51,8 +40,7 @@ describe("clawdMotion 性质", () => {
   });
 
   it("isGroupVisible 按 hold 取值：首个关键帧之前不可见，之后每个区间内保持该关键帧的数值，与数值型透明度一致", () => {
-    const random = mulberry32(20261211);
-    const pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length)];
+    const { random, pick } = seededRandom(20261211);
     for (let run = 0; run < 300; run += 1) {
       const frames = Array.from({ length: 1 + Math.floor(random() * 6) }, () => Math.floor(random() * 40))
         .sort((a, b) => a - b).filter((at, index, all) => all[index + 1] !== at);

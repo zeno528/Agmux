@@ -9,19 +9,7 @@ import { clawdScenes, frameAt, isGroupVisible, randomScene, type ClawdSceneData 
 const scenes = { laptop, stretch, crabwalk, snooze, stand } as unknown as Record<string, ClawdSceneData>;
 
 describe("clawdMotion", () => {
-  it("透明度按 hold 取值：不晚于当前帧的最后一个关键帧生效，首个关键帧之前不可见", () => {
-    const opacity: Array<[number, number]> = [[4, 100], [9, 0], [12, 100]];
-    expect(isGroupVisible(opacity, 0)).toBe(false);
-    expect(isGroupVisible(opacity, 4)).toBe(true);
-    expect(isGroupVisible(opacity, 8)).toBe(true);
-    expect(isGroupVisible(opacity, 9)).toBe(false);
-    expect(isGroupVisible(opacity, 40)).toBe(true);
-    expect(isGroupVisible(100, 0)).toBe(true);
-    expect(isGroupVisible(0, 0)).toBe(false);
-  });
-
-  it("帧号按帧率向下取整：播一次到最后一帧结束，循环按总帧数取模", () => {
-    expect(frameAt(0, 12, 43, false)).toBe(0);
+  it("实际 12fps 的非整数毫秒帧边界与循环回绕", () => {
     expect(frameAt(82, 12, 43, false)).toBe(0);
     expect(frameAt(84, 12, 43, false)).toBe(1);
     expect(frameAt(3499, 12, 43, false)).toBe(41);
@@ -40,10 +28,13 @@ describe("clawdMotion", () => {
     }
   });
 
-  it("应用供应商时从全部场景里随机选：每个场景都能抽到，且不会越界", () => {
-    const picked = clawdScenes.map((_, index) => randomScene(() => (index + 0.5) / clawdScenes.length));
-    expect(picked).toEqual([...clawdScenes]);
-    expect(randomScene(() => 0)).toBe(clawdScenes[0]);
-    expect(randomScene(() => 0.999999)).toBe(clawdScenes[clawdScenes.length - 1]);
+  it("首次进页可抽到全部场景，再次进入只从上次以外的场景中选择", () => {
+    for (const previous of [null, ...clawdScenes]) {
+      const choices = clawdScenes.filter((scene) => scene !== previous);
+      const picked = choices.map((_, index) => randomScene(previous, () => (index + 0.5) / choices.length));
+      expect(picked).toEqual(choices);
+      expect(randomScene(previous, () => 0)).toBe(choices[0]);
+      expect(randomScene(previous, () => 0.999999)).toBe(choices[choices.length - 1]);
+    }
   });
 });

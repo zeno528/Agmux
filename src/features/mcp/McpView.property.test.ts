@@ -1,21 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { seededRandom } from "../../test/random";
 import type { McpSyncDiffEntry } from "../../types";
 import { mcpEntryAction } from "./McpView";
 
-// 固定种子的 mulberry32：每次运行生成同一批样本，失败可直接复现。
-function mulberry32(seed: number) {
-  return () => {
-    seed = (seed + 0x6d2b79f5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 describe("mcpEntryAction 性质", () => {
   it("kind × 动词 × 两侧片段有无 全组合：adopt 永远指向 mirror，revert 永远指向 live，缺片段返回 null", () => {
-    const random = mulberry32(20261209);
-    const pick = <T>(items: readonly T[]) => items[Math.floor(random() * items.length)];
+    const { random, pick } = seededRandom(20261209);
     const text = () => Array.from({ length: Math.floor(random() * 8) }, () => pick(["", "[mcp_servers.a]", " ", "=", "\"", "中文", "\n"])).join("");
     const fragment = () => pick([null, "", text()]);
     let checked = 0;

@@ -6,13 +6,13 @@ export type ClawdSceneData = {
   viewBox: string;
   groups: Array<{ fill: string; rects: number[]; opacity: ClawdOpacity }>;
 };
-/** 全部 Clawd 场景：进入播 laptop，CLI 升级中循环 crabwalk，应用供应商时从中随机播一支。 */
+/** 进页时随机播放一支，CLI 升级中循环 crabwalk。 */
 export const clawdScenes = ["laptop", "stretch", "crabwalk", "snooze"] as const;
 export type ClawdScene = (typeof clawdScenes)[number];
 
-/** 应用供应商时随机选一支；random 可注入便于测试，取值范围 [0, 1)。 */
-export function randomScene(random: () => number = Math.random): ClawdScene {
-  return clawdScenes[Math.floor(random() * clawdScenes.length)];
+export function randomScene(previous: string | null, random: () => number = Math.random): ClawdScene {
+  const choices = clawdScenes.filter((scene) => scene !== previous);
+  return choices[Math.floor(random() * choices.length)];
 }
 
 /** 官方语义：透明度关键帧按 hold 取值——取「时间不晚于当前帧」的最后一个关键帧，首个关键帧之前不可见。 */

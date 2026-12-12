@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { seededRandom } from "../../test/random";
 import { patchModelValue, patchProviderFields, readModelValue, readProviderFields } from "./profileEditText";
 
 const RUNS = 300;
@@ -14,16 +15,6 @@ function providerTable(lines: string[]) {
   const start = lines.findIndex((line) => providerName(line) !== undefined && (id === null || providerName(line) === id));
   const end = start === -1 ? -1 : lines.findIndex((line, index) => index > start && isHeader(line));
   return { start, end: end === -1 ? lines.length : end };
-}
-
-// 固定种子的 mulberry32：每次运行生成同一批样本，失败可直接复现。
-function mulberry32(seed: number) {
-  return () => {
-    seed = (seed + 0x6d2b79f5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
 }
 
 /** 只动目标行：输出与原文逐行对齐，差异只允许是目标行被改写或删除，或补出一行规范写法。 */
@@ -61,9 +52,7 @@ function expectOnlyTargetLines(source: string, out: string, isTarget: (index: nu
 
 /** 类 TOML 原文：顶层键、表头、单双引号、行尾注释、缩进、空行，LF 与 CRLF 混用。 */
 function generators(seed: number) {
-  const random = mulberry32(seed);
-  const int = (max: number) => Math.floor(random() * max);
-  const pick = <T>(items: readonly T[]) => items[int(items.length)];
+  const { random, int, pick } = seededRandom(seed);
   const chance = (rate: number) => random() < rate;
   const many = <T>(max: number, make: () => T) => Array.from({ length: int(max) }, make);
   // 原文里已有的值写法：规范双引号、单引号、带转义、行尾注释、裸值、残缺引号
@@ -134,19 +123,11 @@ describe("Codex config.toml 文本补丁的性质", () => {
       const wanted = model.trim();
       const canonical = wanted ? [key + " = " + JSON.stringify(wanted)] : [];
       expectOnlyTargetLines(source, out, (index) => index < topLevel && isKey(lines[index]), canonical, label);
-      // 回读要么是表单值，要么为空
-      expect([wanted, null], label).toContain(readModelValue(out, key));
       const replacing = lines.slice(0, topLevel).filter(isKey);
       // 顶层重复行收敛成一行（表单留空则零行），表内的同名键一行不动
       const count = (text: string) => text.split("\n").filter(isKey).length;
       expect(count(out), label).toBe(count(source) - replacing.length + (wanted ? 1 : 0));
-      if (!replacing.length && !wanted) {
-        expect(out, label).toBe(source);
-        expect(patchModelValue(out, model, key), label).toBe(out);
-      }
-      // shortcut: 缺该键的插入路径不断言回读与幂等——全文第一处 model_provider 行落在表内时，
-      // 新行会插进那张表（回读为 null，重复写入每次再多一行）；修掉后删掉下面这行 continue
-      if (!replacing.length) continue;
+      if (!replacing.length && !wanted) expect(out, label).toBe(source);
       // 留空即删除该键，读取器对缺失的键返回 null
       expect(readModelValue(out, key), label).toBe(wanted || null);
       expect(patchModelValue(out, model, key), label).toBe(out);

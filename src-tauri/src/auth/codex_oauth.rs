@@ -1085,7 +1085,6 @@ impl CodexOAuthManager {
         Ok(())
     }
 
-    /// 日志定位字段：account_id 恒输出，email 仅 debug 构建附加（供连接层标注 OAuth 账号行为）。
     /// 同一 workspace 的同步结论每个进程只记一次，避免轮询周期反复刷同一条日志。
     fn live_sync_should_log(
         &self,
@@ -1097,6 +1096,7 @@ impl CodexOAuthManager {
             .unwrap_or(false)
     }
 
+    /// 日志定位字段：account_id 恒输出，email 仅 debug 构建附加（供连接层标注 OAuth 账号行为）。
     pub async fn account_subject_for(&self, row_id: &str) -> String {
         let email = self
             .accounts

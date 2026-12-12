@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { seededRandom } from "../../test/random";
 import {
   CLAUDE_MANAGED_ENV_KEYS, CLAUDE_MODEL_DISPLAY_KEYS, CLAUDE_MODEL_MAPPING_KEYS,
   formatJsonText, patchEnvFields, patchEnvValue, patchModelDisplayNames, patchModelMappings,
@@ -18,16 +19,6 @@ const envOf = (settings: Record<string, unknown>) => (settings.env ?? {}) as Rec
 const without = (object: Record<string, unknown>, keys: readonly string[]) =>
   Object.fromEntries(Object.entries(object).filter(([key]) => !keys.includes(key)));
 
-// 固定种子的 mulberry32：每次运行生成同一批样本，失败可直接复现。
-function mulberry32(seed: number) {
-  return () => {
-    seed = (seed + 0x6d2b79f5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 /** 补丁只允许改 touched 里的 env 键（外加被清除的顶层旧写法），其余键深相等。 */
 function expectUntouched(before: Record<string, unknown>, after: Record<string, unknown>, touched: readonly string[], droppedTop: readonly string[], label: string) {
   expect(without(envOf(after), touched), label).toEqual(without(envOf(before), touched));
@@ -36,9 +27,7 @@ function expectUntouched(before: Record<string, unknown>, after: Record<string, 
 
 /** 随机 settings.json：嵌套不超过 3 层；序列化方式随机（紧凑、0–4 空格缩进、首尾空白）。 */
 function generators(seed: number) {
-  const random = mulberry32(seed);
-  const int = (max: number) => Math.floor(random() * max);
-  const pick = <T>(items: readonly T[]) => items[int(items.length)];
+  const { random, int, pick } = seededRandom(seed);
   const chance = (rate: number) => random() < rate;
   const text = () => Array.from({ length: int(9) }, () => pick(CHARS)).join("");
   const value = (depth: number): unknown => pick([

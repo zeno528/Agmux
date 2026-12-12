@@ -52,11 +52,17 @@ export default function ClaudeCodeLogo({ scene, loop, onSceneEnd }: { scene: Cla
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { endRef.current(); return; }
     let cancelled = false;
     void loaders[scene]().then(
-      (mod) => { if (!cancelled) { setLeaving(null); setFrame(0); setPlay(mod.default as ClawdSceneData); } },
+      (mod) => {
+        if (cancelled) return;
+        setLeaving(null);
+        setFrame(0);
+        setPlay(mod.default as ClawdSceneData);
+        if (!loop) localStorage.setItem("agmux.clawd-last-entry", scene);
+      },
       () => { if (!cancelled) endRef.current(); },
     );
     return () => { cancelled = true; };
-  }, [scene]);
+  }, [scene, loop]);
 
   useEffect(() => {
     if (!leaving) return;

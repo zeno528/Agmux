@@ -125,9 +125,14 @@ export default function ClaudeProfilesView({ activeId, onChanged, activationEpoc
   const [editDetail, setEditDetail] = useState<ClaudeProfileDetail | null>(null);
   const [creatingProfile, setCreatingProfile] = useState(false);
   const [testingId, setTestingId] = useState<string | null>(null);
-  // 页头 logo 的 Clawd 动效：进页面播官方「趴笔记本」，应用供应商时从四支里随机播一支，播完清空；
-  // CLI 升级期间由升级胶囊切到官方「横走」循环。loop 随场景一起记，避免复用上一个场景的值。
-  const [logoScene, setLogoScene] = useState<{ name: ClawdScene; loop: boolean } | null>({ name: "laptop", loop: false });
+  const [logoScene, setLogoScene] = useState<{ name: ClawdScene; loop: boolean } | null>(null);
+
+  // Activity 重新显示时会重连 effect。切换配置、刷新数据和窗口聚焦都不重播。
+  useEffect(() => {
+    if (logoScene?.loop || creatingProfile || editingProfile) return;
+    const name = randomScene(localStorage.getItem("agmux.clawd-last-entry"));
+    setLogoScene({ name, loop: false });
+  }, []);
 
   const refresh = async () => {
     try {
@@ -225,7 +230,6 @@ export default function ClaudeProfilesView({ activeId, onChanged, activationEpoc
         () => feedback.confirm({ title: t("writeback.overwriteTitle", { ns: "common" }), description: t("writeback.overwriteDescription", { ns: "common", file: "settings.json", name: profile.name }), confirmText: t("writeback.overwriteConfirm", { ns: "common" }), destructive: true }),
       );
       if (!applied) return;
-      setLogoScene({ name: randomScene(), loop: false });
       feedback.success(t("feedback.applySuccess", { ns: "common" }));
       onChanged();
     } catch (error) {

@@ -1708,6 +1708,48 @@ experimental_bearer_token = "old-key"
 }
 
 #[test]
+fn update_profile_rolls_back_live_and_success_event_on_database_failure() {
+    for operation in ["UPDATE ON profiles", "INSERT ON switch_events"] {
+        let (_home, context) = chatgpt_test_context();
+        let profile = context
+            .codex_add_builtin_profile("zhipu", None, None, Some("sk-test"), None, None)
+            .unwrap();
+        context.codex_apply_profile(&profile.id).unwrap();
+        let config = read_config_text(&context);
+        let stored = context.database.codex_profile(&profile.id).unwrap();
+        let db = Connection::open(&context.paths.database).unwrap();
+        db.execute_batch(&format!(
+            "CREATE TRIGGER reject_update BEFORE {operation}
+             BEGIN SELECT RAISE(FAIL, 'fixture update failure'); END;"
+        ))
+        .unwrap();
+        let error = context
+            .codex_update_profile(
+                &profile.id,
+                "Renamed",
+                None,
+                Some("https://new.example"),
+                None,
+                None,
+            )
+            .unwrap_err();
+        assert!(error.0.contains("fixture update failure"), "{error}");
+        assert_eq!(read_config_text(&context), config);
+        let after = context.database.codex_profile(&profile.id).unwrap();
+        assert_eq!(after.name, stored.name);
+        assert_eq!(after.payload, stored.payload);
+        let events: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM switch_events WHERE action='update' AND status='success'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(events, 0);
+    }
+}
+
+#[test]
 fn update_profile_writes_back_to_active_live_config() {
     let home = tempfile::tempdir().unwrap();
     let paths = crate::paths::from_home(home.path()).unwrap();

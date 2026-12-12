@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -434,9 +435,44 @@ impl Database {
         payload: &CodexProfilePayload,
         timestamp: &str,
     ) -> AppResult<StoredCodexProfile> {
+        Self::update_codex_row(&*self.lock()?, id, name, payload, timestamp)
+    }
+
+    /// live 写回成功后，供应商变更和成功事件必须在同一事务中提交。
+    pub(crate) fn commit_codex_live_update(
+        &self,
+        id: &str,
+        name: &str,
+        payload: &CodexProfilePayload,
+        timestamp: &str,
+    ) -> AppResult<StoredCodexProfile> {
+        let mut connection = self.lock()?;
+        let transaction = connection
+            .transaction()
+            .map_err(|error| app_err!("无法开始配置更新事务: {error}"))?;
+        let updated = Self::update_codex_row(&transaction, id, name, payload, timestamp)?;
+        transaction
+            .execute(
+                "INSERT INTO switch_events(profile_id, action, status, message, created_at)
+                 VALUES(?1, 'update', 'success', 'provider settings written back to live config', ?2)",
+                params![id, timestamp],
+            )
+            .map_err(|error| app_err!("无法记录操作日志: {error}"))?;
+        transaction
+            .commit()
+            .map_err(|error| app_err!("无法提交配置更新事务: {error}"))?;
+        Ok(updated)
+    }
+
+    fn update_codex_row(
+        connection: &Connection,
+        id: &str,
+        name: &str,
+        payload: &CodexProfilePayload,
+        timestamp: &str,
+    ) -> AppResult<StoredCodexProfile> {
         let payload_json =
             serde_json::to_string(payload).map_err(|_| app_err!("供应商配置序列化失败"))?;
-        let connection = self.lock()?;
         connection
             .query_row(
                 "UPDATE profiles SET name=?2, payload_json=?3, updated_at=?4 WHERE id=?1
@@ -1504,9 +1540,8 @@ impl Database {
             .map_err(|error| app_err!("恢复前清理数据失败: {error}"))?;
 
         // 旧 schema 备份没有身份两列/套餐列：按旧列复制后回填；新备份带列复制
-        let source_has_identity_columns = has_column(&source, "accounts", "chatgpt_account_id")?;
-        let source_has_plan_type = has_column(&source, "accounts", "plan_type")?;
-        if source_has_plan_type {
+        let account_columns = backup_columns(&source, "accounts")?;
+        if account_columns.contains("plan_type") {
             copy_table(
                 &source,
                 &transaction,
@@ -1517,7 +1552,7 @@ impl Database {
                                       chatgpt_account_id, user_identity, plan_type)
                  VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             )?;
-        } else if source_has_identity_columns {
+        } else if account_columns.contains("chatgpt_account_id") {
             copy_table(
                 &source,
                 &transaction,
@@ -1739,16 +1774,11 @@ fn has_table(source: &Connection, table: &str, message: &str) -> AppResult<bool>
     Ok(present > 0)
 }
 
-/// 备份表是否有该列；table 只来自本文件常量调用点。
-fn has_column(source: &Connection, table: &str, column: &str) -> AppResult<bool> {
-    let present: i64 = source
-        .query_row(
-            &format!("SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = ?1"),
-            params![column],
-            |row| row.get(0),
-        )
-        .map_err(|error| app_err!("备份文件不是有效的 Agmux 数据库: {error}"))?;
-    Ok(present > 0)
+fn backup_columns(source: &Connection, table: &str) -> AppResult<HashSet<String>> {
+    source
+        .prepare("SELECT name FROM pragma_table_info(?1)")
+        .and_then(|mut statement| statement.query_map([table], |row| row.get(0))?.collect())
+        .map_err(|error| app_err!("备份文件不是有效的 Agmux 数据库: {error}"))
 }
 
 /// 备份表列与正典列序求交集：备份有哪些列就按正典序复制哪些，缺列由目标表默认值兜底。
@@ -1759,12 +1789,12 @@ fn copy_intersected_columns(
     table: &str,
     canonical_columns: &[&str],
 ) -> AppResult<()> {
-    let mut columns: Vec<&str> = Vec::new();
-    for name in canonical_columns {
-        if has_column(source, table, name)? {
-            columns.push(name);
-        }
-    }
+    let available = backup_columns(source, table)?;
+    let columns: Vec<_> = canonical_columns
+        .iter()
+        .copied()
+        .filter(|name| available.contains(*name))
+        .collect();
     let column_list = columns.join(", ");
     let placeholders: Vec<String> = (1..=columns.len())
         .map(|index| format!("?{index}"))

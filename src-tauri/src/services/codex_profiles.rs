@@ -691,20 +691,22 @@ impl AppContext {
         let write_back = (base_url.is_some() || api_key.is_some())
             && payload.provider_id.is_some()
             && self.is_active_profile(id)?;
-        // 先写 live 再提交库：live 损坏或写入失败时库保持原值，两者不分叉
-        if write_back {
-            // 使用中：只就地更新 live 的供应商段落，保留 Codex 期间生成的其他内容
-            write_live_provider_update(
-                self,
-                id,
-                payload.provider_id.as_deref().expect("已检查 provider_id"),
-                base_url,
-                api_key,
-            )?;
-        }
-        let updated =
+        let timestamp = now_ms().to_string();
+        let updated = if write_back {
+            crate::fsutil::with_file_rollback(&[self.paths.codex_config()], || {
+                write_live_provider_update(
+                    self,
+                    payload.provider_id.as_deref().expect("已检查 provider_id"),
+                    base_url,
+                    api_key,
+                )?;
+                self.database
+                    .commit_codex_live_update(id, &name, &payload, &timestamp)
+            })?
+        } else {
             self.database
-                .codex_update_profile(id, &name, &payload, &now_ms().to_string())?;
+                .codex_update_profile(id, &name, &payload, &timestamp)?
+        };
         let mut fields = Vec::new();
         if admin_url.is_some() {
             fields.push("admin_url");

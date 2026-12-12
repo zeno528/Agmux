@@ -322,14 +322,14 @@
       "examples": [
         {
           "patch": "contextOverride",
-          "text": "model = \"unterminated\"\n",
+          "text": "model = \"unterminated\n",
           "args": {
             "enabled": true,
             "compactTokenLimit": 900000
           },
           "rust": "Err：Codex 配置不是有效 TOML",
           "web": [
-            "model = \"unterminated\"",
+            "model = \"unterminated",
             "model_context_window = 1000000",
             "model_auto_compact_token_limit = 900000"
           ]
@@ -602,7 +602,7 @@
       ]
     },
     {
-      "note": "仅排版、语义相同，不断言：features 表不存在时 Rust 写出一个显式空 [features] 表头，web 不写；新键和新段的落点两侧也不同（web 插在第一个表头之前或紧跟表头，Rust 追加在已有键之后）。用例只按 trim 后的整行比对，不比对顺序与空行。",
+      "note": "仅排版不同，语义相同。features 表不存在时 Rust 写出显式空 [features] 表头，web 不写。两端新键和新段的插入位置也不同。",
       "examples": [
         {
           "patch": "contextManagement",

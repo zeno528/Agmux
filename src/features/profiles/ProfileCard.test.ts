@@ -37,6 +37,17 @@ it("供应商卡片文字区域固定保留标题和元信息行高度", () => {
 });
 
 it("没有第二行时标题居中，有第二行时保留原布局", () => {
+  const i18n = createInstance();
+  void i18n.init({ lng: "en", resources: { en: { profiles: {} } }, initAsync: false });
+  const render = (provider: string, show_balance: boolean) => renderToStaticMarkup(
+    createElement(I18nextProvider, { i18n }, createElement(ProfileCardContent, {
+      profile: { name: "Test", icon: null, kind: "third_party", provider, plan_type: null, admin_url: null, show_balance },
+      balanceInfos: [], balanceError: "", balanceRefreshing: false,
+    })),
+  );
+  expect(render("minimax", false)).not.toContain("profile-card-meta");
+  expect(render("custom", true)).not.toContain("profile-card-meta");
+  expect(render("minimax", true)).toContain("profile-card-meta");
   expect(styles).toMatch(/\.profile-card-content__text:not\(:has\(\.profile-card-meta\)\)\s*\{[^}]*justify-content: center;[^}]*transform: none;/);
 });
 
