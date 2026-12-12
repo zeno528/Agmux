@@ -7,27 +7,13 @@ description: 用户要求本地构建 Agmux 安装包时使用，按 macOS 或 W
 
 在本机编译**当前工作区状态**（包括未提交改动）的安装包，不触发 GitHub 发行。工具链沿用根 `AGENTS.md`；当前 Mac 的 `pnpm …` 命令通过 `./work/dev-env/run.sh …` 执行。
 
-## Step 0: 环境检测
+## 构建前
 
-先按当前系统与工具 shell 选择分支；macOS 可运行下列命令，Windows 不为检测系统而启动 WSL：
+仅在原生 macOS 或 Windows 环境执行。确认目标平台、架构和 `VERSION`。构建会同步版本元数据并可能覆盖同名包，先核对本地差异和需要保留的产物。版本递增按 `release` 走脚本。构建不包含安装、启动、发布或清理。
 
-```bash
-uname -s
-```
+先运行 `pnpm typecheck`。失败时定位原因，在授权范围内修复并复查，通过后再打包。两平台都按构建实际结果等待，首次编译可能超过十分钟。单次指定包型用 `--bundles`，不改 `tauri.conf.json` 的发行目标。
 
-| 输出 | 系统 | 执行 |
-|:---|:---|:---|
-| Windows 上下文（或 Git Bash 的 `MINGW*` / `MSYS*` / `CYGWIN*`） | Windows | 继续 Step 1 → Step 2W |
-| `Darwin` | macOS | 继续 Step 1 → Step 2M |
-| 其他（`Linux` 等） | 不在覆盖范围 | 停下报告"本项目本地构建只覆盖 Windows / macOS"，不构建 |
-
-## Step 1: 快速预检（共用）
-
-运行 `pnpm typecheck`（约 10 秒）。失败就直接停下报告错误，不要进入几分钟的编译；用户修完类型错误再重来。
-
-Rust 侧不用预检——`pnpm tauri build` 本身会编译，有错会当场报。
-
-## Step 2W: Windows 分支
+## Windows
 
 ### 图片预检（NSIS 用）
 
@@ -37,10 +23,11 @@ Rust 侧不用预检——`pnpm tauri build` 本身会编译，有错会当场�
 foreach ($bmp in @('src-tauri/icons/installer-header.bmp', 'src-tauri/icons/installer-sidebar.bmp')) {
   if (-not (Test-Path -LiteralPath $bmp)) { continue }
   $bytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $bmp))
+  if ($bytes.Length -lt 54) { throw "Truncated BMP: $bmp" }
   $dib = [BitConverter]::ToUInt32($bytes, 14)
   $bpp = [BitConverter]::ToUInt16($bytes, 28)
   $compression = [BitConverter]::ToUInt32($bytes, 30)
-  if ($bytes.Length -lt 54 -or $bytes[0] -ne 0x42 -or $bytes[1] -ne 0x4d -or $dib -ne 40 -or $bpp -ne 24 -or $compression -ne 0) {
+  if ($bytes[0] -ne 0x42 -or $bytes[1] -ne 0x4d -or $dib -ne 40 -or $bpp -ne 24 -or $compression -ne 0) {
     throw "NSIS installer image is not classic 24-bit BI_RGB BMP: $bmp"
   }
 }
@@ -48,14 +35,7 @@ foreach ($bmp in @('src-tauri/icons/installer-header.bmp', 'src-tauri/icons/inst
 
 NSIS 3.11 Modern UI 的官方推荐尺寸是 header `150×57`、welcome/finish sidebar `164×314`。这些是 96-DPI 下的逻辑控件尺寸，不是高 DPI 的 2x 资源规格；Agmux 为 163-DPI/高 DPI 场景交付 `300×114`、`328×628` 的矢量重采样 BMP，保持相同宽高比。默认 `MUI_*_BITMAP_STRETCH` 为 `FitControl`，高 DPI 或 CJK 字体会让控件变大并触发运行时放大。用户反馈发糊时，先区分"源图低分辨率"和"安装器运行时缩放"，不要仅靠换 BMP 编码判断画质。
 
-### 构建
-
-**产物模式由用户在调用时指定**，未指定就走默认：
-
-- **默认**：NSIS exe + MSI 双产物，`pnpm tauri build`（与 Release 工作流一致）
-- **快速模式**：用户明确说"只要一个 exe / 不用 msi"时，`pnpm tauri build --bundles nsis`——CLI 覆盖只打 NSIS 一个包，省去 WiX/MSI 打包（约快 20-60 秒）。不要为此改 `tauri.conf.json` 的 `targets: "all"`，那是发行工作流出双资产用的
-
-用 PowerShell 工具在项目根目录执行，timeout 设 600000（10 分钟）：
+默认构建 NSIS exe 和 MSI。用户仅需 NSIS 安装包时使用注释中的命令。
 
 ```powershell
 $buildLog = Join-Path $env:TEMP "agmux-tauri-build-$PID.log"
@@ -66,94 +46,16 @@ if (Select-String -LiteralPath $buildLog -Pattern 'Unsupported format|warning 50
 }
 ```
 
-- 成功标志：默认输出 `Finished 2 bundles at:`（快速模式 `Finished 1 bundle at:`）并列出路径
-- 该命令自动完成：sync-version（VERSION → 三处版本号同步）→ vite build → cargo release 编译 → NSIS（+ MSI）打包
-- `Finished N bundles at:` 不是唯一成功标准；NSIS `Unsupported format`/`warning 5040` 即使不阻断构建，也必须视为失败
+即便进程返回成功，NSIS 报 `Unsupported format` 或 `warning 5040` 仍视为失败。核对本次输出的 `bundle/nsis/*.exe` 和默认构建的 `bundle/msi/*.msi`，排除旧产物。
 
-### 确认产物并打开目录
-
-```powershell
-Get-ChildItem "src-tauri/target/release/bundle/nsis/*.exe" | Select-Object Name, @{n='SizeMB';e={[math]::Round($_.Length/1MB,1)}}, LastWriteTime
-if (Test-Path "src-tauri/target/release/bundle/msi") { Get-ChildItem "src-tauri/target/release/bundle/msi/*.msi" | Select-Object Name, @{n='SizeMB';e={[math]::Round($_.Length/1MB,1)}}, LastWriteTime }
-Invoke-Item "src-tauri/target/release/bundle/nsis"
-```
-
-### 按此格式报告
-
-| 产物 | 路径 | 说明 |
-|:---|:---|:---|
-| NSIS 安装包（推荐） | `src-tauri\target\release\bundle\nsis\Agmux_<版本>_x64-setup.exe` | 标准安装体验 |
-| MSI 安装包（仅默认构建） | `src-tauri\target\release\bundle\msi\Agmux_<版本>_x64_en-US.msi` | 备选 |
-| 绿色版 | `src-tauri\target\release\agmux.exe` | 免安装直接运行 |
-
-## Step 2M: macOS 分支
-
-### 构建
-
-**产物模式由用户在调用时指定**，未指定就走默认：
-
-- **默认**：`.app` + DMG 双产物，`pnpm tauri build`
-- **指定模式**：用户明确说"只要 DMG"时，`pnpm tauri build --bundles dmg`——CLI 覆盖只出 DMG。不要为此改 `tauri.conf.json` 的 `targets: "all"`，那是发行工作流用的
-
-用 Bash 工具在项目根目录执行：
-
-```bash
-pnpm tauri build   # 只要 DMG 时改为: pnpm tauri build --bundles dmg
-```
-
-- timeout 设 600000（10 分钟）；首次冷编译 10-20 分钟属正常
-- 成功标志：默认输出 `Finished 2 bundles at:`（只要 DMG 时 `Finished 1 bundle at:`）并列出路径
-- 自动完成：sync-version → vite build → cargo release 编译 → `.app`（+ DMG）打包
-- 只产当前机器架构的包（Apple Silicon 出 `aarch64`，Intel 出 `x86_64`），不产 universal 包
-
-### 确认产物并打开目录
-
-```bash
-ls -lh src-tauri/target/release/bundle/dmg/*.dmg
-open "src-tauri/target/release/bundle/dmg"
-```
-
-### 按此格式报告
-
-| 产物 | 路径 | 说明 |
-|:---|:---|:---|
-| DMG 安装包（推荐） | `src-tauri/target/release/bundle/dmg/Agmux_<版本>_<架构>.dmg` | 拖入 Applications |
-| APP 直接运行 | `src-tauri/target/release/bundle/macos/Agmux.app` | 免安装直接运行 |
-| 裸二进制 | `src-tauri/target/release/agmux` | 排查用 |
-
-## 注意事项
-
-共用：
-
-- 版本号取自根目录 `VERSION` 文件；要测新版本号就先改 `VERSION` 再跑本 skill
-- 产物文件名固定带版本号，重复构建会覆盖同名旧文件；安装新版本直接覆盖旧版本，无需先卸载
-- 产物均未签名
-
-Windows 专属：
-
-- 未签名包触发 SmartScreen 提示——点"仍要运行"
 - 本次改动含 `src-tauri/icons` 时默认直接增量构建，不得自动运行 `cargo clean` 或删除旧产物；如 EXE 仍嵌入旧图标，先保留/备份现有安装包，再向用户说明并获确认后做定向清理
 - 图标回归检查：按尺寸查找 `icon.ico` 中的 32 px、48 px 和 256 px 图层，核对它们与 `src-tauri/icons/icon.svg` 的轮廓及透明留白一致；画布的像素尺寸和底板的可见尺寸都要核对。
 - 画质排查依据：[NSIS Modern UI 2 文档](https://nsis.sourceforge.io/Docs/Modern%20UI%202/Readme.html)；如需改变高 DPI 缩放行为，必须用 Tauri 的自定义 NSIS 模板，不要把未验证的 `NoStretch` 选项直接写进生成脚本
 
-macOS 专属：
+## macOS
 
-- Gatekeeper 拦截未签名 app——首次打开右键"打开"，或 `xattr -cr "/Applications/Agmux.app"`
-- DMG 架构须与装机架构一致（`uname -m` 核对），跨架构包能装但跑不起来或走 Rosetta
+默认 `./work/dev-env/run.sh tauri build` 构建当前架构的 .app 与 DMG。只要 DMG 时追加 `--bundles dmg`，仅需应用时追加 `--bundles app`。核对本次输出的 `bundle/macos/Agmux.app` 或 `bundle/dmg/*.dmg`，检查架构和 Info.plist 版本。安装另按 `local-upgrade` 处理。
 
-## 常见问题
+## 验证
 
-**构建失败，报 Rust 编译错误**
-看错误第一行的文件和行号，多为当前代码问题；修完重新执行构建步骤即可，增量编译很快。
-
-**`pnpm` / `cargo` 命令找不到**
-先核对根 `AGENTS.md` 的项目环境与启动器，不擅自全局安装或改 PATH；确认依赖缺失后再按项目环境安装。
-
-**第一次构建很慢（10-20 分钟）**
-正常——冷编译约 600 个 crate。之后 `src-tauri/target` 是热的，增量构建通常 1 分钟内。
-
-**typecheck 过了但 tauri build 在 vite 阶段失败**
-看 vite 报错的具体文件；`pnpm build` 可以单独复现该阶段。
-
-**macOS 构建在 bundling 阶段报 icon.icns 相关错误**
-确认 `src-tauri/icons/icon.icns` 存在且有效（`bundle.icon` 列表引用了它）；缺失时用 `pnpm tauri icon` 从源图重新生成。
+以真实构建日志和产物为准，默认输出根为 `src-tauri/target/release/`，指定 target 时以实际路径为准。核实退出状态、请求的包型、版本、架构、大小和本轮生成时间。只列本次验证过的路径，区分构建、签名、公证和实际安装结果。失败时定位到具体阶段，Vite 可单独用 `pnpm build` 复现，缺失图标先核对配置和源文件。

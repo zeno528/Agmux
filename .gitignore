@@ -43,8 +43,6 @@ github_hit.png
 google_lens_*.png
 yandex_results.png
 
-# 代码图谱工具（graphify）生成的可再生缓存
-graphify-out/
 .codex/hooks.json
 docs/mcp-module-design.md
 docs/third-party-agent-plugin-ecosystem-whitepaper.md
@@ -56,3 +54,9 @@ docs/architecture-report-*.md
 balance-hover-demo.html
 .codex/skills/desktop-debug/SKILL.md
 .codex/skills/local-upgrade/
+
+# Agent 记忆文件（本机资料，不进 git）
+/PROJECT.md
+/WORKLOG.md
+/USER.md
+/CONVENTION.md
