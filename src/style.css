@@ -131,7 +131,7 @@
   --toolbar-height: 3.625rem;
   --page-toolbar-height: var(--toolbar-height);
   /* 窗口控件行的默认高度。 */
-  --window-chrome-height: 2.2083333333rem; /* 53px 物理像素 ÷ 1.5 = 35.3333px CSS 像素 */
+  --window-chrome-height: 1.875rem; /* 45px 物理像素 ÷ 1.5 = 30px CSS 像素 */
   --window-content-top: calc(var(--window-chrome-height) - 0.25rem);
   /* 卡片、高亮分区和配置编辑器容器统一圆角 */
   --radius-card: 1.125rem;
