@@ -27,6 +27,14 @@
 
 Agmux is built for developers who use OpenAI Codex or Claude Code and works with those clients' local environments on your computer. It brings provider profiles, ChatGPT OAuth accounts, MCP servers, plugins, and Skills into one desktop app, reducing the need to move between configuration files and separate tools.
 
+## Screenshots
+
+| Codex | Claude Code |
+| --- | --- |
+| ![Codex provider profiles](docs/screenshots/codex-en.jpg) | ![Claude Code provider profiles](docs/screenshots/claude-code-en.jpg) |
+| Plugins | Skill |
+| ![Plugins](docs/screenshots/plugins-en.jpg) | ![Skills](docs/screenshots/skill-en.jpg) |
+
 ## How Agmux fits into your workflow
 
 ```text
