@@ -114,3 +114,17 @@ it("两端 CLI 的 Tauri 拒绝保留可翻译的阶段和错误类别", async (
   await expect(api.claudeCheckCliUpdate()).rejects.toEqual(failure);
   await expect(api.codexCheckCliUpdate()).rejects.toEqual(failure);
 });
+
+it("自动预热按来源和账号隔离，关闭后不保留启用配置", async () => {
+  vi.resetModules();
+  const { api } = await import("./index");
+  const schedule = { mode: "smart", start: 1380, end: 420 } as const;
+  expect(registered.has("auth_warmup_plan")).toBe(true);
+  expect(registered.has("auth_set_warmup_plan")).toBe(true);
+  await api.authSetWarmupPlan("oauth", "warmup-fixture", schedule);
+  expect((await api.authWarmupPlan("oauth", "warmup-fixture"))?.schedule).toEqual(schedule);
+  expect(await api.authWarmupPlan("desktop", "warmup-fixture")).toBeNull();
+  expect(await api.authWarmupPlan("oauth", "other")).toBeNull();
+  await api.authSetWarmupPlan("oauth", "warmup-fixture", null);
+  expect(await api.authWarmupPlan("oauth", "warmup-fixture")).toBeNull();
+});

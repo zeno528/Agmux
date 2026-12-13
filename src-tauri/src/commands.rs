@@ -15,6 +15,7 @@ use crate::models::{
     CodexProfileSummary, McpDiffEntryAction, McpServerSpec, McpSyncPreview, ProfileBalanceInfo,
     Settings, TrayClickAction,
 };
+use crate::services::warmup::{Plan, Schedule};
 use crate::services::{
     AppContext, ClaudeMarketplace, ClaudePluginInventory, ClaudePluginUpdate,
     ClaudePluginUpdateResult, CliFailure, CliStatus, CliUpdate, CodexProfileConnectionResult,
@@ -1425,6 +1426,25 @@ pub async fn auth_get_quota(
 }
 
 #[tauri::command]
+pub fn auth_warmup_plan(
+    source: AuthSource,
+    account_id: String,
+    state: State<'_, AppContext>,
+) -> AppResult<Option<Plan>> {
+    state.warmup_plan(source, &account_id)
+}
+
+#[tauri::command]
+pub fn auth_set_warmup_plan(
+    source: AuthSource,
+    account_id: String,
+    schedule: Option<Schedule>,
+    state: State<'_, AppContext>,
+) -> AppResult<()> {
+    state.set_warmup_plan(source, &account_id, schedule)
+}
+
+#[tauri::command]
 pub async fn auth_warmup(
     source: AuthSource,
     account_id: String,
@@ -1432,7 +1452,7 @@ pub async fn auth_warmup(
     oauth: State<'_, CodexOAuthState>,
 ) -> Result<(), String> {
     state
-        .warmup_auth_account(source, &account_id, &oauth.0)
+        .manual_warmup(source, &account_id, &oauth.0)
         .await
         .map_err(|error| error.to_string())
 }
@@ -1462,8 +1482,12 @@ pub async fn auth_preview(
 #[tauri::command]
 pub async fn auth_remove_account(
     account_id: String,
+    context: State<'_, AppContext>,
     state: State<'_, CodexOAuthState>,
 ) -> Result<(), String> {
+    context
+        .set_warmup_plan(AuthSource::Oauth, &account_id, None)
+        .map_err(|e| e.to_string())?;
     state
         .0
         .remove_account(&account_id)

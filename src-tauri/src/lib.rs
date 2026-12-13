@@ -254,6 +254,8 @@ pub fn run() {
             commands::auth_get_status,
             commands::auth_get_quota,
             commands::auth_warmup,
+            commands::auth_warmup_plan,
+            commands::auth_set_warmup_plan,
             commands::auth_preview,
             commands::auth_remove_account,
             commands::open_url,
@@ -397,6 +399,18 @@ pub fn run() {
                     ),
                 }
             }
+
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                    let context = handle.state::<AppContext>();
+                    let oauth = handle.state::<auth::CodexOAuthState>();
+                    if let Err(error) = context.check_warmups(&oauth.0).await {
+                        log::warn!("[warmup.schedule] {error}");
+                    }
+                }
+            });
 
             let scheduler_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {

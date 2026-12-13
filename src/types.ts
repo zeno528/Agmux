@@ -340,6 +340,15 @@ export type LanguageSetting = "system" | "zh-CN" | "en-US";
 export type ClientSidebarView = "codexProfiles" | "claudeProfiles" | "claudeDesktopProfiles";
 export type AppView = ClientSidebarView | "mcp" | "plugins" | "skills" | "accounts" | "settings";
 
+export type WarmupSchedule = { mode: "daily"; start: number } | { mode: "smart"; start: number; end: number };
+export interface WarmupPlan {
+  schedule: WarmupSchedule;
+  last_success: number | null;
+  next_check: number;
+  failures: number;
+  paused: boolean;
+}
+
 export interface Settings {
   theme: "system" | "light" | "dark";
   language: LanguageSetting;

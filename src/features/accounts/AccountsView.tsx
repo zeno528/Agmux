@@ -1,5 +1,5 @@
 import { useMenuExit } from "../../components/useMenuExit";
-import { CircleAlert, CreditCard, Download, Flame, LogIn, MoreHorizontal, Plus, RefreshCw, ShieldCheck } from "lucide-react";
+import { CircleAlert, Clock, CreditCard, Download, Flame, LogIn, MoreHorizontal, Plus, RefreshCw, ShieldCheck } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -17,6 +17,7 @@ import { balanceChipClass } from "../../presets";
 import { isWeeklyWindowLabel, localizeBalanceLabel } from "../profiles/balanceLabel";
 import { connectionExceptionMessage } from "../profiles/connectionText";
 import type { AuthStatus, BrowserLoginStart, ChatgptResetCredit, ProfileBalanceInfo } from "../../types";
+import { WarmupDialog } from "./WarmupDialog";
 import { AddAccountDialog } from "./AddAccountDialog";
 
 export function isOAuthLoginExpiredError(message: string) {
@@ -122,6 +123,7 @@ function AccountCard({ source, accountId, login, plan, expiresAt, cachedBalance,
   const [animationFromQuota, setAnimationFromQuota] = useState<ProfileBalanceInfo | null>(null);
   const displayedQuotaRef = useRef(getAuthQuotaBalance(cacheKey) ?? cachedBalance ?? null);
   const loadingRef = useRef(false);
+  const [showSchedule, setShowSchedule] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuTriggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -234,12 +236,16 @@ function AccountCard({ source, accountId, login, plan, expiresAt, cachedBalance,
           <button type="button" role="menuitem" className="app-select-option app-selection-state disabled:cursor-not-allowed disabled:opacity-40" disabled={loading || loginExpired} title={t("account.warmupHint")} onClick={() => { setMenuOpen(false); void warmup(); }}>
             <span className="flex items-center gap-2"><Flame size={16} strokeWidth={2} aria-hidden="true" />{t("account.warmup")}</span>
           </button>
+          <button type="button" role="menuitem" className="app-select-option app-selection-state" onClick={() => { setMenuOpen(false); setShowSchedule(true); }}>
+            <span className="flex items-center gap-2"><Clock size={16} aria-hidden="true" />{t("warmup.title")}</span>
+          </button>
           {onRemove ? <button type="button" role="menuitem" className="app-select-option app-selection-state app-select-option--danger disabled:cursor-not-allowed disabled:opacity-40" disabled={loading} onClick={() => { setMenuOpen(false); onRemove(); }}>
             <span className="flex items-center gap-2"><TrashIcon />{t("account.remove")}</span>
           </button> : null}
         </div>, document.body,
       ) : null}
     </div>
+    {showSchedule && <WarmupDialog source={source} accountId={accountId} login={login} onClose={() => setShowSchedule(false)} />}
     <SubscriptionExpiry plan={plan} expiresAt={expiresAt} />
     <div className="mt-3 border-t border-[var(--panel-divider)] pt-3">
     {quota?.usage_percent != null ? (

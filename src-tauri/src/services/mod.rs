@@ -41,6 +41,7 @@ mod settings;
 mod shell_env;
 mod storage;
 pub(crate) mod sync;
+pub(crate) mod warmup;
 
 pub use claude::{fetch_claude_models, test_claude_connection};
 pub use cli::{CliStatus, CliUpdate, Failure as CliFailure};
@@ -77,6 +78,7 @@ pub struct TrayProfiles {
 
 #[derive(Clone, Debug)]
 pub struct AppContext {
+    warmups: Arc<warmup::Scheduler>,
     database: Arc<Database>,
     paths: AppPaths,
     operation: Arc<Mutex<()>>,
@@ -97,6 +99,7 @@ impl AppContext {
 
     pub fn new_with_database(paths: AppPaths, database: Arc<Database>) -> Self {
         Self {
+            warmups: Arc::default(),
             database,
             paths,
             operation: Arc::new(Mutex::new(())),

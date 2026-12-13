@@ -844,6 +844,8 @@ function profileCopyPlan(profiles: { id: string; name: string }[], source: { id:
   return { name, index: profiles.indexOf(source) + 1 };
 }
 
+const warmupSchedules = new Map<string, unknown>();
+
 export async function webInvoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   await new Promise((resolve) => setTimeout(resolve, 120));
   switch (command) {    case "get_state":
@@ -1147,6 +1149,16 @@ export async function webInvoke<T>(command: string, args?: Record<string, unknow
     case "auth_get_quota":
       // 与后端一致：Settings 的 Codex/OAuth 账号均返回官方用量窗口。
       return { is_available: true, balance_infos: [webChatgptQuota], latency_ms: 210 } as T;
+    case "auth_warmup_plan": {
+      const schedule = warmupSchedules.get(`${args?.source}:${args?.accountId}`);
+      return (schedule ? { schedule, last_success: null, next_check: 0, failures: 0, paused: false } : null) as T;
+    }
+    case "auth_set_warmup_plan": {
+      const key = `${args?.source}:${args?.accountId}`;
+      if (args?.schedule) warmupSchedules.set(key, args.schedule);
+      else warmupSchedules.delete(key);
+      return undefined as T;
+    }
     case "auth_warmup":
       // 浏览器 mock 不持有真实账号凭证，不能模拟消耗订阅额度成功。
       throw new Error("ChatGPT warm-up requires the desktop app");

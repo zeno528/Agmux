@@ -1213,7 +1213,7 @@ fn chatgpt_reset_countdown(reset_at: Option<i64>, window_seconds: Option<i64>) -
     )
 }
 
-fn chatgpt_reset_timestamp(reset_at: Option<i64>) -> Option<i64> {
+pub(super) fn chatgpt_reset_timestamp(reset_at: Option<i64>) -> Option<i64> {
     let reset_at = reset_at?;
     Some(if reset_at > 1_000_000_000_000 {
         reset_at
@@ -1436,18 +1436,15 @@ fn quota_failure_error(
     app_err!("用量查询失败：接口返回 HTTP {status}")
 }
 
-async fn query_chatgpt_quota(
+pub(super) async fn query_usage(
+    client: &reqwest::Client,
+    proxy: Option<&str>,
     access_token: &str,
     account_id: Option<&str>,
     context: &str,
-) -> AppResult<ProfileBalance> {
-    let (client, proxy) = http_client().await.map_err(|error| {
-        tauri_plugin_log::log::warn!(
-            "[chatgpt.quota.query] client=\"Codex\" {context} outcome=failure failure_kind=internal error={error} msg=\"用量查询客户端初始化失败\""
-        );
-        error
-    })?;
+) -> AppResult<ChatgptUsageResponse> {
     let start = std::time::Instant::now();
+
     let response = chatgpt_request(
         client.get("https://chatgpt.com/backend-api/wham/usage"),
         access_token,
@@ -1463,13 +1460,11 @@ async fn query_chatgpt_quota(
             "[chatgpt.quota.query] client=\"Codex\" {context} stage=request outcome=failure failure_kind={kind} connect={} latency_ms={} proxy={} error={:?} msg=\"用量查询网络错误\"",
             error.is_connect(),
             start.elapsed().as_millis(),
-            proxy.as_deref().unwrap_or("-"),
+            proxy.unwrap_or("-"),
             reqwest_error_message(&error),
         );
         app_err!("用量查询失败：{}", reqwest_error_message(&error))
     })?;
-    let latency = start.elapsed().as_millis();
-    let latency_ms = Some(latency);
     let status = response.status();
     let body = response.text().await.map_err(|error| {
         tauri_plugin_log::log::warn!(
@@ -1483,17 +1478,36 @@ async fn query_chatgpt_quota(
     if !status.is_success() {
         return Err(quota_failure_error(status, &body, context));
     }
-    let response = serde_json::from_str::<ChatgptUsageResponse>(&body).map_err(|error| {
+    serde_json::from_str::<ChatgptUsageResponse>(&body).map_err(|error| {
         tauri_plugin_log::log::warn!(
             "[chatgpt.quota.query] client=\"Codex\" {context} outcome=failure failure_kind=parse_error status_code={} error={error:?} msg=\"用量接口响应解析失败\"",
             status.as_u16()
         );
         app_err!("用量接口响应解析失败: {error}")
+    })
+}
+
+async fn query_chatgpt_quota(
+    observe: impl FnOnce(&ChatgptUsageResponse),
+    access_token: &str,
+    account_id: Option<&str>,
+    context: &str,
+) -> AppResult<ProfileBalance> {
+    let (client, proxy) = http_client().await.map_err(|error| {
+        tauri_plugin_log::log::warn!(
+            "[chatgpt.quota.query] client=\"Codex\" {context} outcome=failure failure_kind=internal error={error} msg=\"用量查询客户端初始化失败\""
+        );
+        error
     })?;
+    let start = std::time::Instant::now();
+    let response =
+        query_usage(&client, proxy.as_deref(), access_token, account_id, context).await?;
+    let latency = start.elapsed().as_millis();
+    let latency_ms = Some(latency);
+    observe(&response);
     let mut info = chatgpt_quota_info(response).ok_or_else(|| {
         tauri_plugin_log::log::warn!(
-            "[chatgpt.quota.query] client=\"Codex\" {context} outcome=failure failure_kind=parse_error status_code={} msg=\"用量接口未返回可用的限额窗口\"",
-            status.as_u16()
+            "[chatgpt.quota.query] client=\"Codex\" {context} outcome=failure failure_kind=parse_error msg=\"用量接口未返回可用的限额窗口\""
         );
         app_err!("用量接口未返回可用的限额窗口")
     })?;
@@ -1847,10 +1861,20 @@ impl AppContext {
         account_id: Option<&str>,
         oauth: &CodexOAuthManager,
     ) -> AppResult<ProfileBalance> {
-        let (access_token, account_id, context) = self
+        let (access_token, workspace, context) = self
             .auth_account_credentials(source, account_id, oauth)
             .await?;
-        query_chatgpt_quota(&access_token, account_id.as_deref(), &context).await
+        query_chatgpt_quota(
+            |report| {
+                if let Some(id) = account_id {
+                    self.observe_warmup_quota(source, id, report);
+                }
+            },
+            &access_token,
+            workspace.as_deref(),
+            &context,
+        )
+        .await
     }
 
     pub async fn warmup_auth_account(
@@ -1937,7 +1961,8 @@ impl AppContext {
                     }
                     None => return Err(app_err!("官方配置缺少登录方式")),
                 };
-            return query_chatgpt_quota(&access_token, account_id.as_deref(), &context).await;
+            return query_chatgpt_quota(|_| {}, &access_token, account_id.as_deref(), &context)
+                .await;
         }
         let provider = payload.provider_id.as_deref().unwrap_or_default();
         if provider != "deepseek" && provider != "minimax" && provider != "ZAI" {

@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Update } from "@tauri-apps/plugin-updater";
 import type {
   AppState,
+  WarmupPlan,
+  WarmupSchedule,
   ChatgptModel,
   CliStatus,
   CliUpdate,
@@ -290,6 +292,10 @@ export const api = {
   authGetStatus: () => call<AuthStatus>("auth_get_status"),
   authGetQuota: (source: "desktop" | "oauth", accountId?: string) =>
     call<ProfileBalance>("auth_get_quota", { source, accountId }),
+  authWarmupPlan: (source: "desktop" | "oauth", accountId: string) =>
+    call<WarmupPlan | null>("auth_warmup_plan", { source, accountId }),
+  authSetWarmupPlan: (source: "desktop" | "oauth", accountId: string, schedule: WarmupSchedule | null) =>
+    call<void>("auth_set_warmup_plan", { source, accountId, schedule }),
   authWarmup: (source: "desktop" | "oauth", accountId: string) =>
     call<void>("auth_warmup", { source, accountId }),
   authPreview: (accountId: string | null = null) => call<string | null>("auth_preview", { accountId }),
