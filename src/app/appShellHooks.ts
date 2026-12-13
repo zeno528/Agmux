@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { MouseEvent, MutableRefObject } from "react";
 import type { Window as AppWindow } from "@tauri-apps/api/window";
 import { api, isTauri } from "../api";
@@ -133,7 +133,13 @@ export function useThemeMode(theme: Settings["theme"] | undefined) {
 
   const isDark = theme === "dark" || ((theme ?? "system") === "system" && systemDark);
 
+  // 写回主题缓存：index.html 的内联脚本在首帧前读它定色，冷启动才不会闪白
   useEffect(() => {
+    localStorage.setItem("agmux.theme", theme ?? "system");
+  }, [theme]);
+
+  // useLayoutEffect：主题类要在浏览器画这一帧之前落地，否则深色用户会看到一帧浅色内容
+  useLayoutEffect(() => {
     const root = document.documentElement;
     root.classList.add("theme-switching");
     root.classList.toggle("dark", isDark);

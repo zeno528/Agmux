@@ -197,6 +197,18 @@ describe("AppShell 布局", () => {
     expect(startup.indexOf("setStartupReady(true);")).toBeGreaterThan(startup.indexOf("await api.mainWindowReady(showWindow)"));
   });
 
+  it("冷启动首帧：主题在首帧前定色，Tauri 下不画骨架屏", () => {
+    const html = readFileSync(new URL("../../index.html", import.meta.url), "utf8");
+    // 内联脚本要在首帧之前把主题类挂上，否则深色用户冷启动先看到一帧白底
+    expect(html).toContain('localStorage.getItem("agmux.theme")');
+    expect(html).toContain('root.classList.toggle("dark", dark)');
+    expect(html.indexOf('root.classList.toggle("dark", dark)')).toBeLessThan(html.indexOf('id="app"'));
+    // 主题生效后写回缓存，下次冷启动的内联脚本才有值可读
+    expect(hooksSource).toContain('localStorage.setItem("agmux.theme", theme ?? "system")');
+    // Tauri 下窗口此刻还隐藏着，骨架屏只会变成出窗那一帧的闪屏
+    expect(source).toContain("isTauri ? null : (");
+  });
+
   it("启动里程碑上报：state_ready 在数据就绪时、pre_show 带留痕、window_shown 在出窗后", () => {
     const startup = source.slice(source.indexOf("let delayedAuth: number | undefined;"));
     // 没有这些埋点，冷启动 650ms 拆不出 JS 段耗时，性能回归就只能靠猜

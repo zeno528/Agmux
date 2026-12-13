@@ -1,7 +1,10 @@
+use std::path::PathBuf;
 use std::sync::Mutex;
 
-use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, WebviewWindow, WebviewWindowBuilder};
+use serde::{Deserialize, Serialize};
+use tauri::{
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalSize, WebviewWindow, WebviewWindowBuilder,
+};
 use tauri_plugin_log::log;
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 
@@ -10,9 +13,181 @@ use crate::{
     error::{app_err, AppResult},
 };
 
-pub const STATE_FLAGS: StateFlags = StateFlags::SIZE
-    .union(StateFlags::POSITION)
-    .union(StateFlags::MAXIMIZED);
+/// 位置与最大化交给窗口状态插件；尺寸自己存（见 WindowSize）。
+pub const STATE_FLAGS: StateFlags = StateFlags::POSITION.union(StateFlags::MAXIMIZED);
+
+/// 窗口尺寸按逻辑像素存档：插件存的是物理像素，换到缩放比更大的屏上恢复时，
+/// 折算后的逻辑尺寸会低于配置的最小宽度，被系统夹回最小值——用户看到的就是
+/// "窗口尺寸不记忆"。逻辑像素与缩放比无关，才是用户眼睛里的大小。
+#[derive(Serialize, Deserialize)]
+struct WindowSize {
+    width: u32,
+    height: u32,
+}
+
+impl WindowSize {
+    fn from_physical(size: PhysicalSize<u32>, scale: f64) -> Option<Self> {
+        if !scale.is_finite() || scale <= 0.0 {
+            return None;
+        }
+        let width = (size.width as f64 / scale).round() as u32;
+        let height = (size.height as f64 / scale).round() as u32;
+        (width > 0 && height > 0).then_some(Self { width, height })
+    }
+}
+
+/// 真实客户区尺寸（物理像素）。
+/// Windows 上 winit 的 inner_size 是缓存值：set_size 之后要等 WM_SIZE 才刷新，
+/// setup 阶段读到的还是旧值，不能用来校正窗口尺寸。这里直接问窗口管理器。
+fn client_size_px(window: &WebviewWindow) -> Option<(u32, u32)> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+
+        let hwnd = window.hwnd().ok()?;
+        let mut rect = RECT::default();
+        // SAFETY: hwnd 是本窗口自己的句柄，rect 指向有效的栈内存
+        unsafe { GetClientRect(hwnd, &mut rect) }.ok()?;
+        Some((
+            (rect.right - rect.left) as u32,
+            (rect.bottom - rect.top) as u32,
+        ))
+    }
+    #[cfg(not(windows))]
+    {
+        let size = window.inner_size().ok()?;
+        Some((size.width, size.height))
+    }
+}
+
+/// 反推需要请求的逻辑尺寸，让真实客户区落到目标大小。
+/// set_size 设的是外框，Windows 无边框窗口的真实客户区会差一截（隐形边框），
+/// 按实测差值补回来即可，比例变化时同样成立。
+fn corrected_size(saved: &WindowSize, scale: f64, client: (u32, u32)) -> Option<(u32, u32)> {
+    let target = (saved.width as f64 * scale, saved.height as f64 * scale);
+    let delta = (target.0 - client.0 as f64, target.1 - client.1 as f64);
+    if delta.0.abs() < 1.0 && delta.1.abs() < 1.0 {
+        return None;
+    }
+    Some((
+        (saved.width as f64 + delta.0 / scale).round().max(1.0) as u32,
+        (saved.height as f64 + delta.1 / scale).round().max(1.0) as u32,
+    ))
+}
+
+fn window_size_path() -> Option<PathBuf> {
+    crate::paths::app_paths()
+        .ok()
+        .map(|paths| paths.root.join("window.json"))
+}
+
+/// 退出/销毁前落一次当前尺寸（逻辑像素）。
+fn persist_window_size(window: &WebviewWindow) {
+    let Some(path) = window_size_path() else {
+        log::warn!(
+            "[app.window] outcome=failure failure_kind=internal msg=\"找不到窗口尺寸存档路径\""
+        );
+        return;
+    };
+    let (Some(client), Ok(scale)) = (client_size_px(window), window.scale_factor()) else {
+        log::warn!("[app.window] outcome=failure failure_kind=internal msg=\"读取窗口尺寸失败\"");
+        return;
+    };
+    let Some(saved) = WindowSize::from_physical(PhysicalSize::new(client.0, client.1), scale)
+    else {
+        log::warn!("[app.window] outcome=failure failure_kind=internal msg=\"窗口尺寸无效\"");
+        return;
+    };
+    let payload = match serde_json::to_vec(&saved) {
+        Ok(payload) => payload,
+        Err(error) => {
+            log::warn!("序列化窗口尺寸失败: {error}");
+            return;
+        }
+    };
+    if let Err(error) = crate::fsutil::atomic_write(&path, &payload) {
+        log::warn!("保存窗口尺寸失败: {error}");
+        return;
+    }
+    log::info!(
+        "[app.window] outcome=success size={}x{} msg=\"已保存窗口尺寸\"",
+        saved.width,
+        saved.height
+    );
+}
+
+fn restore_window_size(window: &WebviewWindow) {
+    let Some(path) = window_size_path() else {
+        return;
+    };
+    let Ok(bytes) = std::fs::read(&path) else {
+        return;
+    };
+    let Ok(saved) = serde_json::from_slice::<WindowSize>(&bytes) else {
+        return;
+    };
+    if saved.width == 0 || saved.height == 0 {
+        return;
+    }
+    let Ok(scale) = window.scale_factor() else {
+        return;
+    };
+    if !scale.is_finite() || scale <= 0.0 {
+        return;
+    }
+    // 窗口不会小于配置的最小尺寸，存档比它小就按最小尺寸恢复，否则永远收敛不了。
+    let min = window
+        .app_handle()
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|config| config.label == window.label())
+        .and_then(|config| match (config.min_width, config.min_height) {
+            (Some(width), Some(height)) => Some((width as u32, height as u32)),
+            _ => None,
+        })
+        .unwrap_or((0, 0));
+    let saved = WindowSize {
+        width: saved.width.max(min.0),
+        height: saved.height.max(min.1),
+    };
+    // 目标：真实客户区等于存档尺寸。Windows 第一次 set_size 时边框缓存还是旧的，
+    // 客户区会差一截；同一个值再设一次就准了，仍不准则按实测差值反推。
+    let mut request = (saved.width, saved.height);
+    for attempt in 0..3 {
+        if let Err(error) = window.set_size(LogicalSize::new(request.0, request.1)) {
+            log::warn!("恢复窗口尺寸失败: {error}");
+            return;
+        }
+        let Some(client) = client_size_px(window) else {
+            return;
+        };
+        let Some(next) = corrected_size(&saved, scale, client) else {
+            log::info!(
+                "[app.window] outcome=success size={}x{} client={}x{} msg=\"已恢复窗口尺寸\"",
+                saved.width,
+                saved.height,
+                (client.0 as f64 / scale).round(),
+                (client.1 as f64 / scale).round()
+            );
+            return;
+        };
+        if attempt == 0 {
+            continue;
+        }
+        request = next;
+    }
+    log::warn!("恢复窗口尺寸未收敛");
+}
+
+/// 进程退出时由 lib.rs 调用：此时窗口还在，尺寸才拿得到。
+pub fn save_window_size(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        persist_window_size(&window);
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -117,6 +292,7 @@ pub fn prepare(window: &WebviewWindow) {
     if let Err(error) = window.hide() {
         log::warn!("初始化窗口可见性失败: {error}");
     }
+    restore_window_size(window);
     prepare_icon(window);
     crate::high_refresh::unlock(window);
 }
@@ -208,6 +384,7 @@ fn rebuild(app: &AppHandle) {
                 .map_err(|error| app_err!("重建主窗口失败: {error}"))?;
             prepare_icon(&window);
             crate::high_refresh::unlock(&window);
+            restore_window_size(&window);
             Ok(())
         })();
         if let Err(error) = result {
@@ -248,6 +425,7 @@ fn release(app: &AppHandle) {
         if let Err(error) = app.save_window_state(STATE_FLAGS) {
             log::warn!("保存主窗口状态失败: {error}");
         }
+        persist_window_size(&window);
         if let Err(error) = window.destroy() {
             let main = app.state::<MainWindow>();
             let mut state = main.0.lock().unwrap();
@@ -280,6 +458,30 @@ pub fn destroyed(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 尺寸存逻辑像素：物理像素除以缩放比，缩放比变了也保持用户看到的大小
+    #[test]
+    fn window_size_is_stored_in_logical_pixels() {
+        let size = WindowSize::from_physical(PhysicalSize::new(1478, 1007), 1.5).unwrap();
+        assert_eq!((size.width, size.height), (985, 671));
+        assert!(WindowSize::from_physical(PhysicalSize::new(1478, 1007), 0.0).is_none());
+    }
+
+    /// 校正：真实客户区比目标少一截时，反推出要请求的逻辑尺寸
+    #[test]
+    fn corrected_size_compensates_the_frame_gap() {
+        let saved = WindowSize {
+            width: 1585,
+            height: 991,
+        };
+        // 实测请求 1585x991 时真实客户区是 1585x962（高度少 29 逻辑像素）
+        assert_eq!(
+            corrected_size(&saved, 1.5, (2377, 1443)),
+            Some((1585, 1020))
+        );
+        // 已经吻合就不必再校正
+        assert_eq!(corrected_size(&saved, 1.5, (2377, 1486)), None);
+    }
 
     #[test]
     fn plain_reopen_preserves_an_explicit_tray_destination() {

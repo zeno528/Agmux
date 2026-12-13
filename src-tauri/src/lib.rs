@@ -403,6 +403,8 @@ pub fn run() {
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let app = window.app_handle();
+                // 关闭这一刻窗口还在，尺寸得在这里落：等进程退出时窗口已销毁，读不到尺寸了
+                main_window::save_window_size(app);
                 if app.state::<AppContext>().settings().is_ok_and(|settings| settings.minimize_to_tray) {
                     api.prevent_close();
                     match window.hide() {
@@ -430,6 +432,9 @@ pub fn run() {
                 if should_restore_main_window_on_reopen(has_visible_windows) =>
             {
                 main_window::open(app, Destination::Main);
+            }
+            RunEvent::Exit => {
+                main_window::save_window_size(app);
             }
             _ => {}
         });

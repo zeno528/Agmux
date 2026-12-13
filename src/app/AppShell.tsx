@@ -513,14 +513,20 @@ export default function AppShell() {
             {/* key 不含 view：view 变化只切 Activity 显隐，外层整树重挂载会清掉保活现场 */}
             <div key={state ? "app" : "loading"} className="apple-page-enter">
               {!state ? (
-                <div className="startup-skeleton" aria-busy="true">
-                  <div className="startup-skeleton__title" />
-                  <div className="startup-skeleton__subtitle" />
-                  <div className="startup-skeleton__panel" />
-                  <div className="startup-skeleton__heading" />
-                  <div className="startup-skeleton__list" />
+                <>
+                  {/* Tauri 下窗口在 main_window_ready 之前是隐藏的，骨架屏只会变成出窗那一帧的闪屏；
+                      真出问题时留一行错误文字即可。浏览器（web mock）没有隐藏窗口，仍用骨架兜底。 */}
+                  {isTauri ? null : (
+                    <div className="startup-skeleton" aria-busy="true">
+                      <div className="startup-skeleton__title" />
+                      <div className="startup-skeleton__subtitle" />
+                      <div className="startup-skeleton__panel" />
+                      <div className="startup-skeleton__heading" />
+                      <div className="startup-skeleton__list" />
+                    </div>
+                  )}
                   {loadError ? <p className="muted mt-4 text-sm">{loadError}</p> : null}
-                </div>
+                </>
               ) : (
                 renderPages(state)
               )}
