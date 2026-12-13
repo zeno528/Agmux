@@ -29,6 +29,11 @@ import type {
   CliUpdate,
 } from "../types";
 
+// 仅为浏览器初始 ChatGPT 卡片提供离线示例，显式联网刷新仍交给桌面版。
+const previewAstra = {
+  slug: "gpt-6.3-astra", display_name: "GPT-6.3 Astra", default_reasoning_level: "low",
+  supported_reasoning_levels: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"].map((effort) => ({ effort })),
+};
 const webCodexPresets = ["chatgpt", "zhipu", "deepseek"].map((kind) => codexPresetByKind(kind)!);
 const webProfiles: CodexProfileSummary[] = webCodexPresets.map((preset) => ({
   id: `profile-${preset.kind}`,
@@ -538,6 +543,11 @@ const webDetails: Record<string, WebDetail> = Object.fromEntries(webCodexPresets
       model_reasoning_effort: '"high"',
     },
     config_fragment: mockBuiltinFragment(preset, "sk-demo"),
+    ...(preset.kind === "chatgpt" ? {
+      fetched_models: [previewAstra.slug],
+      fetched_model_defaults: { [previewAstra.slug]: previewAstra.default_reasoning_level },
+      fetched_model_efforts: { [previewAstra.slug]: previewAstra.supported_reasoning_levels.map(({ effort }) => effort) },
+    } : {}),
   },
 ]));
 
@@ -989,8 +999,7 @@ export async function webInvoke<T>(command: string, args?: Record<string, unknow
     case "codex_fetch_provider_models":
       throw new Error("请在桌面版获取供应商模型列表");
     case "codex_fetch_chatgpt_models":
-      // 浏览器没有桌面账号缓存；只读返回空，联网仍明确失败。
-      if (args?.refresh === false) return [] as T;
+      if (args?.refresh === false) return (args.id === "profile-chatgpt" ? [previewAstra] : []) as T;
       throw new Error("请在桌面版获取 ChatGPT 模型列表");
     case "codex_test_provider_connection": {
       const apiKey = String(args?.apiKey ?? "");

@@ -1,4 +1,4 @@
-import { RotateCcw } from "lucide-react";
+import { Infinity as InfinityIcon, RotateCcw } from "lucide-react";
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -6,6 +6,7 @@ export const claudeEffortLevels = ["low", "medium", "high", "xhigh", "max"] as c
 export const codexEffortLevels = [...claudeEffortLevels, "ultra"] as const;
 
 export function effortAccent(value: string) {
+  if (value === "persistent") return "var(--reasoning-persistent)";
   if (value === "ultra") return "var(--reasoning-ultra)";
   if (value === "max") return "var(--reasoning-purple)";
 }
@@ -51,66 +52,116 @@ export function ReasoningEffortSlider({ value, levels, onChange, onCommit, onRes
 }) {
   const { t } = useTranslation("profiles");
   const labelId = useId();
-  const index = levels.indexOf(value);
-  const ultra = value === "ultra";
-  const showParticles = fast || ultra;
-  const lastStop = Math.max(0, levels.length - 1);
-  const drag = useRef<{ pointerId: number; downX: number; start: number; span: number; anchor: number; stop: number } | null>(null);
+  const mergeId = `${labelId}-merge`;
+  const hasPersistent = levels.includes("persistent");
+  const stops = hasPersistent ? levels.filter((level) => level !== "persistent") : levels;
+  const lastRegular = Math.max(0, stops.length - 1);
+  const lastStop = hasPersistent ? stops.length : lastRegular;
+  const drag = useRef<{
+    pointerId: number; downX: number; start: number; span: number; anchor: number; stop: number; direct: boolean;
+  } | null>(null);
+  // 持续档先在滑轨内预览，松手才把选中的档位交给浮卡。丢失捕获或关闭浮卡会丢弃预览。
+  const [preview, setPreview] = useState<string | null>(null);
+  const [phase, setPhase] = useState<"holding" | "enabled" | "quota" | null>(null);
+  const current = phase === "enabled" ? "persistent" : phase === "holding" ? stops[lastRegular] ?? value : preview ?? value;
+  const persistent = current === "persistent" && hasPersistent;
+  const index = persistent ? lastStop : stops.indexOf(current);
+  const ultra = current === "ultra";
+  const showParticles = fast || ultra || persistent;
+  const progress = Math.max(0, index) / Math.max(1, lastStop);
+  const title = phase === "holding" ? "persistent" : current;
+  const caption = phase === "holding" ? t("modelSelection.holdPersistent")
+    : phase === "quota" && persistent ? t("modelSelection.persistentQuota") : "";
+  const label = (level: string) => {
+    const fallback = level ? level[0].toUpperCase() + level.slice(1) : "Default";
+    return hasPersistent && level ? t(`modelSelection.levels.${level}`, { defaultValue: fallback }) : fallback;
+  };
+  useEffect(() => {
+    if (disabled || !hasPersistent) {
+      setPhase(null);
+      setPreview(null);
+      return;
+    }
+    if (phase !== "holding" && phase !== "quota") return;
+    const timer = setTimeout(() => setPhase(phase === "holding" ? "enabled" : null), phase === "holding" ? 1000 : 2000);
+    return () => clearTimeout(timer);
+  }, [disabled, hasPersistent, phase]);
+
+  const finishHold = () => {
+    setPreview(null);
+    if (!disabled && phase === "enabled") {
+      onChange("persistent");
+      onCommit?.("persistent");
+      setPhase("quota");
+    } else setPhase(null);
+  };
   const [shownLabel, setShownLabel] = useState(value);
   const [blurring, setBlurring] = useState(false);
   useEffect(() => {
-    if (value === shownLabel) { setBlurring(false); return; }
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { setShownLabel(value); return; }
+    if (title === shownLabel) { setBlurring(false); return; }
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { setShownLabel(title); return; }
     // 旧词先模糊到峰值（40ms，与 style.css 的模糊时长一致），在峰值处换成新词再变清晰；期间再变档只更新目标。
     setBlurring(true);
-    const timer = setTimeout(() => { setShownLabel(value); setBlurring(false); }, 40);
+    const timer = setTimeout(() => { setShownLabel(title); setBlurring(false); }, 40);
     return () => clearTimeout(timer);
-  }, [value, shownLabel]);
+  }, [title, shownLabel]);
 
   return (
-    <div className="reasoning-effort-slider" data-selected={index >= 0} style={{
-      "--effort-color": sliderEffortColor(value),
-      "--effort-progress": index < 0 ? 0 : index / Math.max(1, levels.length - 1),
-      "--effort-energy": index < 0 ? 0 : 0.3 + index / Math.max(1, levels.length - 1) * 0.7,
+    <div className="reasoning-effort-slider" data-selected={index >= 0}
+      data-extended={hasPersistent || undefined} data-persistent={persistent || undefined}
+      data-phase={phase ?? undefined} data-ultra={ultra || undefined} style={{
+      "--effort-color": sliderEffortColor(current),
+      "--effort-steps": Math.max(1, lastStop),
+      "--effort-progress": progress,
+      "--effort-energy": index < 0 ? 0 : 0.3 + progress * 0.7,
     } as CSSProperties}>
       <div className="reasoning-effort-slider__header">
         <div className="reasoning-effort-slider__leading">{leading}</div>
         <div className="reasoning-effort-slider__heading">
           <strong id={labelId} className="field-label">
-            <span className="sr-only">{t("modelSelection.effort")}: {value ? value[0].toUpperCase() + value.slice(1) : "Default"}</span>
+            <span className="sr-only">{t("modelSelection.effort")}: {label(current)}</span>
             <span className="reasoning-effort-slider__label" aria-hidden="true">
-              <span className="reasoning-effort-slider__label-step" data-blurring={blurring || undefined} style={{ color: sliderEffortColor(shownLabel) }}>
-                {shownLabel ? shownLabel[0].toUpperCase() + shownLabel.slice(1) : "Default"}
+              <span className="reasoning-effort-slider__label-step" data-blurring={blurring || undefined} style={{ color: hasPersistent && stops.includes(shownLabel) && shownLabel !== "ultra"
+                ? "var(--reasoning-standard)" : sliderEffortColor(shownLabel) }}>
+                {label(shownLabel)}
               </span>
             </span>
           </strong>
           {children}
-          {fast && value === "ultra" && <span className="reasoning-effort-slider__quota-hint" aria-hidden="true">{t("modelSelection.ultraQuotaHint")}</span>}
+          {hasPersistent && <span role="status" className="reasoning-effort-slider__caption">{caption}</span>}
+          {!hasPersistent && fast && ultra && <span className="reasoning-effort-slider__quota-hint" aria-hidden="true">{t("modelSelection.ultraQuotaHint")}</span>}
         </div>
         <button type="button" className="apple-icon-button" disabled={disabled || (!value && !onReset)}
           title={t("modelSelection.resetEffort")} aria-label={t("modelSelection.resetEffort")}
-          onClick={() => { if (onReset) onReset(); else { onChange(""); onCommit?.(""); } }}><RotateCcw size={16} aria-hidden="true" /></button>
+          onClick={() => { setPhase(null); if (onReset) onReset(); else { onChange(""); onCommit?.(""); } }}><RotateCcw size={16} aria-hidden="true" /></button>
       </div>
       <div className="reasoning-effort-slider__track"
         onPointerDown={(event) => {
           const track = event.currentTarget;
           const thumb = track.querySelector(".reasoning-effort-slider__thumb")!;
           const input = track.querySelector("input")!;
-          if (event.button !== 0 || (event.target !== thumb && event.target !== input)) return;
+          const direct = hasPersistent && event.target === track.querySelector(".reasoning-effort-slider__infinity");
+          if (event.button !== 0 || (!direct && event.target !== thumb && event.target !== input)) return;
           event.preventDefault();
           if (disabled || input.disabled || drag.current) return;
 
           input.focus({ preventScroll: true });
           const rect = input.getBoundingClientRect();
           const thumbWidth = thumb.parentElement!.getBoundingClientRect().width;
-          const start = rect.left + thumbWidth / 2;
+          // 保留按下时的抓取点，按住滑钮边缘也不会在第一帧跳到指针中心。
           const span = rect.width - thumbWidth;
+          if (span <= 0) return;
+          const start = hasPersistent && event.target === thumb
+            ? event.clientX - progress * span : rect.left + thumbWidth / 2;
           const anchor = Math.min(1, Math.max(0, (event.clientX - start) / span)) * lastStop;
-          const stop = event.target === thumb ? Math.max(0, index) : Math.round(anchor);
-          drag.current = { pointerId: event.pointerId, downX: event.clientX, start, span, anchor, stop };
+          const stop = direct || event.target === thumb ? Math.max(0, index) : Math.min(lastRegular, Math.round(anchor));
+          drag.current = { pointerId: event.pointerId, downX: event.clientX, start, span, anchor, stop, direct };
           track.setPointerCapture(event.pointerId);
           track.setAttribute("data-dragging", "");
-          if (event.target === input && stop !== index) onChange(levels[stop]);
+          if (hasPersistent) {
+            setPhase(direct ? "holding" : null);
+            if (event.target === input && stops.length) setPreview(stops[stop]);
+          } else if (event.target === input && stop !== index) onChange(levels[stop]);
         }}
         onPointerMove={(event) => {
           const active = drag.current;
@@ -121,7 +172,26 @@ export function ReasoningEffortSlider({ value, levels, onChange, onCommit, onRes
             track.dataset.dragging = "true";
           }
 
-          const position = Math.min(1, Math.max(0, (event.clientX - active.start) / active.span)) * lastStop;
+          const raw = Math.max(0, (event.clientX - active.start) / active.span) * lastStop;
+          if (hasPersistent) {
+            // 从普通档向右拖出约一格开始计时，回拉则取消。按住独立的 ∞ 也能启用。
+            if (!stops.length || ((phase === "enabled" || active.stop === lastStop || active.direct) && raw >= lastStop - 0.5)) return;
+            active.direct = false;
+            const stop = Math.min(lastRegular, Math.round(raw));
+            // 普通段跟手。越过 Ultra 后，在两格指针行程内只再移动约 0.4 格。
+            const over = Math.max(0, raw - lastRegular);
+            const pull = Math.min(0.4, over * 0.18 + Math.min(0.04, over * 0.1));
+            track.toggleAttribute("data-pulling", true);
+            track.toggleAttribute("data-contact", over >= 0.28);
+            track.style.setProperty("--effort-drag-progress", String((Math.min(raw, lastRegular) + pull) / lastStop));
+            setPhase(over >= 2 ? "holding" : null);
+            if (stop !== active.stop) {
+              active.stop = stop;
+              setPreview(stops[stop]);
+            }
+            return;
+          }
+          const position = Math.min(lastStop, raw);
           const { stop, pull } = effortDrag(active.stop, active.anchor, position, lastStop);
           track.toggleAttribute("data-pulling", pull !== 0);
           track.style.setProperty("--effort-pull", String(pull / Math.max(1, lastStop)));
@@ -132,48 +202,89 @@ export function ReasoningEffortSlider({ value, levels, onChange, onCommit, onRes
         }}
         onPointerUp={(event) => {
           const active = drag.current;
-          if (!disabled && active?.pointerId === event.pointerId) onCommit?.(levels[active.stop]);
+          if (disabled || active?.pointerId !== event.pointerId) return;
+          if (hasPersistent) {
+            if (phase === "enabled" || active.direct) finishHold();
+            else if (preview != null) {
+              onChange(preview);
+              onCommit?.(preview);
+            }
+          } else onCommit?.(levels[active.stop]);
         }}
         onLostPointerCapture={(event) => {
+          if (drag.current?.pointerId !== event.pointerId) return;
           drag.current = null;
+          setPreview(null);
+          setPhase((state) => state === "quota" ? state : null);
           const track = event.currentTarget;
           track.removeAttribute("data-dragging");
           track.removeAttribute("data-pulling");
+          track.removeAttribute("data-contact");
           track.style.removeProperty("--effort-pull");
+          track.style.removeProperty("--effort-drag-progress");
         }}>
         <span className="reasoning-effort-slider__fill-clip" aria-hidden="true">
           <span className="reasoning-effort-slider__fill">
             {levels.includes("ultra") && <span className="reasoning-effort-slider__gradient" data-visible={ultra} />}
+            {hasPersistent && <span className="reasoning-effort-slider__persistent-gradient" />}
             {showParticles && <span className="reasoning-effort-slider__particles" data-floating={!fast}>
               {effortParticles.map((particle, index) => <i key={index} style={particle} />)}
+              {hasPersistent && (persistent || ultra) && effortParticles.map((particle, index) =>
+                <i key={`extra-${index}`} style={{ ...particle, animationDelay: "-0.83s" }} />)}
             </span>}
           </span>
         </span>
         <div className="reasoning-effort-slider__stops">
-          {levels.map((level, stop) => (!showParticles || stop > index) && (
+          {stops.map((level, stop) => (!showParticles || stop > index) && (
             <button key={level} type="button" className="reasoning-effort-slider__stop" tabIndex={-1} disabled={disabled}
-              aria-label={`${t("modelSelection.effort")}: ${level}`} title={level} aria-pressed={value === level}
+              aria-label={`${t("modelSelection.effort")}: ${hasPersistent ? label(level) : level}`} title={hasPersistent ? label(level) : level} aria-pressed={current === level}
               data-filled={stop <= index}
-              style={{ "--effort-progress": stop / Math.max(1, levels.length - 1) } as CSSProperties}
-              onClick={() => { onChange(level); onCommit?.(level); }}><span aria-hidden="true" /></button>
+              style={{ "--effort-progress": stop / Math.max(1, lastStop) } as CSSProperties}
+              onClick={() => { setPhase(null); onChange(level); onCommit?.(level); }}><span aria-hidden="true" /></button>
           ))}
         </div>
-        <span className="reasoning-effort-slider__thumb-rail" aria-hidden="true"><span className="reasoning-effort-slider__thumb" /></span>
-        <input type="range" min={0} max={lastStop} step={1}
+        {hasPersistent && <svg width="0" height="0" className="absolute" aria-hidden="true">
+          <defs>
+            <filter id={mergeId} x="-10%" y="-60%" width="120%" height="220%" colorInterpolationFilters="sRGB">
+              <feGaussianBlur stdDeviation="1.8" />
+              <feComponentTransfer><feFuncA type="linear" slope="5" intercept="-1.9" /></feComponentTransfer>
+            </filter>
+          </defs>
+        </svg>}
+        <span className="reasoning-effort-slider__droplets" aria-hidden="true"
+          style={hasPersistent ? { "--effort-merge": `url("#${mergeId}")` } as CSSProperties : undefined}>
+          <span className="reasoning-effort-slider__thumb-rail"><span className="reasoning-effort-slider__thumb" /></span>
+        </span>
+        <input type="range" min={0} max={persistent ? lastStop : lastRegular} step={1}
         value={Math.max(0, index)} disabled={levels.length === 0} aria-disabled={disabled || levels.length === 0}
-        aria-labelledby={labelId} aria-valuetext={value || "Default"}
+        aria-labelledby={labelId} aria-valuetext={hasPersistent ? label(current) : value || "Default"}
         onKeyDown={(event) => { if (disabled && event.key !== "Tab") event.preventDefault(); }}
         onChange={(event) => {
-          if (disabled || !levels.length) return;
-          onChange(levels[Number(event.target.value)]);
+          if (disabled || !levels.length || drag.current) return;
+          const next = stops[Number(event.target.value)];
+          if (next) { setPhase(null); onChange(next); }
         }}
         onKeyUp={(event) => {
-          if (!disabled && levels.length && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
-            const next = levels[Number(event.currentTarget.value)];
+          if (!disabled && !drag.current && levels.length && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
+            const next = stops[Number(event.currentTarget.value)];
+            if (!next) return;
             onChange(next);
             onCommit?.(next);
           }
         }} onBlur={() => { if (!disabled && index >= 0) onCommit?.(value); }} />
+        {hasPersistent && <button type="button" className="reasoning-effort-slider__infinity" disabled={disabled}
+          aria-pressed={persistent} aria-label={`${label("persistent")} · ${t("modelSelection.holdPersistent")}`}
+          onKeyDown={(event) => {
+            if (event.key !== " " && event.key !== "Enter") return;
+            event.preventDefault();
+            if (!event.repeat && !disabled && !persistent && !drag.current) setPhase("holding");
+          }}
+          onKeyUp={(event) => {
+            if ((event.key === " " || event.key === "Enter") && !drag.current) finishHold();
+          }}
+          onBlur={() => { if (!drag.current && phase !== "quota") setPhase(null); }}>
+          <InfinityIcon size={17} aria-hidden="true" />
+        </button>}
       </div>
     </div>
   );

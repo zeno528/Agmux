@@ -121,6 +121,21 @@ describe("web mock", () => {
     } finally { await webInvoke("codex_delete_profile", { id: copy.id }); }
   });
 
+  it("预览账号的 Astra 支持持续档，配置保存原始档位值并保留快速模式", async () => {
+    const source = (await webInvoke<AppState>("get_state")).codex_profiles[0];
+    expect(source.model).toBe("gpt-6.3-astra");
+    expect(await webInvoke("codex_fetch_chatgpt_models", { id: source.id, refresh: false }))
+      .toMatchObject([{ slug: source.model, supported_reasoning_levels: expect.arrayContaining([{ effort: "persistent" }]) }]);
+    const { id } = await webInvoke<CodexProfileSummary>("codex_duplicate_profile", { id: source.id });
+    try {
+      await webInvoke("codex_set_profile_model", { id, fast: true });
+      const detail = await webInvoke<CodexProfileDetail>("codex_set_profile_model", { id, effort: "persistent" });
+      expect(detail.raw_config).toContain('model_reasoning_effort = "persistent"');
+      expect((await webInvoke<AppState>("get_state")).codex_profiles.find((item) => item.id === id))
+        .toMatchObject({ reasoning_effort: "persistent", fast_mode: true });
+    } finally { await webInvoke("codex_delete_profile", { id }); }
+  });
+
   it("卡片模型保存同步列表与详情，默认值移除覆盖", async () => {
     const source = (await webInvoke<AppState>("get_state")).codex_profiles[0];
     const copy = await webInvoke<CodexProfileSummary>("codex_duplicate_profile", { id: source.id });

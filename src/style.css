@@ -15,6 +15,8 @@
   --ultra-track-indigo: #634be6;
   --ultra-track-lavender: #9279ff;
   --reasoning-ultra: var(--ultra-track-indigo);
+  --reasoning-standard: var(--accent);
+  --reasoning-persistent: #693cab;
   --primary-button-bg: #2d2d2b;
   --primary-button-hover-bg: #1c1c1e;
   --primary-button-text: #ffffff;
@@ -145,6 +147,8 @@
   --accent: #007aff;
   --reasoning-purple: #bf5af2;
   --reasoning-ultra: var(--ultra-track-lavender);
+  --reasoning-standard: #9ecbff;
+  --reasoning-persistent: #be9bfa;
   --primary-button-bg: #f0f0ee;
   --primary-button-hover-bg: #d6d6d3;
   --primary-button-text: #1c1c1e;
@@ -1032,7 +1036,7 @@ body:has(> .app-dialog-overlay) .window-control-button {
 /* 模型与档位整体可点击；悬浮卡片沿用全局菜单定位、描边和阴影。 */
 .profile-model-trigger { position: relative; border-radius: 999px; padding: 0.375rem 0.625rem; cursor: pointer; }
 /* 原内容隐藏但保留占位，浮卡提示覆盖其上，药丸宽度不随提示文字改变。 */
-.profile-model-trigger[aria-expanded="true"] > :not(.profile-model-trigger__prompt) { visibility: hidden; }
+.profile-model-trigger:has(.profile-model-trigger__prompt) > :not(.profile-model-trigger__prompt) { visibility: hidden; }
 .profile-model-trigger__prompt { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .profile-model-trigger:hover, .profile-model-trigger[aria-expanded="true"] { background: var(--secondary-button-hover-bg); }
 /* 关闭浮卡时底色立即消失，避免全局按钮淡出留下提示高亮。 */
@@ -1085,7 +1089,7 @@ body:has(> .app-dialog-overlay) .window-control-button {
 .reasoning-effort-slider:has(.reasoning-effort-slider__quota-hint):has(.reasoning-effort-slider__track[data-dragging=""]) .reasoning-effort-slider__leading,
 .reasoning-effort-slider:has(.reasoning-effort-slider__quota-hint):has(.reasoning-effort-slider__track[data-dragging=""]) .reasoning-effort-slider__header > .apple-icon-button { visibility: hidden; }
 .reasoning-effort-slider__track[data-pulling] { --effort-pull-motion: 75ms ease-out; }
-.reasoning-effort-slider__track > :is(.reasoning-effort-slider__fill-clip, .reasoning-effort-slider__thumb-rail) { --effort-pull-distance: calc(var(--effort-pull, 0) * (100cqw - var(--effort-thumb-size))); }
+.reasoning-effort-slider__track :is(.reasoning-effort-slider__fill-clip, .reasoning-effort-slider__thumb-rail) { --effort-pull-distance: calc(var(--effort-pull, 0) * (100cqw - var(--effort-thumb-size))); }
 .reasoning-effort-slider__fill, .reasoning-effort-slider__thumb-rail { translate: var(--effort-pull-distance); }
 .reasoning-effort-slider__fill-clip { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; pointer-events: none; }
 .reasoning-effort-slider__fill {
@@ -1166,6 +1170,111 @@ body:has(> .app-dialog-overlay) .window-control-button {
 /* 保留两段动画的当前位置，Fast 切换只暂停/继续。 */
 .reasoning-effort-slider__particles[data-floating="true"] > i { animation-play-state: paused, running; }
 .reasoning-effort-slider[data-selected="false"] .reasoning-effort-slider__particles > i { animation-play-state: paused; }
+/* 支持持续档时，最后一格留给独立的 ∞。拖过 Ultra 时滑钮带阻力靠近，长按确认后两圆合并。 */
+.reasoning-effort-slider[data-extended] .reasoning-effort-slider__track {
+  background: none;
+  box-shadow: none;
+}
+.reasoning-effort-slider[data-extended] .reasoning-effort-slider__track::before {
+  content: "";
+  position: absolute;
+  inset: 0 calc((100cqw - var(--effort-thumb-size)) / var(--effort-steps)) 0 0;
+  border-radius: inherit;
+  background: var(--secondary-button-bg);
+  box-shadow: var(--card-edge-shadow);
+}
+.reasoning-effort-slider[data-extended]:not([data-persistent]) .reasoning-effort-slider__track[data-pulling] {
+  --effort-progress: var(--effort-drag-progress);
+  --effort-snap: 36ms cubic-bezier(0.2, 0.8, 0.35, 1);
+}
+.reasoning-effort-slider[data-phase="holding"] .reasoning-effort-slider__track:not([data-pulling]) {
+  --effort-progress: calc(1 - 0.6 / var(--effort-steps));
+}
+.reasoning-effort-slider[data-phase="enabled"] .reasoning-effort-slider__track {
+  --effort-snap: 150ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+/* 两个白色圆面共用透明度滤镜，靠近时轮廓自然连成水滴。∞ 图标和命中区留在滤镜外。 */
+.reasoning-effort-slider__droplets { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.reasoning-effort-slider[data-extended] .reasoning-effort-slider__droplets::after,
+.reasoning-effort-slider__infinity {
+  position: absolute;
+  top: calc((var(--effort-track-height) - var(--effort-thumb-size)) / 2);
+  right: 0;
+  width: var(--effort-thumb-size);
+  height: var(--effort-thumb-size);
+  border-radius: 50%;
+}
+.reasoning-effort-slider[data-extended] .reasoning-effort-slider__droplets::after {
+  content: "";
+  background: white;
+  box-shadow: var(--card-edge-shadow);
+  transition: transform 120ms ease-out;
+}
+.reasoning-effort-slider__track[data-contact] .reasoning-effort-slider__droplets,
+.reasoning-effort-slider:is([data-phase="holding"], [data-phase="enabled"]) .reasoning-effort-slider__droplets {
+  filter: var(--effort-merge);
+}
+.reasoning-effort-slider[data-extended] .reasoning-effort-slider__track[data-contact] .reasoning-effort-slider__droplets::after,
+.reasoning-effort-slider[data-phase="holding"] .reasoning-effort-slider__droplets::after { transform: scale(0.92); }
+.reasoning-effort-slider[data-persistent] .reasoning-effort-slider__droplets::after { box-shadow: none; }
+.reasoning-effort-slider__infinity {
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  color: #747474;
+  cursor: pointer;
+  touch-action: none;
+  transition: color var(--motion-fast);
+}
+.reasoning-effort-slider__infinity svg { pointer-events: none; }
+.reasoning-effort-slider__infinity:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.reasoning-effort-slider:is([data-ultra], [data-phase="holding"], [data-persistent]) .reasoning-effort-slider__infinity { color: #4e287e; }
+.reasoning-effort-slider[data-persistent] .reasoning-effort-slider__infinity { pointer-events: none; }
+.reasoning-effort-slider[data-phase="enabled"] .reasoning-effort-slider__thumb { animation: effort-merge 220ms ease-out both; }
+@keyframes effort-merge { 0% { transform: scale(1.1); } 42% { transform: scale(1.24); } 100% { transform: scale(1); } }
+.reasoning-effort-slider__caption {
+  position: absolute;
+  bottom: 0.25rem;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.reasoning-effort-slider__heading:has(.reasoning-effort-slider__caption:not(:empty)) .profile-model-current { opacity: 0; }
+.reasoning-effort-slider[data-extended] .profile-model-current { font-size: 12px; font-weight: 400; }
+.reasoning-effort-slider[data-extended] .profile-model-fast[aria-pressed="true"] { color: #f38a54; }
+.reasoning-effort-slider[data-extended][data-ultra] .profile-model-fast[aria-pressed="true"] { color: var(--reasoning-ultra); }
+.reasoning-effort-slider:is([data-phase="holding"], [data-persistent]) .profile-model-fast[aria-pressed="true"] { color: var(--reasoning-persistent); }
+.reasoning-effort-slider[data-extended] .reasoning-effort-slider__fill { background: var(--accent); }
+/* Ultra 的蓝紫光带从滑钮向左展开；持续档在两组实测色标间缓缓交替。 */
+.reasoning-effort-slider[data-extended] .reasoning-effort-slider__gradient {
+  mask-image: linear-gradient(90deg, transparent 25%, black 50%);
+  mask-size: 400% 100%;
+  transition: var(--effort-position-motion), opacity 160ms ease, mask-position 1s ease-out;
+}
+.reasoning-effort-slider[data-extended][data-ultra] .reasoning-effort-slider__gradient { mask-position: 100% 0; }
+.reasoning-effort-slider__persistent-gradient {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, #33165a, #3d2566 17%, #6846a0 45%, #452d6e 73%, #42296b);
+  opacity: 0;
+  transition: var(--effort-position-motion), opacity 150ms ease-out;
+}
+.reasoning-effort-slider[data-persistent] .reasoning-effort-slider__persistent-gradient { opacity: 1; }
+.reasoning-effort-slider[data-persistent] .reasoning-effort-slider__persistent-gradient::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, #664d8f, #73599f 23%, #6948a4 43%, #41286c 69%, #3e2566);
+  animation: effort-persistent-glow 4s ease-in-out infinite alternate;
+}
+@keyframes effort-persistent-glow { from { opacity: 0; } to { opacity: 1; } }
+.reasoning-effort-slider[data-extended]:is([data-ultra], [data-persistent]) .reasoning-effort-slider__particles > i {
+  background-image: radial-gradient(circle at 50% var(--p-y), rgb(255 255 255 / calc(var(--p-a) * 1.5)) calc(var(--p-r) * var(--effort-track-height) - 0.5px), transparent calc(var(--p-r) * var(--effort-track-height) * 1.2));
+}
+.reasoning-effort-slider[data-phase="enabled"] .reasoning-effort-slider__particles { animation: effort-persistent-flash 360ms ease-out; }
+@keyframes effort-persistent-flash { 35% { filter: drop-shadow(0 0 1.5px white) brightness(1.8); } }
 /* 禁用光标只给滑轨；档位圆点在保存 busy 的一瞬也会短暂禁用，标 not-allowed 会让点击处闪红色光标。 */
 .reasoning-effort-slider__track:has(input[aria-disabled="true"]) .reasoning-effort-slider__thumb { pointer-events: none; }
 .reasoning-effort-slider input[aria-disabled="true"] { cursor: not-allowed; }
@@ -1182,7 +1291,13 @@ body:has(> .app-dialog-overlay) .window-control-button {
 }
 @media (prefers-reduced-motion: reduce) {
   .reasoning-effort-slider__thumb-rail, .reasoning-effort-slider__thumb, .reasoning-effort-slider__fill, .reasoning-effort-slider__fill > span, .reasoning-effort-slider__label-step { transition: none; }
-  .reasoning-effort-slider__particles > i { animation: none; }
+  .reasoning-effort-slider__particles > i,
+  .reasoning-effort-slider[data-persistent] .reasoning-effort-slider__persistent-gradient::before,
+  .reasoning-effort-slider[data-phase="enabled"] .reasoning-effort-slider__particles,
+  .reasoning-effort-slider[data-phase="enabled"] .reasoning-effort-slider__thumb { animation: none; }
+  .reasoning-effort-slider[data-extended] .reasoning-effort-slider__droplets::after,
+  .reasoning-effort-slider[data-extended] :is(.reasoning-effort-slider__gradient, .reasoning-effort-slider__infinity) { transition: none; }
+  .reasoning-effort-slider[data-extended] .reasoning-effort-slider__gradient { mask-image: none; }
 }
 
 /* 实际拖拽开始后统一抓手光标并禁止文本选中，结束时恢复。 */

@@ -31,12 +31,12 @@ const elements = (node: ReactNode): Element[] => Array.isArray(node) ? node.flat
 const labelStep = (tree: ReactNode) => elements(tree).find((node) => node.props.className === "reasoning-effort-slider__label-step")!;
 
 let cleanups: (() => void)[] = [];
-function render(value: string) {
+function render(value: string, levels = ["low", "high", "max"], onChange: (value: string) => void = () => {}) {
   let tree: ReactNode;
   do {
     cleanups.splice(0).forEach((cleanup) => cleanup());
     hooks.index = 0; hooks.effects = []; hooks.changed = false;
-    tree = ReasoningEffortSlider({ value, levels: ["low", "high", "max"], onChange: () => {} });
+    tree = ReasoningEffortSlider({ value, levels, onChange });
     hooks.effects.forEach((effect) => { const cleanup = effect(); if (cleanup) cleanups.push(cleanup); });
   } while (hooks.changed);
   return tree;
@@ -74,4 +74,65 @@ it("减少动态效果时直接换字，不加模糊", () => {
   const tree = render("high");
   expect(labelStep(tree).props.children).toBe("High");
   expect(labelStep(tree).props["data-blurring"]).toBeUndefined();
+});
+
+it("持续档长按满一秒后才吸合，松手提交，额度提醒两秒后消失", () => {
+  const change = vi.fn();
+  const draw = (value = "ultra") => elements(render(value, ["low", "ultra", "persistent"], change));
+  const button = (tree: Element[]) => tree.find((node) => node.type === "button" && node.props.onKeyDown)!;
+  const status = (tree: Element[]) => tree.find((node) => node.props.role === "status")!.props.children;
+  const key = (name: string) => (button(draw()).props[name] as (event: unknown) => void)({ key: " ", preventDefault: vi.fn() });
+
+  key("onKeyDown");
+  expect(status(draw())).toBe("modelSelection.holdPersistent");
+  vi.advanceTimersByTime(999);
+  key("onKeyUp");
+  expect(change).not.toHaveBeenCalled();
+  expect(status(draw())).toBe("");
+
+  key("onKeyDown");
+  draw();
+  vi.advanceTimersByTime(1000);
+  expect(button(draw()).props["aria-pressed"]).toBe(true);
+  expect(change).not.toHaveBeenCalled();
+  key("onKeyUp");
+  expect(change).toHaveBeenCalledExactlyOnceWith("persistent");
+  expect(status(draw("persistent"))).toBe("modelSelection.persistentQuota");
+  vi.advanceTimersByTime(2000);
+  expect(status(draw("persistent"))).toBe("");
+});
+
+it("越过 Ultra 后可以回拉取消，吸合前后丢失指针捕获都不提交预览", () => {
+  const change = vi.fn();
+  const draw = () => elements(render("low", ["low", "ultra", "persistent"], change));
+  const thumb = { parentElement: { getBoundingClientRect: () => ({ width: 20 }) } };
+  const input = { focus: vi.fn(), getBoundingClientRect: () => ({ left: 0, width: 100 }) };
+  const track = {
+    querySelector: (selector: string) => selector === "input" ? input : selector.endsWith("__thumb") ? thumb : null,
+    setPointerCapture: vi.fn(), setAttribute: vi.fn(), removeAttribute: vi.fn(), toggleAttribute: vi.fn(),
+    dataset: {}, style: { setProperty: vi.fn(), removeProperty: vi.fn() },
+  };
+  const pointer = (name: string, clientX = 10) => {
+    const handlers = draw().find((node) => node.props.onPointerMove)!.props;
+    (handlers[name] as (event: unknown) => void)({ button: 0, pointerId: 1, currentTarget: track, target: thumb, clientX, preventDefault: vi.fn() });
+  };
+  const hint = () => draw().find((node) => node.props.role === "status")!.props.children;
+  pointer("onPointerDown");
+  pointer("onPointerMove", 140);
+  expect(hint()).toBe("modelSelection.holdPersistent");
+  vi.advanceTimersByTime(500);
+  pointer("onPointerMove", 50);
+  expect(hint()).toBe("");
+  vi.advanceTimersByTime(1000);
+  pointer("onLostPointerCapture");
+  expect(change).not.toHaveBeenCalled();
+
+  pointer("onPointerDown");
+  pointer("onPointerMove", 140);
+  draw();
+  vi.advanceTimersByTime(1000);
+  expect(draw().find((node) => node.type === "input")!.props["aria-valuetext"]).toBe("modelSelection.levels.persistent");
+  pointer("onLostPointerCapture");
+  expect(draw().find((node) => node.type === "input")!.props["aria-valuetext"]).toBe("modelSelection.levels.low");
+  expect(change).not.toHaveBeenCalled();
 });

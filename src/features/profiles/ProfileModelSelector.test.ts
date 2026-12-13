@@ -17,6 +17,15 @@ it.each([undefined, {}, { fixture: [] }, { fixture: ["low", "high"] }])("旧缓�
   expect(input?.includes('disabled=""')).toBe(levels.length === 0);
 });
 
+it("Astra 缺少元数据时提供持续档，显式目录和其他模型不被扩展", () => {
+  const model = "gpt-6.3-astra";
+  expect(resolveEffortLevels(model, {}, codexEffortLevels)).toEqual([...codexEffortLevels, "persistent"]);
+  expect(resolveEffortLevels(model, { [model]: [] }, codexEffortLevels)).toEqual([]);
+  expect(resolveEffortLevels(model, { [model]: ["ultra"] }, codexEffortLevels)).toEqual(["ultra"]);
+  expect(resolveEffortLevels("gpt-6-astra", {}, codexEffortLevels)).not.toContain("persistent");
+  expect(selectModel("other", "persistent", ["low", "ultra"]).effort).toBe("");
+});
+
 it("默认跟随目录推荐顺序和模型默认档位，切换到不支持 ultra 的模型回落其默认档位", () => {
   const options = { model: "second", effort: "ultra", models: ["first", "second"],
     defaults: { first: "low", second: "high" }, efforts: { first: ["low", "max"], second: ["high", "ultra"] } };

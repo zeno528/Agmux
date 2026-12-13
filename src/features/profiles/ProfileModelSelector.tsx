@@ -4,7 +4,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useFeedback } from "../../app/Feedback";
-import { effortAccent, ReasoningEffortSlider } from "../../components/ReasoningEffortSlider";
+import { codexEffortLevels, effortAccent, ReasoningEffortSlider } from "../../components/ReasoningEffortSlider";
 import { useFixedMenuPosition } from "../../components/useFixedMenuPosition";
 import { useMenuDismiss } from "../../components/useMenuDismiss";
 
@@ -27,7 +27,9 @@ export function selectModel(model: string, effort: string, advertised?: readonly
 }
 
 export function resolveEffortLevels(model: string, efforts: ModelSelectionOptions["efforts"], fallback: readonly string[]) {
-  return efforts?.[model] ?? fallback;
+  const advertised = efforts?.[model];
+  if (advertised) return advertised;
+  return model === "gpt-6.3-astra" && fallback === codexEffortLevels ? [...fallback, "persistent"] : fallback;
 }
 
 const modelLabel = (value: string, format?: (value: string) => string) => (format ? format(value) : value).replace(/^gpt-/i, "GPT-")
@@ -152,6 +154,9 @@ export default function ProfileModelSelector({ model, effort, levels, disabled, 
   }, [pendingSelection, savedSelection.model, savedSelection.effort, savedSelection.fast]);
   const displayedSelection = view ? effective : pendingSelection ?? savedSelection;
   const availableLevels = resolveEffortLevels(effective.model, options?.efforts, levels);
+  const persistentAvailable = availableLevels.includes("persistent");
+  const localizeEffort = displayedSelection.effort === "persistent" || displayedSelection.model === "gpt-6.3-astra"
+    || (displayedSelection.model === effective.model && persistentAvailable);
   const choices: ModelChoice[] = menuView === "models"
     ? options?.choices ?? ["", ...getModelChoices(options?.model ?? "", options?.models ?? [], formatModelLabel)].map((value) => ({ value, label: value }))
     : [];
@@ -161,23 +166,25 @@ export default function ProfileModelSelector({ model, effort, levels, disabled, 
   return (
     <div className="contents" onClick={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()}
       onKeyDown={(event) => { if (event.key === "Enter") event.stopPropagation(); }}>
-      <button ref={triggerRef} type="button" className="profile-card-action-meta profile-model-trigger" style={view && triggerWidth ? { width: `${triggerWidth}px` } : undefined} disabled={disabled || busy}
+      <button ref={triggerRef} type="button" className="profile-card-action-meta profile-model-trigger" style={view && !persistentAvailable && triggerWidth ? { width: `${triggerWidth}px` } : undefined} disabled={disabled || busy}
         title={modelHint ?? t("modelSelection.title")} aria-haspopup="dialog" aria-expanded={view !== null} aria-busy={busy} onClick={() => void open()}>
         {supportsFastMode && displayedSelection.fast && <Zap size={14} fill="currentColor" className="shrink-0" role="img" aria-label={t("modelSelection.fastMode")} />}
         <span className="profile-card-action-meta__model">{modelLabel(shownModel || (supportsFastMode ? "" : defaultModelLabel), formatModelLabel)}</span>
         <span className="muted font-normal" style={{ textTransform: "capitalize", color: effortAccent(displayedSelection.effort) }}>
-          {displayedSelection.effort || (supportsFastMode ? "" : defaultModelLabel)}</span>
-        {view && <span className="profile-model-trigger__prompt muted">{t("modelSelection.chooseModel")}</span>}
+          {localizeEffort && displayedSelection.effort
+            ? t(`modelSelection.levels.${displayedSelection.effort}`, { defaultValue: displayedSelection.effort })
+            : displayedSelection.effort || (supportsFastMode ? "" : defaultModelLabel)}</span>
+        {view && !persistentAvailable && <span className="profile-model-trigger__prompt muted">{t("modelSelection.chooseModel")}</span>}
       </button>
       {menuView && options && createPortal(
         <div ref={menuRef} className="app-select-menu app-popover profile-model-popover" data-open={view !== null} data-popover-in={view ? "" : undefined} inert={!view}
           role="dialog" aria-label={t("modelSelection.title")} aria-busy={busy} style={{ ...menuStyle, width: menuWidth }}>
           <div key={menuView} className="profile-model-content">
-          {menuView === "effort" ? <ReasoningEffortSlider value={effective.effort} levels={availableLevels} disabled={busy || disabled}
+          {menuView === "effort" ? <ReasoningEffortSlider value={effective.effort} levels={availableLevels} disabled={!view || busy || disabled}
             onReset={options.defaults ? () => void reset() : undefined}
             fast={supportsFastMode && !!draft.fast}
             leading={supportsFastMode ? <button type="button" className="apple-icon-button profile-model-fast"
-              style={{ color: draft.fast && effective.effort === "ultra" ? "var(--reasoning-purple)" : undefined }}
+              style={{ color: !persistentAvailable && draft.fast && effective.effort === "ultra" ? "var(--reasoning-purple)" : undefined }}
               disabled={busy || disabled} aria-pressed={!!draft.fast} title={t("modelSelection.fastModeHint")} aria-label={t("modelSelection.fastMode")}
               onClick={() => apply({ ...draft, fast: !draft.fast })}><Zap size={18} fill={draft.fast ? "currentColor" : "none"} aria-hidden="true" /></button> : undefined}
             onChange={(value) => setDraft({ ...draft, effort: value })}>
