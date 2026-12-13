@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
+use tokio::sync::{Mutex as AsyncMutex, MutexGuard as AsyncMutexGuard};
 
 use super::now_ms;
 use super::plugins::wait_child_with_timeout;
@@ -619,6 +620,22 @@ pub(super) fn request_error(stage: &'static str, error: reqwest::Error) -> Failu
 pub(super) fn task_id() -> String {
     static SEQUENCE: AtomicU64 = AtomicU64::new(0);
     format!("{}-{}", now_ms(), SEQUENCE.fetch_add(1, Ordering::Relaxed))
+}
+
+/// 独占本客户端的 CLI 操作槽；已有任务时先于任何安装工作拒绝。
+pub(super) fn try_cli_operation(
+    operation: &AsyncMutex<Option<CliUpdate>>,
+) -> Result<AsyncMutexGuard<'_, Option<CliUpdate>>, Failure> {
+    operation
+        .try_lock()
+        .map_err(|_| failure("guard", "validation_error", "已有 CLI 操作正在执行"))
+}
+
+/// CLI 检测与安装都相对用户目录：客户端配置目录（~/.codex、~/.claude）的父目录。
+pub(super) fn user_dir(config_home: &Path) -> Result<&Path, Failure> {
+    config_home
+        .parent()
+        .ok_or_else(|| failure("detect", "io_error", "无法定位用户目录"))
 }
 
 pub(super) fn check_installation(status: &CliStatus, install: bool) -> Result<(), Failure> {

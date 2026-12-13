@@ -9,19 +9,8 @@ pub(super) fn environment() -> Result<&'static BTreeMap<String, String>, String>
     static ENVIRONMENT: OnceLock<Result<BTreeMap<String, String>, String>> = OnceLock::new();
     ENVIRONMENT
         .get_or_init(|| {
-            let shell = super::claude_terminal::macos_login_shell(
-                std::env::var_os("SHELL").as_deref(),
-                super::claude_terminal::macos_shell_record,
-            )
-            .map_err(|_| "无法识别用户登录 Shell".to_string())?;
-            let shell = if matches!(
-                shell.file_name().and_then(|name| name.to_str()),
-                Some("sh" | "bash" | "zsh" | "dash" | "fish")
-            ) {
-                shell
-            } else {
-                "/bin/zsh".into()
-            };
+            let shell = super::claude_terminal::macos_posix_login_shell()
+                .map_err(|_| "无法识别用户登录 Shell".to_string())?;
             let mut command = Command::new(shell);
             command
                 .args([

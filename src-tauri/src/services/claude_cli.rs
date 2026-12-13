@@ -203,20 +203,13 @@ fn execution_command(
 impl AppContext {
     pub async fn claude_check_cli_update(&self) -> Result<CliUpdate, Failure> {
         let result = async {
-            let mut checked = self
-                .claude_cli_operation
-                .try_lock()
-                .map_err(|_| failure("guard", "validation_error", "已有 CLI 操作正在执行"))?;
+            let mut checked = try_cli_operation(&self.claude_cli_operation)?;
             *checked = None;
             let network = Network::current().await?;
             let context = self.clone();
             let status_network = network.clone();
             let (before, settings) = tauri::async_runtime::spawn_blocking(move || {
-                let home = context
-                    .paths
-                    .claude_home
-                    .parent()
-                    .ok_or_else(|| failure("detect", "io_error", "无法定位用户目录"))?;
+                let home = user_dir(&context.paths.claude_home)?;
                 Ok::<_, Failure>((
                     status(home, &status_network, false)?,
                     update_settings(&context.paths.claude_home)?,
@@ -249,11 +242,7 @@ impl AppContext {
 
     pub fn claude_get_cli_status(&self) -> Result<CliStatus, Failure> {
         let network = Network::detect()?;
-        let home = self
-            .paths
-            .claude_home
-            .parent()
-            .ok_or_else(|| failure("detect", "io_error", "无法定位用户目录"))?;
+        let home = user_dir(&self.paths.claude_home)?;
         let mut status = status(home, &network, false)?;
         status.busy = self.claude_cli_operation.try_lock().is_err();
         let summary = status_summary("Claude Code", status.installation);
@@ -278,17 +267,9 @@ impl AppContext {
         task_id: &str,
         started: Instant,
     ) -> Result<CliStatus, Failure> {
-        let mut checked = self
-            .claude_cli_operation
-            .try_lock()
-            .map_err(|_| failure("guard", "validation_error", "已有 CLI 操作正在执行"))?;
+        let mut checked = try_cli_operation(&self.claude_cli_operation)?;
         let network = Network::current().await?;
-        let home = self
-            .paths
-            .claude_home
-            .parent()
-            .ok_or_else(|| failure("detect", "io_error", "无法定位用户目录"))?
-            .to_path_buf();
+        let home = user_dir(&self.paths.claude_home)?.to_path_buf();
         let network_for_status = network.clone();
         let status_home = home.clone();
         let before = tauri::async_runtime::spawn_blocking(move || {

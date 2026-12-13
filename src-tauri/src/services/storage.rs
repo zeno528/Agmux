@@ -34,10 +34,7 @@ pub struct DatabaseBackupInfo {
 
 impl AppContext {
     pub fn export_database(&self) -> AppResult<PathBuf> {
-        let _guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _guard = self.operation_guard()?;
         let target = self.export_database_unlocked(true)?;
         tauri_plugin_log::log::info!(
             "[backup.export] target={:?} outcome=success msg=\"已创建数据库备份\"",
@@ -50,10 +47,7 @@ impl AppContext {
     }
 
     pub fn export_database_to(&self, directory: &str) -> AppResult<PathBuf> {
-        let _guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _guard = self.operation_guard()?;
         let directory = PathBuf::from(directory);
         if !directory.is_dir() {
             return Err(app_err!("导出目录不存在"));
@@ -90,10 +84,7 @@ impl AppContext {
     }
 
     pub fn auto_backup_if_due(&self) -> AppResult<bool> {
-        let _guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _guard = self.operation_guard()?;
         let settings = self.settings()?;
         if settings.auto_backup_interval_hours == 0 {
             return Ok(false);
@@ -206,10 +197,7 @@ impl AppContext {
     }
 
     fn restore_database_from_path(&self, path: &Path) -> AppResult<()> {
-        let _guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _guard = self.operation_guard()?;
         let previous_mcp = self.database.mcp_server_records()?;
         // 恢复会整表替换 claude_profiles / app_state：先记下恢复前的激活行，
         // 恢复后把 live settings.json 的托管键收敛到恢复出的激活位（回到备份时刻状态）

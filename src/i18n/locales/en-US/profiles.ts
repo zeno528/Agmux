@@ -48,7 +48,6 @@ export default {
     authDesktop: "Codex desktop",
     authOAuth: "OAuth sign-in",
     usageRemaining: "{{label}} left ",
-    notSet: "Not set",
     openWebsite: "Open website",
     clickToEdit: "Click to edit",
     dragToReorder: "Drag to reorder",

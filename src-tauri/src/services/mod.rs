@@ -57,6 +57,13 @@ pub use plugins::{
 };
 pub use storage::DatabaseBackupInfo;
 
+/// 重启阶梯的客户端身份：事件动作名、日志标签（`[settings.<tag>]`）与文案主语。
+struct RestartIdentity {
+    event: &'static str,
+    tag: &'static str,
+    name: &'static str,
+}
+
 pub struct TrayProfile {
     pub id: String,
     pub name: String,
@@ -167,6 +174,100 @@ impl AppContext {
 
     pub fn get_state(&self) -> AppResult<AppState> {
         self.read_state(false)
+    }
+
+    /// 操作锁：互斥量中毒后本身仍可用，错误文案统一写在这一处（原先各调用点逐字重复）。
+    pub(crate) fn operation_guard(&self) -> AppResult<std::sync::MutexGuard<'_, ()>> {
+        self.operation.lock().map_err(|_| app_err!("操作锁已损坏"))
+    }
+
+    /// 路由网关状态锁；中毒后本身仍可用，错误文案写在这一处。
+    fn desktop_gateway_guard(
+        &self,
+    ) -> AppResult<std::sync::MutexGuard<'_, Option<claude_desktop_gateway::GatewayHandle>>> {
+        self.desktop_gateway
+            .lock()
+            .map_err(|_| app_err!("路由网关状态锁已损坏"))
+    }
+
+    /// 发起一次同步回写；默认不带已解析的 live 文档，需要携带文档的调用点自行组 material。
+    fn harvest(&self, trigger: &sync::SyncTrigger) -> AppResult<()> {
+        sync::registry().harvest(self, trigger, sync::SyncMaterial::default())
+    }
+
+    /// 两端重启共用的阶梯：Codex 与 Claude Desktop 只差身份文案和退出/启动动作。
+    /// 在跑＝先停后启的重启，没跑＝纯启动；优雅退出超时即取消，结果写入事件与日志。
+    fn restart_ladder(
+        &self,
+        identity: RestartIdentity,
+        process_ids: &[u32],
+        shutdown: impl FnOnce() -> codex_process::ShutdownOutcome,
+        launch: impl FnOnce() -> AppResult<()>,
+    ) -> AppResult<()> {
+        // 本次动作由应用是否在跑决定，收尾日志必须自己区分，
+        // 否则纯启动也会记成“已重新启动”。
+        let action = if process_ids.is_empty() {
+            "start"
+        } else {
+            "restart"
+        };
+        let mut force_killed = false;
+        if !process_ids.is_empty() {
+            let outcome = shutdown();
+            if outcome == codex_process::ShutdownOutcome::Timeout {
+                let message = format!("{} 未在超时时间内退出，已取消重新启动", identity.name);
+                self.database.record_event(
+                    None,
+                    identity.event,
+                    "timeout",
+                    Some(&message),
+                    &now_ms().to_string(),
+                )?;
+                tauri_plugin_log::log::warn!(
+                    "[settings.{}] outcome=failure failure_kind=timeout msg=\"{message}\"",
+                    identity.tag
+                );
+                return Err(app_err!("{message}"));
+            }
+            // 优雅路径静默失效（权限被拒/托盘拦截/headless）时唯一可观测的痕迹
+            force_killed = outcome == codex_process::ShutdownOutcome::Forced;
+        }
+        let result = launch();
+        let status = if result.is_ok() { "success" } else { "failed" };
+        let message = result
+            .as_ref()
+            .err()
+            .map(|error| error.0.clone())
+            .or_else(|| {
+                force_killed
+                    .then(|| format!("{} exited via force kill", identity.name.to_lowercase()))
+            });
+        self.database.record_event(
+            None,
+            identity.event,
+            status,
+            message.as_deref(),
+            &now_ms().to_string(),
+        )?;
+        match &result {
+            // 只断言验证过的事实：进程拉起来了。start/restart 的区分已经在 action= 字段里，
+            // 而"应用是否真的可用"Agmux 无从验证——配置坏掉时进程照样会起来并弹错误框，
+            // 那时候记"已启动"就是撒谎（19:40 那次就是这么记的）。
+            Ok(()) => tauri_plugin_log::log::info!(
+                "[settings.{}] action={action} outcome=success msg=\"{} 进程已拉起\"",
+                identity.tag, identity.name
+            ),
+            Err(error) => tauri_plugin_log::log::warn!(
+                "[settings.{}] action={action} outcome=failure failure_kind=internal error={error:?} msg=\"{}\"",
+                identity.tag,
+                if action == "start" {
+                    format!("{} 启动失败", identity.name)
+                } else {
+                    format!("{} 重启失败", identity.name)
+                }
+            ),
+        }
+        result
     }
 
     pub(crate) fn read_state(&self, cold_start: bool) -> AppResult<AppState> {
@@ -338,6 +439,14 @@ fn read_optional_text(path: &Path) -> Option<String> {
     std::fs::read_to_string(path)
         .ok()
         .filter(|text| text.len() <= 512 * 1024)
+}
+
+/// 认证来源的日志标签。
+pub(super) fn auth_source_label(source: AuthSource) -> &'static str {
+    match source {
+        AuthSource::Desktop => "desktop",
+        AuthSource::Oauth => "oauth",
+    }
 }
 
 pub(super) fn normalize_auth_override(text: Option<&str>) -> Option<String> {

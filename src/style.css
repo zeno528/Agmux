@@ -131,7 +131,7 @@
   --toolbar-height: 3.625rem;
   --page-toolbar-height: var(--toolbar-height);
   /* 窗口控件行的默认高度。 */
-  --window-chrome-height: 2.2083333333rem; /* 53px 物理像素 ÷ 1.5 = 35.3333px CSS 像素 */
+  --window-chrome-height: 1.875rem; /* 45px 物理像素 ÷ 1.5 = 30px CSS 像素 */
   --window-content-top: calc(var(--window-chrome-height) - 0.25rem);
   /* 卡片、高亮分区和配置编辑器容器统一圆角 */
   --radius-card: 1.125rem;
@@ -190,9 +190,13 @@ body,
   overflow: hidden;
 }
 
+/* 正文挂载前保留 WebView 的原生底色，避免空文档先铺上默认浅色。 */
+#app:not(:empty) {
+  background: var(--app-bg);
+}
+
 body {
   margin: 0;
-  background: var(--app-bg);
   color: #1c1c1e;
   font-family: var(--font-ui);
   font-size: var(--font-size-base);
@@ -1325,6 +1329,36 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
 .is-mac .provider-page-brand__logo {
   width: var(--brand-logo-size);
   height: var(--brand-logo-size);
+}
+
+/* Claude Code 页头 logo：静止与动画都是官方 Clawd 像素画（见 ClaudeCodeLogo），没有两张图交替。
+   播完若末帧不是站立姿态（打盹），末帧图层淡出，露出下面的站立姿态。
+   横向裁到方框两侧各 0.625rem：小道具（笔记本、Z）不会压到标题；纵向不裁，举爪可略高出方框。 */
+.provider-page-brand__logo-wrap {
+  position: relative;
+  display: inline-grid;
+}
+
+.provider-page-brand__clawd {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  clip-path: inset(-1rem -0.625rem);
+  pointer-events: none;
+}
+
+.provider-page-brand__clawd--out {
+  animation: provider-logo-fade-out 160ms ease-out both;
+}
+
+@keyframes provider-logo-fade-out {
+  to { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .provider-page-brand__clawd--out { animation: none; }
 }
 
 .update-notice--sidebar {
@@ -2540,43 +2574,6 @@ pre.mcp-diff-line--add {
   right: var(--gap-card-inline);
   left: var(--gap-card-inline);
   border-top: 1px solid var(--panel-divider);
-}
-
-.startup-skeleton > div {
-  background: color-mix(in srgb, var(--panel-border) 64%, transparent);
-}
-
-.startup-skeleton__title {
-  border-radius: 6px;
-  height: 22px;
-  width: 96px;
-}
-
-.startup-skeleton__subtitle {
-  border-radius: 5px;
-  height: 16px;
-  margin-top: 10px;
-  width: 240px;
-}
-
-.startup-skeleton__panel,
-.startup-skeleton__list {
-  border-radius: var(--radius-card);
-  height: 86px;
-  margin-top: 32px;
-  width: 100%;
-}
-
-.startup-skeleton__heading {
-  border-radius: 5px;
-  height: 22px;
-  margin-top: 38px;
-  width: 88px;
-}
-
-.startup-skeleton__list {
-  height: 190px;
-  margin-top: 14px;
 }
 
 button {

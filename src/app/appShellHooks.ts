@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { MouseEvent, MutableRefObject } from "react";
 import type { Window as AppWindow } from "@tauri-apps/api/window";
 import { api, isTauri } from "../api";
@@ -131,18 +131,17 @@ export function useThemeMode(theme: Settings["theme"] | undefined) {
     return () => media.removeEventListener("change", onChange);
   }, []);
 
-  const isDark = theme === "dark" || ((theme ?? "system") === "system" && systemDark);
-
-  useEffect(() => {
+  // 设置加载期间不下发临时主题，首屏提交时统一更新页面和原生窗口。
+  const isDark = theme === undefined ? undefined : theme === "dark" || (theme === "system" && systemDark);
+  useLayoutEffect(() => {
+    if (isDark === undefined) return;
     const root = document.documentElement;
     root.classList.add("theme-switching");
     root.classList.toggle("dark", isDark);
-    root.style.colorScheme = isDark ? "dark" : "light";
     const frame = requestAnimationFrame(() => root.classList.remove("theme-switching"));
-    if (isTauri) void api.setWindowTheme(isDark).catch(() => undefined);
+    if (isTauri) void api.setWindowTheme(isDark).catch((error: unknown) => console.warn("set_window_theme", error));
     return () => cancelAnimationFrame(frame);
   }, [isDark]);
-
 }
 
 export function useDesktopStatusPolling(

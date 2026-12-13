@@ -63,7 +63,7 @@ describe("managementDataCache", () => {
     finish(before);
     expect(await pending).toEqual(after);
     expect(cache.getCachedClaudePlugins()).toEqual(after);
-    expect(JSON.parse(persistedStorage.get("agmux.claude-plugin-catalog-cache-v1")!).items).toEqual(after.installed);
+    expect(JSON.parse(persistedStorage.get("agmux.claude-plugin-catalog-cache-v1")!)).toEqual(after.installed);
     claudeListPlugins.mockResolvedValueOnce(before);
     expect(await cache.loadClaudePlugins(true)).toEqual(before);
   });
@@ -396,15 +396,12 @@ describe("Codex account plugin catalog cache", () => {
     expect(await reloaded.loadPluginCatalog(true)).toEqual(catalog);
   });
 
-  it.each([
-    ["envelope without a timestamp", { items: [plugin("old")] }],
-    ["legacy bare array", [plugin("old")]],
-  ])("does not restore a %s so a wrong board state never flashes", async (_label, stored) => {
-    persistedStorage.set("agmux.plugin-catalog-cache-v1", JSON.stringify(stored));
+  it("does not restore a legacy envelope snapshot so a wrong board state never flashes", async () => {
+    persistedStorage.set("agmux.plugin-catalog-cache-v1", JSON.stringify({ at: Date.now(), items: [plugin("old")] }));
     listPluginCatalog.mockResolvedValue([plugin("fresh")]);
     const cache = await import("./managementDataCache");
 
-    expect(cache.getCachedPluginCatalog()).toBeNull(); // 损坏或来历不明的快照不直出
+    expect(cache.getCachedPluginCatalog()).toBeNull(); // 旧版 { at, items } 信封不是当前格式，按无效缓存丢弃且不抛错
     await expect(cache.loadPluginCatalog()).resolves.toEqual([plugin("fresh")]);
   });
 
@@ -421,9 +418,9 @@ describe("Codex account plugin catalog cache", () => {
     persistedStorage.set("agmux.plugin-icon-v1:https://fixture/icon.png", "\"data:image/png;base64,fixture\"");
     persistedStorage.set("agmux.marketplace-plugins-cache-v1", "{}");
     persistedStorage.set("agmux.plugins-cache-v1", "[]");
-    persistedStorage.set("agmux.plugins-cache-v2", JSON.stringify({ at: Date.now(), items: [plugin("kept")] }));
+    persistedStorage.set("agmux.plugins-cache-v2", JSON.stringify([plugin("kept")]));
     persistedStorage.set("agmux.proxy-status-v1", JSON.stringify({ proxy: null, error: false }));
-    persistedStorage.set("agmux.plugin-catalog-cache-v1", JSON.stringify({ at: Date.now(), items: [plugin("kept")] }));
+    persistedStorage.set("agmux.plugin-catalog-cache-v1", JSON.stringify([plugin("kept")]));
     vi.stubGlobal("localStorage", {
       getItem: (key: string) => persistedStorage.get(key) ?? null,
       setItem: (key: string, value: string) => persistedStorage.set(key, value),
@@ -519,9 +516,15 @@ describe("list cache persistence", () => {
   });
 
   it("keeps an installed snapshot older than a day available after reload", async () => {
-    persistedStorage.set("agmux.plugins-cache-v2", JSON.stringify({ at: Date.now() - 48 * 60 * 60 * 1000, items: [plugin] }));
+    vi.useFakeTimers();
+    listPlugins.mockResolvedValue([plugin]);
     const cache = await import("./managementDataCache");
-    expect(cache.getCachedPlugins()).toEqual([plugin]);
+    await cache.loadPlugins();
+    vi.setSystemTime(Date.now() + 48 * 60 * 60 * 1000);
+
+    vi.resetModules();
+    const reloaded = await import("./managementDataCache");
+    expect(reloaded.getCachedPlugins()).toEqual([plugin]); // 缓存永不过期：两天前落盘的快照照常直出
   });
 
   it("loads Claude installed plugins without fetching the available directory", async () => {
@@ -533,7 +536,7 @@ describe("list cache persistence", () => {
 
   it("restores installed plugins from the previous combined Claude snapshot", async () => {
     const installed = [{ id: "fixture@market", enabled: true }];
-    persistedStorage.set("agmux.claude-plugin-catalog-cache-v1", JSON.stringify({ at: 1, items: { installed, available: [] } }));
+    persistedStorage.set("agmux.claude-plugin-catalog-cache-v1", JSON.stringify({ installed, available: [] }));
     const cache = await import("./managementDataCache");
     expect(cache.getCachedClaudePlugins()?.installed).toEqual(installed);
   });
@@ -558,7 +561,7 @@ describe("list cache persistence", () => {
     const cache = await import("./managementDataCache");
     expect(await cache.loadClaudePlugins(true)).toEqual(inventory);
     expect(cache.getCachedClaudePlugins()).toEqual(inventory);
-    const storedAvailable = JSON.parse(persistedStorage.get("agmux.claude-plugin-available-cache-v1")!).items;
+    const storedAvailable = JSON.parse(persistedStorage.get("agmux.claude-plugin-available-cache-v1")!);
     expect(storedAvailable.length).toBeGreaterThan(0);
     expect(storedAvailable.length).toBeLessThanOrEqual(40);
     listPlugins.mockResolvedValueOnce([{ ...plugin, description: "x".repeat(8000) }]);

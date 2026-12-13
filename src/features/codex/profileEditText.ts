@@ -255,8 +255,10 @@ export function patchModelValue(text: string, model: string, key: "model" | "mod
   const out: string[] = [];
   let replaced = false;
   let inTable = false;
+  let providerIndex = -1;
   for (const line of lines) {
     if (line.trimStart().startsWith("[")) inTable = true;
+    if (!inTable && providerIndex === -1 && /^model_provider\s*=/.test(line.trim())) providerIndex = out.length;
     if (!inTable && new RegExp(`^${key}\\s*=`).test(line.trim())) {
       if (!replaced && value !== "") {
         const indent = line.slice(0, line.length - line.trimStart().length);
@@ -271,7 +273,6 @@ export function patchModelValue(text: string, model: string, key: "model" | "mod
   if (replaced) return out.join("\n");
   if (value === "") return text;
 
-  const providerIndex = out.findIndex((line) => /^model_provider\s*=/.test(line.trim()));
   if (providerIndex === -1) return [`${key} = ${JSON.stringify(value)}`, ...out].join("\n");
   const provider = out[providerIndex];
   const indent = provider.slice(0, provider.length - provider.trimStart().length);

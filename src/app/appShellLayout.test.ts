@@ -48,8 +48,7 @@ describe("AppShell 布局", () => {
     expect(source).not.toContain("profilesReset");
     expect(source).not.toContain("mcpReset");
     // 外层 key 不得含 view：否则每次切页整树重挂载，保活失效
-    expect(source).toContain('key={state ? "app" : "loading"}');
-    expect(source).not.toContain('key={state ? view : "loading"}');
+    expect(source).not.toMatch(/key=\{[^}]*\b(?<!\.)view\b[^}]*\}/);
     expect(source).toContain('<SettingsView state={state} onPreviewTheme={previewTheme}');
     // 首进页面必须在渲染期进挂载清单：useEffect 晚一帧才提交，
     // 「旧页已隐藏、新页未挂载」的空主区域帧正是首进闪屏的来源
@@ -62,7 +61,7 @@ describe("AppShell 布局", () => {
     expect(source).toContain("if (target !== view) setView(target);");
     expect(source).toContain("setPopRequest((current) => ({ view: target, epoch: (current?.epoch ?? 0) + 1 }))");
     // 托盘与编辑页的程序化跳转不参与弹回
-    expect(source).toMatch(/const openTrayPage =[^}]+startupViewApplied.current = true;[^}]+setView\(page\);/);
+    expect(source).toMatch(/const openTrayPage =[^}]+trayPageOpened = true;[^}]+setView\(page\);/);
     expect(source).toContain('onManageChatgptAccounts={() => setView("accounts")}');
     // 有整页子级的五个视图都接了 popEpoch；effect 体逐字锁定：只清子页状态、带零反应守卫、无刷新调用
     const popEffects: [string, string][] = [
@@ -173,6 +172,15 @@ describe("AppShell 布局", () => {
     expect(source).toContain("coldStart={!startupReady}");
     expect(profilesViewSource).toContain("coldStart={coldStart}");
     expect(codexProfileCardSource).toContain("coldStart: boolean;");
+  });
+
+  it("Clawd 动画只在冷启动前台首次进页时播一次", () => {
+    const claudeViewSource = readFileSync(new URL("../features/claude/ClaudeProfilesView.tsx", import.meta.url), "utf8");
+    // 后台（静默）启动没有出窗：这种启动下再进页不播
+    expect(source).toContain("foregroundLaunch={!state.settings.silent_start}");
+    // 触发点回到挂载时的初始值：Activity 重新显示不再重连 effect 重播
+    expect(claudeViewSource).toContain('foregroundLaunch ? { name: randomScene(localStorage.getItem("agmux.clawd-last-entry")), loop: false } : null');
+    expect(claudeViewSource).not.toContain("setLogoScene({ name, loop: false });");
   });
 
   it("首屏完成后才启动自动更新检查", () => {

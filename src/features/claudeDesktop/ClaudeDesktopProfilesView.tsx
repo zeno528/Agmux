@@ -31,8 +31,6 @@ function cardProfile(profile: ClaudeDesktopProfileSummary) {
     icon: profile.icon,
     kind: "third_party" as const,
     provider: profile.kind ?? null,
-    model: profile.model,
-    reasoning_effort: null,
     plan_type: null,
     admin_url: profile.admin_url,
     show_balance: profile.show_balance,
@@ -80,7 +78,7 @@ function ClaudeDesktopProfileCard({ profile, active, live, reapply, busy, testin
     : active && profile.has_unapplied_changes ? tDesktop("modes.pending") : undefined;
   return (
     <SortableCard id={profile.id} active={live} onClick={onEdit} title={tProfiles("card.clickToEdit")} handleTitle={tProfiles("card.dragToReorder")}>
-      <ProfileCardContent profile={cardProfile(profile)} hideModel titleBadge={titleBadge} balanceInfos={balance.balanceInfos} balanceError={balance.balanceError} balanceRefreshing={balance.balanceRefreshing} onRefreshBalance={balance.refreshBalance} onOpenAdmin={() => void api.openUrl(profile.admin_url!).catch((error) => feedback.error(String(error)))} />
+      <ProfileCardContent profile={cardProfile(profile)} titleBadge={titleBadge} balanceInfos={balance.balanceInfos} balanceError={balance.balanceError} balanceRefreshing={balance.balanceRefreshing} onRefreshBalance={balance.refreshBalance} onOpenAdmin={() => void api.openUrl(profile.admin_url!).catch((error) => feedback.error(String(error)))} />
       <ProfileCardActions active={active} reapply={reapply} busy={busy} testing={testing}
         modelControl={onMember ? (
           <label className="relative grid size-[var(--icon-button-size)] shrink-0 place-items-center has-[:disabled]:opacity-50"

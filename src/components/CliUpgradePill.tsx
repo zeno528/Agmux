@@ -18,6 +18,8 @@ type CliUpgradePillProps = {
   className?: string;
   busy?: boolean;
   onUpdated?: (status: CliStatus) => void | Promise<unknown>;
+  /** 胶囊自身升级流程的开始/结束（含静默预检），页面用它驱动页头 logo 的工作动效。 */
+  onUpgradingChange?: (upgrading: boolean) => void;
 };
 
 export function cliFailure(error: unknown, stage: string): CliFailure {
@@ -42,7 +44,7 @@ export function cliFailureMessage(error: CliFailure, client: CliClient, t: TFunc
 /// 懒计时器 / Agent 页静默检查写入），原生安装且发现新版本才出现；点击直接走
 /// 官方升级链路——用户主动动作，失败照常透出。升级完成立即静默复检一次，
 /// 版本追平后胶囊自然消失。未安装/非原生安装的客户端不显示（没有升级链路）。
-export function CliUpgradePill({ client, className = "plan-badge gap-1", busy = false, onUpdated }: CliUpgradePillProps) {
+export function CliUpgradePill({ client, className = "plan-badge gap-1", busy = false, onUpdated, onUpgradingChange }: CliUpgradePillProps) {
   const { t: tCommon } = useTranslation("common");
   const { t: tSettings } = useTranslation("settings");
   const feedback = useFeedback();
@@ -54,6 +56,7 @@ export function CliUpgradePill({ client, className = "plan-badge gap-1", busy = 
   const upgrade = async () => {
     if (upgrading || busy) return;
     setUpgrading(true);
+    onUpgradingChange?.(true);
     try {
       // 胶囊结果跨重启持久化，但后端只保留会话内的检查结果——点击先静默补检，
       // 既满足升级前置（require_update），又确认更新仍然可用：已不可升级则翻转
@@ -72,6 +75,7 @@ export function CliUpgradePill({ client, className = "plan-badge gap-1", busy = 
       feedback.error(cliFailureMessage(cliFailure(error, "run_cli"), client, tSettings, "update"));
     } finally {
       setUpgrading(false);
+      onUpgradingChange?.(false);
     }
   };
   return (

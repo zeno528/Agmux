@@ -9,6 +9,7 @@
 | 2026-09-22 | `125696e`+并行化（未提交） | 未跑 | 未跑 | Phase 2 复测（n=20）：state_ready 313→301 ms（−12）· Visible 756 ms 持平 · pre_show 21/21 全 raf · 前端无大鱼，native 地板坐实 | [同上·Phase 2 附测](baselines/2026-09-22-0105.md) |
 | 2026-10-02 | `9678e2f`（v0.27.0，工作区脏） | 8 项 Criterion（标签 `perf-2026-10-02-0226`） | 20.2 s | 冷启动 534 ms（n=20）· 托盘恢复 178 ms（n=20，20/20 HiddenBefore）· 挂机 600 s 无泄漏（CPU 90 s 起恒 0.00%）· 分段 native 347 ms 占 65% | [第五份：双引擎基线](baselines/2026-10-02-0226.md) |
 | 2026-12-07 | `fe9b471`（依赖变更未提交，macOS） | 未跑 | 生产构建通过 | 启动埋点中位 527 ms（n=20）；窗口空闲主进程采样 600 s | [macOS 采样](baselines/2026-12-07-macos.md) |
+| 2026-12-09 | `6f59fbd`（feat/clawd-motion，macOS） | 未跑 | 主 JS 1393 kB（gzip 427 kB） | 日志回溯，未重跑探针：12-07 探针 20 次的分段中位 native 186 · setup 19 · 文档 101 · 前端 45 · 出窗前 176 ms，其中 151 ms 是固定兜底 | [macOS 分段与包体](baselines/2026-12-09-macos-segmentation.md) |
 
 只与同一基准、命令和可比环境的记录作趋势结论。
 

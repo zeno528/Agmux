@@ -71,10 +71,7 @@ impl AppContext {
             ));
         }
         {
-            let _guard = self
-                .operation
-                .lock()
-                .map_err(|_| app_err!("操作锁已损坏"))?;
+            let _guard = self.operation_guard()?;
             let mut document = codex_config::parse_document(&self.read_live_config()?)?;
             let plugins = document
                 .entry("plugins")

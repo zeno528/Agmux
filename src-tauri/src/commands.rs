@@ -1326,40 +1326,38 @@ pub fn main_window_ready(app: AppHandle, show: bool) -> bool {
 
 #[tauri::command]
 pub fn set_window_theme(dark: bool, app: AppHandle) -> AppResult<()> {
-    #[cfg(not(windows))]
-    {
-        let _ = (dark, app);
-    }
+    let Some(window) = app.get_webview_window("main") else {
+        return Ok(());
+    };
+    window
+        .set_background_color(Some(crate::main_window::background_color(dark)))
+        .map_err(|error| app_err!("无法设置窗口背景色: {error}"))?;
     #[cfg(windows)]
     {
-        use crate::error::app_err;
         use std::ffi::c_void;
-        use tauri::Manager; // get_webview_window
         use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
         use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
         use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_NCACTIVATE};
 
-        if let Some(window) = app.get_webview_window("main") {
-            let hwnd = window
-                .hwnd()
-                .map_err(|error| app_err!("无法获取窗口句柄: {error}"))?;
-            let ours = HWND(hwnd.0);
-            let value = i32::from(dark);
-            let raw: *const c_void = &value as *const i32 as *const c_void;
-            unsafe {
-                DwmSetWindowAttribute(
-                    ours,
-                    DWMWA_USE_IMMERSIVE_DARK_MODE,
-                    raw,
-                    std::mem::size_of::<i32>() as u32,
-                )
-            }
-            .map_err(|error| app_err!("无法设置窗口标题栏主题: {error}"))?;
-            // 强制立即重绘标题栏，避免 DWM 延迟刷新导致与内容主题切换不同步
-            unsafe {
-                SendMessageW(ours, WM_NCACTIVATE, Some(WPARAM(0)), Some(LPARAM(0)));
-                SendMessageW(ours, WM_NCACTIVATE, Some(WPARAM(1)), Some(LPARAM(0)));
-            }
+        let hwnd = window
+            .hwnd()
+            .map_err(|error| app_err!("无法获取窗口句柄: {error}"))?;
+        let ours = HWND(hwnd.0);
+        let value = i32::from(dark);
+        let raw: *const c_void = &value as *const i32 as *const c_void;
+        unsafe {
+            DwmSetWindowAttribute(
+                ours,
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                raw,
+                std::mem::size_of::<i32>() as u32,
+            )
+        }
+        .map_err(|error| app_err!("无法设置窗口标题栏主题: {error}"))?;
+        // 强制立即重绘标题栏，避免 DWM 延迟刷新导致与内容主题切换不同步
+        unsafe {
+            SendMessageW(ours, WM_NCACTIVATE, Some(WPARAM(0)), Some(LPARAM(0)));
+            SendMessageW(ours, WM_NCACTIVATE, Some(WPARAM(1)), Some(LPARAM(0)));
         }
     }
     Ok(())

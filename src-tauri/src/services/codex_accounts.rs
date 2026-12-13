@@ -215,10 +215,7 @@ impl AppContext {
             None
         };
 
-        let _operation = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _operation = self.operation_guard()?;
         let previous_account = self.bound_account_id(id)?;
         self.codex_set_profile_account(id, account_id)?;
         if let Some(content) = content {

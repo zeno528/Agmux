@@ -79,7 +79,7 @@ function animatePageEnter(el: Element) {
 }
 
 /// 一级切页不补播；页内只在可见正文切换时播放，隐藏页面的增删不影响当前页。
-function usePageEnterAnimation(mainRef: { current: HTMLElement | null }, view: AppView) {
+function usePageEnterAnimation(mainRef: { current: HTMLElement | null }, view: AppView | null) {
   useLayoutEffect(() => {
     const main = mainRef.current;
     if (!main) return;
@@ -203,10 +203,10 @@ function AppSidebar({ view, sidebarGroups }: { view: AppView; sidebarGroups: Sid
 
 export default function AppShell() {
   useDialogMotion();
-  // 冷启动落页：首帧同步读缓存直出（与 sidebar-collapsed 同款 localStorage 先例），
-  // 第二次冷启动起首帧即目标页不闪；settings 到达后由下方 effect 校准真值并刷新缓存。
-  const [view, setView] = useState<AppView>(() => asAppView(localStorage.getItem("agmux.startup-view")));
-  const [settingsSection, setSettingsSection] = useState<SettingsSection>(() => localStorage.getItem("agmux.startup-view") === "agentTools" ? "codex" : "general");
+  const [view, setView] = useState<AppView>("codexProfiles");
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
+  // null 表示还在确定首屏。静默启动也要提交正文并完成原生窗口握手。
+  const [showWindow, setShowWindow] = useState<boolean | null>(null);
   const { hiddenClients, setClientVisible } = useSidebarClientVisibility();
   // 重复点击当前视图的侧栏按钮 = 弹回该视图一级；点其他按钮 = 正常切换，目标视图保活现场不受影响。
   // popRequest 只对目标视图递增，各视图自带"无子页时零反应"守卫（一级时 setState 同值跳过）。
@@ -217,12 +217,12 @@ export default function AppShell() {
   };
   const popEpochOf = (pageView: AppView) => (popRequest?.view === pageView ? popRequest.epoch : 0);
   // 切页记忆：进过的页面保活（Activity hidden），未访问页连渲染都不发生，冷启动零新增。
-  const [visitedViews, setVisitedViews] = useState<ReadonlySet<AppView>>(() => new Set<AppView>(["codexProfiles"]));
+  const [visitedViews, setVisitedViews] = useState<ReadonlySet<AppView>>(() => new Set<AppView>());
   const [startupReady, setStartupReady] = useState(false);
   const [windowControlsHovered, setWindowControlsHovered] = useState(false);
   const { t } = useTranslation();
   const { state, stateRef, loadError, authStatusReady, refresh, refreshAuthStatus, updateAuthStatus, updateCodex, updateClaudeDesktopRunning, updateClaudeDesktopMembers, updateSettings, previewTheme } = useAppState();
-  useThemeMode(state?.settings.theme);
+  useThemeMode(state?.settings.theme ?? (loadError ? "system" : undefined));
   // 设置保存后即时切换语言；托盘沿用已加载的状态，不增加原生冷启动读取。
   useEffect(() => {
     const language = setupI18n(state?.settings.language);
@@ -234,14 +234,7 @@ export default function AppShell() {
   const { activationEpoch, activate, deactivate } = useActivationRefresh();
   // 页面进场动画：只监听页内内容切换，一级切页不补播（见 usePageEnterAnimation）。
   const mainRef = useRef<HTMLElement>(null);
-  usePageEnterAnimation(mainRef, view);
-  // 首次进入的页面在渲染期就补进挂载清单（React 丢弃中间渲染、不提交空帧）。
-  // 若放到 useEffect 里，切页第一帧是「旧页已隐藏、新页未挂载」的空白主区域——
-  // 浏览器先画出这个空帧再补挂载，正是首次进入各页闪一下的来源；
-  // 第二次进入已在清单内，单次渲染直接显隐切换，所以不闪。
-  if (!visitedViews.has(view)) {
-    setVisitedViews(new Set(visitedViews).add(view));
-  }
+  usePageEnterAnimation(mainRef, showWindow === null ? null : view);
   // 侧栏 MCP 角标：首屏只读缓存直出（同步读 localStorage，与 sidebar-collapsed 同级），
   // 真正查一次差异放到 startupReady 之后延迟执行，不进首屏与冷启动关键路径。
   const mcpDiffBadge = useSyncExternalStore(subscribeMcpDiffBadge, getMcpDiffBadge);
@@ -253,25 +246,11 @@ export default function AppShell() {
   const codexCliUpdate = useSyncExternalStore(subscribeCliUpdate, () => getCachedCliUpdate("codex"), () => getCachedCliUpdate("codex"));
   const claudeCliUpdate = useSyncExternalStore(subscribeCliUpdate, () => getCachedCliUpdate("claude"), () => getCachedCliUpdate("claude"));
 
-  // 冷启动落页：settings 首次到达时跳一次到设置的启动页；之后设置变化只刷新缓存，
-  // 不再拽页——托盘/后台恢复与改设置都不打断当前所在页面（只对冷启动生效）。
-  const startupViewApplied = useRef(false);
-  const startupSetting = state?.settings.startup_view;
-  useEffect(() => {
-    if (startupSetting === undefined) return;
-    const target = asAppView(startupSetting);
-    localStorage.setItem("agmux.startup-view", startupSetting === "agentTools" ? startupSetting : target);
-    if (startupViewApplied.current) return;
-    startupViewApplied.current = true;
-    setSettingsSection(startupSetting === "agentTools" ? "codex" : "general");
-    setView((current) => (current === target ? current : target));
-  }, [startupSetting]);
-
   useEffect(() => {
     let cancelled = false;
-    let delayedAuth: number | undefined;
+    let trayPageOpened = false;
     const openTrayPage = (page: "settings" | "accounts") => {
-      startupViewApplied.current = true;
+      trayPageOpened = true;
       setView(page);
     };
     const trayNavigation = isTauri
@@ -296,13 +275,28 @@ export default function AppShell() {
         : null;
       if (cancelled) return;
       if (trayPage === "settings" || trayPage === "accounts") openTrayPage(trayPage);
-      const showWindow = Boolean(trayPage) || !stateRef.current?.settings.silent_start;
+      const settings = stateRef.current?.settings;
+      if (!trayPageOpened) {
+        setView(asAppView(settings?.startup_view));
+        setSettingsSection(settings?.startup_view === "agentTools" ? "codex" : "general");
+      }
+      setShowWindow(trayPageOpened || Boolean(trayPage) || !settings?.silent_start);
+    })();
+    return () => {
+      cancelled = true;
+      void trayNavigation?.then((unlisten) => unlisten?.());
+    };
+  }, [refresh, stateRef]);
+
+  // 从首屏（或加载错误）提交后才开始等首绘。refresh 返回时 React 可能尚未提交，
+  // 在那时启动双 rAF 或 150ms 兜底都有机会提前显示空壳。
+  useLayoutEffect(() => {
+    if (showWindow === null) return;
+    let cancelled = false;
+    let delayedAuth: number | undefined;
+    void (async () => {
       if (isTauri && showWindow) {
-        // 等首绘（双 rAF ≈ 一帧完成）再显示，窗口出现即完整内容；
-        // 更新重启等热启动下加载极快，不等首绘会闪出空白窗口。
-        // 隐藏窗口里 rAF 可能被节流，150ms 兜底保证窗口必定显示。
-        // 走了哪条路必须留痕：若冷启动总在吃 150ms 兜底，那是一笔可观的白等。
-        // 上报放在 show 之前——探针在窗口可见后就杀进程，show 之后再报会被吃掉
+        // 隐藏的 WebView 可能暂停 rAF，保留有界兜底及显示前的诊断埋点。
         let rafPath = "fallback";
         const waitStart = performance.now();
         await Promise.race([
@@ -330,11 +324,10 @@ export default function AppShell() {
     })();
     return () => {
       cancelled = true;
-      void trayNavigation?.then((unlisten) => unlisten?.());
       if (delayedAuth !== undefined) window.clearTimeout(delayedAuth);
       stopPolling();
     };
-  }, [refresh, refreshAuthStatus, startPolling, stopPolling]);
+  }, [showWindow, refreshAuthStatus, startPolling, stopPolling]);
 
   useEffect(() => {
     let cancelled = false;
@@ -422,13 +415,24 @@ export default function AppShell() {
   }, [startupReady]);
 
   useEffect(() => {
-    const main = document.querySelector("main");
+    const main = mainRef.current;
     if (!main) return;
     const updateScrollbarSize = () => {
       document.documentElement.style.setProperty("--scrollbar-size", `${main.offsetWidth - main.clientWidth - main.clientLeft}px`);
     };
     updateScrollbarSize();
-  }, []);
+  }, [showWindow]);
+
+  // 侧栏、标题栏与目标页一次挂载，加载期间不生成可被合成器保留的半成品帧。
+  if (showWindow === null) return null;
+
+  // 首次进入的页面在渲染期就补进挂载清单（React 丢弃中间渲染、不提交空帧）。
+  // 若放到 useEffect 里，切页第一帧是「旧页已隐藏、新页未挂载」的空白主区域——
+  // 浏览器先画出这个空帧再补挂载，正是首次进入各页闪一下的来源；
+  // 第二次进入已在清单内，单次渲染直接显隐切换，所以不闪。
+  if (!visitedViews.has(view)) {
+    setVisitedViews(new Set(visitedViews).add(view));
+  }
 
   // 切页 = setView 换 Activity 的显隐，不强制重挂载：进入过的页面保住工作现场（编辑草稿、弹窗、页内滚动）；
   // 重复点击当前页由 navTo 弹回该页一级（popRequest），托盘等程序化跳转照旧 setView。
@@ -441,7 +445,7 @@ export default function AppShell() {
       mcp: <McpView activationEpoch={activationEpoch} popEpoch={popEpochOf("mcp")} />,
       plugins: <PluginsView state={state} activationEpoch={activationEpoch} popEpoch={popEpochOf("plugins")} />,
       skills: <SkillsView activationEpoch={activationEpoch} popEpoch={popEpochOf("skills")} />,
-      claudeProfiles: <ClaudeProfilesView activeId={state.active_claude_profile_id} onChanged={refresh} activationEpoch={activationEpoch} coldStart={!startupReady} balanceCache={state.balance_cache} popEpoch={popEpochOf("claudeProfiles")} syncFailure={state.sync_failures.find((failure) => failure.client === "claude")} />,
+      claudeProfiles: <ClaudeProfilesView activeId={state.active_claude_profile_id} onChanged={refresh} activationEpoch={activationEpoch} coldStart={!startupReady} foregroundLaunch={!state.settings.silent_start} balanceCache={state.balance_cache} popEpoch={popEpochOf("claudeProfiles")} syncFailure={state.sync_failures.find((failure) => failure.client === "claude")} />,
       claudeDesktopProfiles: <ClaudeDesktopProfilesView activeId={state.active_claude_desktop_profile_id} status={state.claude_desktop} onChanged={refresh} onMembersSaved={updateClaudeDesktopMembers} activationEpoch={activationEpoch} coldStart={!startupReady} balanceCache={state.balance_cache} popEpoch={popEpochOf("claudeDesktopProfiles")} syncFailure={state.sync_failures.find((failure) => failure.client === "claude-desktop")} />,
       accounts: <AccountsView initialStatus={state.auth_status} balanceCache={state.balance_cache} onAuthStatusChange={updateAuthStatus} active={view === "accounts"} />,
       settings: <SettingsView state={state} onPreviewTheme={previewTheme} onRefresh={refresh} onSaved={updateSettings} active={view === "settings"} section={settingsSection} onSectionChange={setSettingsSection} hiddenClients={hiddenClients} onClientVisibilityChange={setClientVisible} />,
@@ -510,20 +514,8 @@ export default function AppShell() {
           <AppSidebar view={view} sidebarGroups={sidebarGroups} />
 
           <main ref={mainRef} className="apple-main-card min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
-            {/* key 不含 view：view 变化只切 Activity 显隐，外层整树重挂载会清掉保活现场 */}
-            <div key={state ? "app" : "loading"} className="apple-page-enter">
-              {!state ? (
-                <div className="startup-skeleton" aria-busy="true">
-                  <div className="startup-skeleton__title" />
-                  <div className="startup-skeleton__subtitle" />
-                  <div className="startup-skeleton__panel" />
-                  <div className="startup-skeleton__heading" />
-                  <div className="startup-skeleton__list" />
-                  {loadError ? <p className="muted mt-4 text-sm">{loadError}</p> : null}
-                </div>
-              ) : (
-                renderPages(state)
-              )}
+            <div className="apple-page-enter">
+              {state ? renderPages(state) : <p className="muted mt-4 text-sm">{loadError}</p>}
             </div>
           </main>
         </div>

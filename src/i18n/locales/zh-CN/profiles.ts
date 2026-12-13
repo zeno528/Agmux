@@ -48,7 +48,6 @@ export default {
     authDesktop: "Codex 桌面端",
     authOAuth: "OAuth登录",
     usageRemaining: "{{label}} 剩",
-    notSet: "未设置",
     openWebsite: "打开官网",
     clickToEdit: "单击编辑",
     dragToReorder: "拖动排序",

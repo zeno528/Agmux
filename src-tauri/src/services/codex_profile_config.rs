@@ -1,6 +1,5 @@
 use super::{
-    app_err, atomic_write, backup_file, codex_config, now_ms, AppContext, AppResult,
-    CodexProfilePayload,
+    app_err, atomic_write, backup_file, codex_config, AppContext, AppResult, CodexProfilePayload,
 };
 use crate::codex_builtin;
 
@@ -73,7 +72,6 @@ pub(crate) fn profile_config_fragment(payload: &CodexProfilePayload) -> String {
 /// 使用中的供应商编辑地址/密钥时，只更新 live 的 provider 段。
 pub(super) fn write_live_provider_update(
     context: &AppContext,
-    profile_id: &str,
     provider_id: &str,
     base_url: Option<&str>,
     api_key: Option<&str>,
@@ -85,13 +83,5 @@ pub(super) fn write_live_provider_update(
     codex_config::update_provider_in_document(&mut document, provider_id, base_url, api_key)?;
     let updated = codex_config::normalize_global_section_order(&document.to_string());
     backup_file(&config_path, &context.paths.config_backup, "config")?;
-    atomic_write(&config_path, updated.as_bytes())?;
-    context.database.record_event(
-        Some(profile_id),
-        "update",
-        "success",
-        Some("provider settings written back to live config"),
-        &now_ms().to_string(),
-    )?;
-    Ok(())
+    atomic_write(&config_path, updated.as_bytes())
 }

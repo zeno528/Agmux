@@ -1,7 +1,7 @@
 use super::codex_profile_config::{parse_provider_detail, stored_provider_api_key};
 use super::{
-    app_err, atomic_write, AppContext, AppResult, AuthSource, BTreeMap, ChatgptResetCredit,
-    CodexProfileKind, PathBuf, ProfileBalanceInfo,
+    app_err, atomic_write, auth_source_label, AppContext, AppResult, AuthSource, BTreeMap,
+    ChatgptResetCredit, CodexProfileKind, PathBuf, ProfileBalanceInfo,
 };
 use crate::auth::codex_oauth::{account_subject, parse_external_auth_json, CodexOAuthManager};
 use crate::network::{proxy_note, Network};
@@ -25,10 +25,7 @@ pub struct ChatgptReasoningLevel {
 }
 
 pub(super) fn chatgpt_model_cache_key(source: AuthSource, account_id: Option<&str>) -> String {
-    let source = match source {
-        AuthSource::Desktop => "desktop",
-        AuthSource::Oauth => "oauth",
-    };
+    let source = auth_source_label(source);
     format!("{source}:{}", account_id.unwrap_or(""))
 }
 
@@ -1789,10 +1786,7 @@ impl AppContext {
         account_id: Option<&str>,
         oauth: &CodexOAuthManager,
     ) -> AppResult<(String, Option<String>, String)> {
-        let source_label = match &source {
-            AuthSource::Desktop => "desktop",
-            AuthSource::Oauth => "oauth",
-        };
+        let source_label = auth_source_label(source);
         let subject;
         let (access_token, account_id) = match source {
             AuthSource::Desktop => {
@@ -1865,10 +1859,7 @@ impl AppContext {
         account_id: &str,
         oauth: &CodexOAuthManager,
     ) -> AppResult<()> {
-        let source_label = match source {
-            AuthSource::Desktop => "desktop",
-            AuthSource::Oauth => "oauth",
-        };
+        let source_label = auth_source_label(source);
         let result = async {
             let (token, workspace, _) = self
                 .auth_account_credentials(source, Some(account_id), oauth)
@@ -1918,10 +1909,7 @@ impl AppContext {
             // 配置主键和认证来源足以定位；中文 msg 负责快速扫读。
             let auth_source =
                 payload.effective_auth_source(stored.kind, stored.account_id.as_deref());
-            let source_label = match auth_source {
-                Some(AuthSource::Oauth) => "oauth",
-                _ => "desktop",
-            };
+            let source_label = auth_source_label(auth_source.unwrap_or(AuthSource::Desktop));
             let mut context = format!("profile_id={id} source={source_label}");
             let (access_token, account_id) =
                 match payload.effective_auth_source(stored.kind, stored.account_id.as_deref()) {
@@ -1970,35 +1958,18 @@ impl AppContext {
         query_supported_provider_balance(provider, base.unwrap_or(default_base), &api_key).await
     }
 
-    pub async fn claude_get_profile_balance(&self, id: &str) -> AppResult<ProfileBalance> {
-        let profile = self.database.claude_profile(id)?;
-        let kind = profile.kind.as_deref().unwrap_or_default();
+    /// Claude Code 与 Claude Desktop 供应商共用的用量查询；kind、base_url、API Key 取自各自的配置行，
+    /// `unsupported` 是各自的不支持提示原文。
+    async fn claude_provider_balance(
+        &self,
+        kind: &str,
+        base_url: Option<&str>,
+        api_key: Option<&str>,
+        unsupported: &str,
+    ) -> AppResult<ProfileBalance> {
         if kind != "deepseek" && kind != "minimax" && kind != "zhipu" {
-            return Err(app_err!("该 Claude 供应商不支持用量查询"));
+            return Err(app_err!("{unsupported}"));
         }
-        let api_key = profile
-            .auth_token
-            .as_deref()
-            .filter(|value| !value.trim().is_empty())
-            .ok_or_else(|| app_err!("该供应商没有配置 API Key，无法查询余额/用量"))?;
-        let base = claude_balance_base(kind, profile.base_url.as_deref());
-        let default_base = provider_default_balance_base(kind);
-        query_supported_provider_balance(
-            kind,
-            if base.is_empty() { default_base } else { &base },
-            api_key,
-        )
-        .await
-    }
-
-    /// 桌面端供应商余额：与 claude_get_profile_balance 同一查询，只是配置来自 claude_desktop_profiles。
-    pub async fn claude_desktop_get_profile_balance(&self, id: &str) -> AppResult<ProfileBalance> {
-        let profile = self.database.claude_desktop_profile(id)?;
-        let kind = profile.kind.as_deref().unwrap_or_default();
-        if kind != "deepseek" && kind != "minimax" && kind != "zhipu" {
-            return Err(app_err!("该供应商不支持用量查询"));
-        }
-        let (base_url, api_key) = (profile.base_url.as_deref(), profile.api_key.as_deref());
         let api_key = api_key
             .filter(|value| !value.trim().is_empty())
             .ok_or_else(|| app_err!("该供应商没有配置 API Key，无法查询余额/用量"))?;
@@ -2008,6 +1979,29 @@ impl AppContext {
             kind,
             if base.is_empty() { default_base } else { &base },
             api_key,
+        )
+        .await
+    }
+
+    pub async fn claude_get_profile_balance(&self, id: &str) -> AppResult<ProfileBalance> {
+        let profile = self.database.claude_profile(id)?;
+        self.claude_provider_balance(
+            profile.kind.as_deref().unwrap_or_default(),
+            profile.base_url.as_deref(),
+            profile.auth_token.as_deref(),
+            "该 Claude 供应商不支持用量查询",
+        )
+        .await
+    }
+
+    /// 桌面端供应商余额：与 claude_get_profile_balance 同一查询，只是配置来自 claude_desktop_profiles。
+    pub async fn claude_desktop_get_profile_balance(&self, id: &str) -> AppResult<ProfileBalance> {
+        let profile = self.database.claude_desktop_profile(id)?;
+        self.claude_provider_balance(
+            profile.kind.as_deref().unwrap_or_default(),
+            profile.base_url.as_deref(),
+            profile.api_key.as_deref(),
+            "该供应商不支持用量查询",
         )
         .await
     }

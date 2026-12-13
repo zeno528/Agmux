@@ -56,7 +56,7 @@ function writeJson(key: string, value: unknown): boolean {
   }
 }
 
-function createManagementCache<T>(loader: () => Promise<T>, persist?: { key: string; restore: (raw: unknown) => T | null; maxAgeMs?: number; snapshot?: (items: T) => unknown[] }) {
+function createManagementCache<T>(loader: () => Promise<T>, persist?: { key: string; restore: (raw: unknown) => T | null; snapshot?: (items: T) => unknown[] }) {
   let cache: T | null = null;
   let request: Promise<T> | null = null;
   let restored = false;
@@ -66,21 +66,15 @@ function createManagementCache<T>(loader: () => Promise<T>, persist?: { key: str
     if (restored || !persist) return;
     restored = true;
     sweepLegacyPluginStorage();
-    let raw = readJson(persist.key);
+    const raw = readJson(persist.key);
     if (raw === null) return;
-    if (persist.maxAgeMs !== undefined) {
-      // 包络 { at, items }：按各缓存的年龄策略恢复，裸数组或缺 at 视为来历不明。
-      const envelope = raw as { at?: unknown; items?: unknown };
-      if (typeof envelope.at !== "number" || Date.now() - envelope.at > persist.maxAgeMs) return;
-      raw = envelope.items;
-    }
     cache = persist.restore(raw);
   };
 
   const saveToStorage = (items: T) => {
     if (!persist) return;
     let snapshot: unknown = persist.snapshot ? persist.snapshot(items) : items;
-    while (!writeJson(persist.key, persist.maxAgeMs !== undefined ? { at: Date.now(), items: snapshot } : snapshot)) {
+    while (!writeJson(persist.key, snapshot)) {
       if (!persist.snapshot || !Array.isArray(snapshot) || !snapshot.length) break;
       snapshot = snapshot.slice(0, Math.floor(snapshot.length / 2));
     }
@@ -166,22 +160,19 @@ export function loadPluginIcon(path: string): Promise<string | null> {
   return pluginIconCache(path).load();
 }
 
-// 旧快照先直出，进页静默刷新纠正；不因跨天或强制刷新丢掉已安装列表。
-const PLUGIN_SNAPSHOT_MAX_AGE_MS = Number.POSITIVE_INFINITY;
+// 旧快照先直出，进页静默刷新纠正；不因跨天或强制刷新丢掉已安装列表。缓存永不过期，
+// 旧版 { at, items } 信封不是裸数组，按无效缓存丢弃后重新拉取。
 const plugins = createManagementCache<PluginSummary[]>(api.listPlugins, {
   key: "agmux.plugins-cache-v2",
   restore: restoreNamedList<PluginSummary>,
-  maxAgeMs: PLUGIN_SNAPSHOT_MAX_AGE_MS,
 });
 const codexApps = createManagementCache(api.listCodexApps, {
   key: "agmux.codex-apps-cache-v1",
   restore: restoreNamedList<CodexAppSummary>,
-  maxAgeMs: PLUGIN_SNAPSHOT_MAX_AGE_MS,
 });
 const pluginCatalog = createManagementCache(api.listPluginCatalog, {
   key: "agmux.plugin-catalog-cache-v1",
   restore: restoreNamedList<MarketplacePlugin>,
-  maxAgeMs: PLUGIN_SNAPSHOT_MAX_AGE_MS,
   snapshot: (items) => items.filter((item) => !item.installed).slice(0, 40),
 });
 const skills = createManagementCache<SkillSummary[]>(api.listSkills, {
@@ -218,7 +209,6 @@ function restoreClaudeInstalledPlugins(raw: unknown): ClaudePluginEntry[] | null
 const claudePlugins = createManagementCache<ClaudePluginEntry[]>(async () => (await api.claudeListPlugins(false)).installed, {
   key: "agmux.claude-plugin-catalog-cache-v1",
   restore: restoreClaudeInstalledPlugins,
-  maxAgeMs: PLUGIN_SNAPSHOT_MAX_AGE_MS,
 });
 const claudePluginCatalog = createManagementCache<ClaudeAvailablePlugin[]>(async () => {
   const previous = claudePlugins.get();
@@ -228,7 +218,6 @@ const claudePluginCatalog = createManagementCache<ClaudeAvailablePlugin[]>(async
 }, {
   key: "agmux.claude-plugin-available-cache-v1",
   restore: restoreNamedList<ClaudeAvailablePlugin>,
-  maxAgeMs: PLUGIN_SNAPSHOT_MAX_AGE_MS,
   snapshot: (items) => items.slice(0, 40),
 });
 const claudePluginMarketplaces = createManagementCache<ClaudeMarketplace[]>(api.claudeListPluginMarketplaces, {

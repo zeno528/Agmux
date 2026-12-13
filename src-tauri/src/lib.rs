@@ -11,6 +11,8 @@ pub mod models;
 mod network;
 pub mod paths;
 pub mod services;
+#[cfg(test)]
+mod test_rng;
 mod tray;
 
 use std::sync::atomic::AtomicBool;
@@ -85,6 +87,26 @@ pub fn run() {
     let oauth_state = auth::CodexOAuthState(Arc::new(auth::codex_oauth::CodexOAuthManager::new(
         database,
     )));
+
+    // 复用 setup 原本的设置读取。显式主题在创建窗口和 WebView2 控制器时就定色，
+    // 跟随系统的实际颜色及后续切换由前端 matchMedia 经 set_window_theme 同步。
+    let startup_settings = context.settings();
+    let mut tauri_context = tauri::generate_context!();
+    if let Ok(settings) = &startup_settings {
+        if let Some(window) = tauri_context
+            .config_mut()
+            .app
+            .windows
+            .iter_mut()
+            .find(|w| w.label == "main")
+        {
+            window.background_color = match settings.theme.as_str() {
+                "dark" => Some(main_window::background_color(true)),
+                "light" => Some(main_window::background_color(false)),
+                _ => None,
+            };
+        }
+    }
 
     tauri::Builder::default()
         // WebView 文档加载完成点：webview 导航结束的里程碑，折算到进程起点。
@@ -334,7 +356,7 @@ pub fn run() {
                 }))?;
 
             // 设置加载失败若静默回退默认值，用户配置「消失」且无迹可寻，必须留痕
-            let settings = match app.state::<AppContext>().settings() {
+            let settings = match startup_settings {
                 Ok(settings) => settings,
                 Err(error) => {
                     log::warn!(
@@ -401,6 +423,8 @@ pub fn run() {
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let app = window.app_handle();
+                // 关闭这一刻窗口还在，尺寸得在这里落：等进程退出时窗口已销毁，读不到尺寸了
+                main_window::save_window_size(app);
                 if app.state::<AppContext>().settings().is_ok_and(|settings| settings.minimize_to_tray) {
                     api.prevent_close();
                     match window.hide() {
@@ -412,7 +436,7 @@ pub fn run() {
                 }
             }
         })
-        .build(tauri::generate_context!())
+        .build(tauri_context)
         .expect("error while building Agmux")
         .run(|app, event| match event {
             RunEvent::ExitRequested { code: None, api, .. }
@@ -428,6 +452,9 @@ pub fn run() {
                 if should_restore_main_window_on_reopen(has_visible_windows) =>
             {
                 main_window::open(app, Destination::Main);
+            }
+            RunEvent::Exit => {
+                main_window::save_window_size(app);
             }
             _ => {}
         });

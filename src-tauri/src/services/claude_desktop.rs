@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 
 use super::claude_desktop_gateway::{self, GatewayConfig, GatewayHandle, GatewayRoute};
 use super::sync;
-use super::AppContext;
+use super::{AppContext, RestartIdentity};
 use crate::codex::process as codex_process;
 use crate::database::StoredClaudeDesktopProfile;
 use crate::error::{app_err, AppResult, ProfileApplyError};
@@ -396,7 +396,8 @@ fn read_json_object(path: &Path, label: &str) -> AppResult<serde_json::Map<Strin
 }
 
 /// 合并写 deploymentMode：保留 mcpServers 等用户键；值未变不重写。
-fn merge_deployment_mode(path: &Path, mode: &str) -> AppResult<()> {
+/// 这是用户自己的 Claude Desktop 配置，覆盖前和其他 live 文件一样先留备份。
+fn merge_deployment_mode(path: &Path, mode: &str, backup_dir: &Path) -> AppResult<()> {
     let mut document = read_json_object(path, CONFIG_FILE_NAME)?;
     if document.get("deploymentMode").and_then(Value::as_str) == Some(mode) {
         return Ok(());
@@ -404,6 +405,7 @@ fn merge_deployment_mode(path: &Path, mode: &str) -> AppResult<()> {
     document.insert("deploymentMode".into(), json!(mode));
     let bytes = serde_json::to_vec_pretty(&Value::Object(document))
         .map_err(|error| app_err!("{CONFIG_FILE_NAME} 序列化失败: {error}"))?;
+    backup_file(path, backup_dir, "claude-desktop-config")?;
     atomic_write(path, &bytes)
 }
 
@@ -484,10 +486,7 @@ fn detail(profile: StoredClaudeDesktopProfile) -> ClaudeDesktopProfileDetail {
 
 impl AppContext {
     fn replace_desktop_gateway(&self, gateway: Option<GatewayHandle>) -> AppResult<()> {
-        let mut current = self
-            .desktop_gateway
-            .lock()
-            .map_err(|_| app_err!("路由网关状态锁已损坏"))?;
+        let mut current = self.desktop_gateway_guard()?;
         if let Some(previous) = std::mem::replace(&mut *current, gateway) {
             previous.stop();
         }
@@ -516,19 +515,14 @@ impl AppContext {
         status.members = routing.members;
         status.selected_members = routing.selected_members;
         status.gateway_running = self
-            .desktop_gateway
-            .lock()
-            .map_err(|_| app_err!("路由网关状态锁已损坏"))?
+            .desktop_gateway_guard()?
             .as_ref()
             .is_some_and(|gateway| gateway.is_running());
         Ok(status)
     }
 
     pub fn claude_desktop_diagnostics(&self) -> AppResult<ClaudeDesktopDiagnostics> {
-        let guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let guard = self.operation_guard()?;
         let routing = self.database.claude_desktop_routing()?;
         let active = self
             .database
@@ -586,10 +580,7 @@ impl AppContext {
         } else {
             false
         };
-        let handle = self
-            .desktop_gateway
-            .lock()
-            .map_err(|_| app_err!("路由状态锁已损坏"))?;
+        let handle = self.desktop_gateway_guard()?;
         let gateway_running = handle.as_ref().is_some_and(|gateway| gateway.is_running());
         let mut data = ClaudeDesktopDiagnostics {
             mode: routing.mode,
@@ -666,14 +657,10 @@ impl AppContext {
 
     pub fn claude_desktop_get(&self, id: &str) -> AppResult<ClaudeDesktopProfileDetail> {
         if self.database.active_claude_desktop_profile()?.as_deref() == Some(id) {
-            let _ = sync::registry().harvest(
-                self,
-                &sync::SyncTrigger::BeforeProfileRead {
-                    client: sync::ClientId::ClaudeDesktop,
-                    target_id: id.to_string(),
-                },
-                sync::SyncMaterial::default(),
-            );
+            let _ = self.harvest(&sync::SyncTrigger::BeforeProfileRead {
+                client: sync::ClientId::ClaudeDesktop,
+                target_id: id.to_string(),
+            });
         }
         Ok(detail(self.database.claude_desktop_profile(id)?))
     }
@@ -684,10 +671,7 @@ impl AppContext {
         id: Option<&str>,
         mut input: ClaudeDesktopProfileInput,
     ) -> AppResult<ClaudeDesktopProfileDetail> {
-        let _guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _guard = self.operation_guard()?;
         input.name = super::validated_name(&input.name)?;
         input.base_url = clean(input.base_url);
         input.api_key = clean(input.api_key);
@@ -741,14 +725,10 @@ impl AppContext {
 
     pub fn claude_desktop_duplicate(&self, id: &str) -> AppResult<ClaudeDesktopProfileDetail> {
         if self.database.active_claude_desktop_profile()?.as_deref() == Some(id) {
-            let _ = sync::registry().harvest(
-                self,
-                &sync::SyncTrigger::BeforeProfileClone {
-                    client: sync::ClientId::ClaudeDesktop,
-                    target_id: id.to_string(),
-                },
-                sync::SyncMaterial::default(),
-            );
+            let _ = self.harvest(&sync::SyncTrigger::BeforeProfileClone {
+                client: sync::ClientId::ClaudeDesktop,
+                target_id: id.to_string(),
+            });
         }
         let stored = self.database.claude_desktop_profile(id)?;
         validate_desktop_api_key(stored.api_key.as_deref())?;
@@ -786,10 +766,7 @@ impl AppContext {
     }
 
     pub fn claude_desktop_delete(&self, id: &str) -> AppResult<()> {
-        let _guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _guard = self.operation_guard()?;
         let routing = self.database.claude_desktop_routing()?;
         if self.database.active_claude_desktop_profile()?.is_some()
             && routing.mode == ClaudeDesktopMode::Aggregate
@@ -885,18 +862,13 @@ impl AppContext {
     }
 
     pub fn restore_desktop_gateway(&self) -> AppResult<()> {
-        let _guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _guard = self.operation_guard()?;
         let routing = self.database.claude_desktop_routing()?;
         if routing.mode == ClaudeDesktopMode::Direct
             || routing.port == 0
             || routing.token.is_empty()
             || self
-                .desktop_gateway
-                .lock()
-                .map_err(|_| app_err!("路由状态锁已损坏"))?
+                .desktop_gateway_guard()?
                 .as_ref()
                 .is_some_and(|gateway| gateway.is_running())
         {
@@ -937,10 +909,7 @@ impl AppContext {
         if port < 1024 {
             return Err(app_err!("网关端口应在 1024–65535 之间"));
         }
-        let _guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _guard = self.operation_guard()?;
         let mut routing = self.database.claude_desktop_routing()?;
         if port == routing.port {
             return Ok(false);
@@ -992,10 +961,7 @@ impl AppContext {
 
     /// 聚合开关只记住选择；不改 live、当前网关或激活供应商。
     pub fn claude_desktop_set_members(&self, members: Vec<String>) -> AppResult<()> {
-        let _guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _guard = self.operation_guard()?;
         let mut selected = Vec::new();
         for id in members {
             self.database.claude_desktop_profile(&id)?;
@@ -1023,10 +989,7 @@ impl AppContext {
         mode: Option<ClaudeDesktopMode>,
         members: Option<Vec<String>>,
     ) -> Result<(), ProfileApplyError> {
-        let _guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _guard = self.operation_guard()?;
         let paths = self.desktop3p();
         let stored = self.database.claude_desktop_profile(id)?;
         let mut routing = self.database.claude_desktop_routing()?;
@@ -1070,9 +1033,7 @@ impl AppContext {
                 routes: config.clone(),
             };
             let reuse = self
-                .desktop_gateway
-                .lock()
-                .map_err(|_| app_err!("路由网关状态锁已损坏"))?
+                .desktop_gateway_guard()?
                 .as_ref()
                 .is_some_and(|current| current.port == routing.port && current.is_running());
             if reuse {
@@ -1120,14 +1081,10 @@ impl AppContext {
             return Err(ProfileApplyError::overwrite_required());
         }
         if !damaged {
-            sync::registry().harvest(
-                self,
-                &sync::SyncTrigger::BeforeLiveOverwrite {
-                    client: sync::ClientId::ClaudeDesktop,
-                    target_id: id.to_string(),
-                },
-                sync::SyncMaterial::default(),
-            )?;
+            self.harvest(&sync::SyncTrigger::BeforeLiveOverwrite {
+                client: sync::ClientId::ClaudeDesktop,
+                target_id: id.to_string(),
+            })?;
         }
         let our_uuids: HashSet<String> = self
             .database
@@ -1135,8 +1092,8 @@ impl AppContext {
             .into_iter()
             .collect();
         let result = crate::fsutil::with_file_rollback(&rollback_paths, || {
-            merge_deployment_mode(&paths.config, "3p")?;
-            merge_deployment_mode(&paths.p3_config, "3p")?;
+            merge_deployment_mode(&paths.config, "3p", &self.paths.config_backup)?;
+            merge_deployment_mode(&paths.p3_config, "3p", &self.paths.config_backup)?;
             if let Some(previous) = &previous_path {
                 backup_file(
                     previous,
@@ -1172,9 +1129,7 @@ impl AppContext {
         });
         result?;
         if let Some((config, client)) = gateway_update {
-            self.desktop_gateway
-                .lock()
-                .map_err(|_| app_err!("路由网关状态锁已损坏"))?
+            self.desktop_gateway_guard()?
                 .as_ref()
                 .expect("apply holds the operation lock")
                 .replace_config(config, client);
@@ -1190,10 +1145,7 @@ impl AppContext {
     /// 恢复官方模式：deploymentMode 写回 1p、撤下 Agmux 的 profile 与 meta 条目
     /// （外来条目保留）。无激活且 meta 无我们的条目时幂等成功。
     pub fn claude_desktop_restore_official(&self) -> AppResult<()> {
-        let _guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _guard = self.operation_guard()?;
         let paths = self.desktop3p();
         let meta_path = paths.meta();
         let meta = read_meta(&meta_path)?.unwrap_or_default();
@@ -1232,8 +1184,8 @@ impl AppContext {
         let routing = self.database.claude_desktop_routing()?;
         let mut next_meta = meta;
         crate::fsutil::with_file_rollback(&rollback_paths, || {
-            merge_deployment_mode(&paths.config, "1p")?;
-            merge_deployment_mode(&paths.p3_config, "1p")?;
+            merge_deployment_mode(&paths.config, "1p", &self.paths.config_backup)?;
+            merge_deployment_mode(&paths.p3_config, "1p", &self.paths.config_backup)?;
             for file in &owned_files {
                 backup_file(file, &self.paths.config_backup, "claude-desktop-profile")?;
                 let _ = std::fs::remove_file(file);
@@ -1502,16 +1454,7 @@ pub(crate) fn claude_desktop_is_running() -> bool {
 fn claude_desktop_install() -> Option<(PathBuf, &'static str)> {
     #[cfg(target_os = "macos")]
     {
-        let names = ["Claude.app"];
-        let roots = [
-            PathBuf::from("/Applications"),
-            crate::paths::home_dir().join("Applications"),
-        ];
-        roots
-            .iter()
-            .flat_map(|root| names.iter().map(move |name| root.join(name)))
-            .find(|path| path.is_dir())
-            .map(|path| (path, "auto"))
+        codex_process::macos_app_candidate(&["Claude.app"]).map(|path| (path, "auto"))
     }
     #[cfg(windows)]
     {
@@ -1632,10 +1575,10 @@ fn launch_claude_desktop() -> AppResult<()> {
             .map(|(path, _)| path)
             .ok_or_else(|| app_err!("未找到可启动的 Claude Desktop 应用"))?;
         // 先常规 open -a；强杀后 LaunchServices 状态未同步时改 open -n 兜底（对齐 Codex）
-        if codex_process::macos_open_app(&app, false).is_ok() {
+        if codex_process::macos_open_app(&app, false, "Claude Desktop").is_ok() {
             return Ok(());
         }
-        codex_process::macos_open_app(&app, true)
+        codex_process::macos_open_app(&app, true, "Claude Desktop")
     }
     #[cfg(windows)]
     {
@@ -1665,109 +1608,35 @@ fn launch_claude_desktop() -> AppResult<()> {
 impl AppContext {
     /// 完全退出并重启 Claude Desktop（配置无热重载，这是生效的唯一途径）。
     pub fn restart_claude_desktop(&self) -> AppResult<()> {
-        let _guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
-        sync::registry().harvest(
-            self,
-            &sync::SyncTrigger::BeforeProcessStart {
-                client: sync::ClientId::ClaudeDesktop,
-            },
-            sync::SyncMaterial::default(),
-        )?;
+        let _guard = self.operation_guard()?;
+        self.harvest(&sync::SyncTrigger::BeforeProcessStart {
+            client: sync::ClientId::ClaudeDesktop,
+        })?;
         let process_ids = codex_process::collect_process_ids(is_claude_desktop_process);
-        let action = if process_ids.is_empty() {
-            "start"
-        } else {
-            "restart"
-        };
-        let mut force_killed = false;
-        if !process_ids.is_empty() {
-            // PID 复用防御：击杀前/退出判定都重新取进程表复核身份（对齐 Codex 纪律）
-            let refresh_claude_processes = |ids: &[u32]| -> Vec<u32> {
-                let system = codex_process::process_system();
-                ids.iter()
-                    .copied()
-                    .filter(|id| {
-                        system
-                            .process(sysinfo::Pid::from_u32(*id))
-                            .is_some_and(is_claude_desktop_process)
-                    })
-                    .collect()
-            };
-            let outcome = codex_process::shutdown_process_ids_with(
-                &process_ids,
-                codex_process::GRACEFUL_EXIT_TIMEOUT_MS,
-                5_000,
-                codex_process::request_graceful_quit,
-                |ids: &[u32]| {
-                    let system = codex_process::process_system();
-                    for id in ids {
-                        if let Some(process) = system.process(sysinfo::Pid::from_u32(*id)) {
-                            if is_claude_desktop_process(process) {
-                                let _ = process.kill();
-                            }
-                        }
-                    }
-                },
-                refresh_claude_processes,
-                std::thread::sleep,
-            );
-            if outcome == codex_process::ShutdownOutcome::Timeout {
-                let message = "Claude Desktop 未在超时时间内退出，已取消重新启动";
-                self.database.record_event(
-                    None,
-                    "restart_claude_desktop",
-                    "timeout",
-                    Some(message),
-                    &now_ms().to_string(),
-                )?;
-                tauri_plugin_log::log::warn!(
-                    "[settings.restart-claude-desktop] outcome=failure failure_kind=timeout msg=\"{message}\""
-                );
-                return Err(app_err!("{message}"));
-            }
-            force_killed = outcome == codex_process::ShutdownOutcome::Forced;
-        }
-        let result = (|| {
-            launch_claude_desktop()?;
-            if codex_process::wait_for_running_with(
-                10_000,
-                100,
-                claude_desktop_is_running,
-                std::thread::sleep,
-            ) {
-                Ok(())
-            } else {
-                Err(app_err!(
-                    "Claude Desktop 启动超时，请检查应用是否可以正常打开"
-                ))
-            }
-        })();
-        let status = if result.is_ok() { "success" } else { "failed" };
-        let message = result
-            .as_ref()
-            .err()
-            .map(|error| error.0.clone())
-            .or_else(|| force_killed.then(|| "claude desktop exited via force kill".to_string()));
-        self.database.record_event(
-            None,
-            "restart_claude_desktop",
-            status,
-            message.as_deref(),
-            &now_ms().to_string(),
-        )?;
-        match &result {
-            Ok(()) => tauri_plugin_log::log::info!(
-                "[settings.restart-claude-desktop] action={action} outcome=success msg=\"Claude Desktop 进程已拉起\""
-            ),
-            Err(error) => tauri_plugin_log::log::warn!(
-                "[settings.restart-claude-desktop] action={action} outcome=failure failure_kind=internal error={error:?} msg=\"{}\"",
-                if action == "start" { "Claude Desktop 启动失败" } else { "Claude Desktop 重启失败" }
-            ),
-        }
-        result
+        self.restart_ladder(
+            RestartIdentity {
+                event: "restart_claude_desktop",
+                tag: "restart-claude-desktop",
+                name: "Claude Desktop",
+            },
+            &process_ids,
+            || codex_process::shutdown_process_ids(&process_ids, is_claude_desktop_process),
+            || {
+                launch_claude_desktop()?;
+                if codex_process::wait_for_running_with(
+                    10_000,
+                    100,
+                    claude_desktop_is_running,
+                    std::thread::sleep,
+                ) {
+                    Ok(())
+                } else {
+                    Err(app_err!(
+                        "Claude Desktop 启动超时，请检查应用是否可以正常打开"
+                    ))
+                }
+            },
+        )
     }
 }
 
@@ -3211,13 +3080,31 @@ mod tests {
                 .unwrap(),
         )
         .unwrap();
-        merge_deployment_mode(&path, "3p").unwrap();
+        let backups = dir.path().join("backups");
+        merge_deployment_mode(&path, "3p", &backups).unwrap();
         let merged: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(merged["deploymentMode"], "3p");
         assert_eq!(merged["mcpServers"]["fetch"]["command"], "uvx");
         let before = std::fs::read_to_string(&path).unwrap();
-        merge_deployment_mode(&path, "3p").unwrap();
+        merge_deployment_mode(&path, "3p", &backups).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+        // 覆盖前留了原文件；值未变的那次不重写，也就不再多留
+        let mut kept: Vec<_> = std::fs::read_dir(&backups)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .collect();
+        kept.sort();
+        assert_eq!(kept.len(), 1);
+        assert!(kept[0]
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("claude-desktop-config-"));
+        let original: Value =
+            serde_json::from_str(&std::fs::read_to_string(&kept[0]).unwrap()).unwrap();
+        assert_eq!(original["mcpServers"]["fetch"]["command"], "uvx");
+        assert!(original.get("deploymentMode").is_none());
     }
 
     #[test]

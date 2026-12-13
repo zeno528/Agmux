@@ -84,7 +84,6 @@ export default function CodexProfileCard({
     <SortableCard id={profile.id} active={active} onClick={onEdit} title={t("card.clickToEdit")} handleTitle={t("card.dragToReorder")}>
       <ProfileCardContent
         profile={profile}
-        hideModel
         balanceInfos={balanceInfos}
         balanceError={balanceError}
         balanceRefreshing={balanceRefreshing}

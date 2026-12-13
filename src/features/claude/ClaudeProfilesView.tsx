@@ -18,6 +18,8 @@ import { useProfileBalance } from "../profiles/useProfileBalance";
 import ProfileNameDialog from "../profiles/ProfileNameDialog";
 import { claudeBalanceQueryKinds } from "../../presets";
 import ClaudeProfileEdit from "./ClaudeProfileEdit";
+import ClaudeCodeLogo from "./ClaudeCodeLogo";
+import { randomScene, type ClawdScene } from "./clawdMotion";
 import type { ClaudeProfileDetail, ClaudeProfileSummary, ProfileBalanceInfo, SyncFailure } from "../../types";
 import ProfileModelSelector from "../profiles/ProfileModelSelector";
 import { claudeEffortLevels } from "../../components/ReasoningEffortSlider";
@@ -30,8 +32,6 @@ function cardProfile(profile: ClaudeProfileSummary) {
     icon: profile.icon,
     kind: "third_party" as const,
     provider: profile.kind ?? null,
-    model: profile.model,
-    reasoning_effort: profile.reasoning_effort,
     plan_type: null,
     admin_url: profile.admin_url,
     show_balance: profile.show_balance,
@@ -75,7 +75,7 @@ function ClaudeProfileCard({ profile, active, busy, testing, activationEpoch, co
   });
   return (
     <SortableCard id={profile.id} active={active} onClick={onEdit} title={t("card.clickToEdit")} handleTitle={t("card.dragToReorder")}>
-      <ProfileCardContent profile={cardProfile(profile)} hideModel balanceInfos={balance.balanceInfos} balanceError={balance.balanceError} balanceRefreshing={balance.balanceRefreshing} onRefreshBalance={balance.refreshBalance} onOpenAdmin={() => void api.openUrl(profile.admin_url!).catch((error) => feedback.error(String(error)))} />
+      <ProfileCardContent profile={cardProfile(profile)} balanceInfos={balance.balanceInfos} balanceError={balance.balanceError} balanceRefreshing={balance.balanceRefreshing} onRefreshBalance={balance.refreshBalance} onOpenAdmin={() => void api.openUrl(profile.admin_url!).catch((error) => feedback.error(String(error)))} />
       <ProfileCardActions modelControl={
         <ProfileModelSelector model={explicitModel || (preference?.saved ? preference.model : "")} effort={profile.reasoning_effort} levels={claudeEffortLevels} disabled={busy}
           formatModelLabel={(value) => setOneMillionModelSuffix(value, false)}
@@ -109,7 +109,7 @@ function ClaudeProfileCard({ profile, active, busy, testing, activationEpoch, co
 }
 
 // 页面数据只在进页时加载（AppShell 按 view==="claude" 挂载本组件），不入启动关键路径。
-export default function ClaudeProfilesView({ activeId, onChanged, activationEpoch, coldStart, balanceCache, popEpoch, syncFailure }: { activeId: string | null; onChanged: () => void; activationEpoch: number; coldStart: boolean; balanceCache: Record<string, ProfileBalanceInfo>; popEpoch: number; syncFailure: SyncFailure | undefined }) {
+export default function ClaudeProfilesView({ activeId, onChanged, activationEpoch, coldStart, foregroundLaunch, balanceCache, popEpoch, syncFailure }: { activeId: string | null; onChanged: () => void; activationEpoch: number; coldStart: boolean; foregroundLaunch: boolean; balanceCache: Record<string, ProfileBalanceInfo>; popEpoch: number; syncFailure: SyncFailure | undefined }) {
   const feedback = useFeedback();
   const { t } = useTranslation("claude");
   // 卡片外壳/操作行的悬停文案直接用 profiles 资源（与 Codex 同词），不另造 key
@@ -125,6 +125,10 @@ export default function ClaudeProfilesView({ activeId, onChanged, activationEpoc
   const [editDetail, setEditDetail] = useState<ClaudeProfileDetail | null>(null);
   const [creatingProfile, setCreatingProfile] = useState(false);
   const [testingId, setTestingId] = useState<string | null>(null);
+  // 冷启动前台进页才播一次：Activity 保活下初始值只在进程内首次挂载生效，
+  // 再次进页不重播；后台（静默）启动后从托盘进页同样不播。
+  const [logoScene, setLogoScene] = useState<{ name: ClawdScene; loop: boolean } | null>(() =>
+    foregroundLaunch ? { name: randomScene(localStorage.getItem("agmux.clawd-last-entry")), loop: false } : null);
 
   const refresh = async () => {
     try {
@@ -288,10 +292,10 @@ export default function ClaudeProfilesView({ activeId, onChanged, activationEpoc
     <section className="apple-scroll-page mx-auto w-full max-w-none">
       <header className="apple-page-bar flex-wrap justify-between gap-4">
         <div className="provider-page-brand">
-          <img src="/claude-code.svg" alt="" className="provider-page-brand__logo" draggable="false" />
+          <ClaudeCodeLogo scene={logoScene?.name ?? null} loop={logoScene?.loop ?? false} onSceneEnd={() => setLogoScene(null)} />
           <span>Claude Code</span>
           <SyncFailureIndicator failure={syncFailure} />
-          <CliUpgradePill client="claude" />
+          <CliUpgradePill client="claude" onUpgradingChange={(upgrading) => setLogoScene(upgrading ? { name: "crabwalk", loop: true } : null)} />
         </div>
         <div className="flex items-center gap-2">
           <button type="button" className="apple-action-button apple-action-button--plain disabled:!opacity-100" disabled={busy} onClick={openCreate}>

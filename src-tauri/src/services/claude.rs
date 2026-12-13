@@ -638,10 +638,7 @@ impl AppContext {
         actions: &[crate::models::McpDiffEntryAction],
         adopt: bool,
     ) -> AppResult<usize> {
-        let _guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _guard = self.operation_guard()?;
         if actions.is_empty() {
             return Ok(0);
         }
@@ -724,10 +721,7 @@ impl AppContext {
     }
 
     pub fn claude_list_mcp_servers(&self) -> AppResult<Vec<McpServerSpec>> {
-        let _guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _guard = self.operation_guard()?;
         let document = self.read_claude_mcp_document()?;
         let servers = document.get("mcpServers").and_then(Value::as_object);
         let records = self.database.mcp_server_records()?;
@@ -754,10 +748,7 @@ impl AppContext {
     }
 
     pub fn claude_get_mcp_server_json(&self, name: &str) -> AppResult<Option<String>> {
-        let _guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _guard = self.operation_guard()?;
         if let Some(record) = self.database.mcp_server_record(name)? {
             if record.claude_installed && !record.claude_enabled {
                 let entry = claude_mcp_entry(&record, None)?;
@@ -785,10 +776,7 @@ impl AppContext {
         name: &str,
         json: &str,
     ) -> AppResult<()> {
-        let _guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _guard = self.operation_guard()?;
         let name = name.trim();
         if name.is_empty()
             || name.len() > 64
@@ -881,10 +869,7 @@ impl AppContext {
     }
 
     pub fn claude_list(&self) -> AppResult<Vec<ClaudeProfileSummary>> {
-        let guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let guard = self.operation_guard()?;
         self.record_sync_result(sync::ClientId::Claude, &self.sync_active_claude_settings());
         let profiles = self.database.claude_profiles()?;
         drop(guard);
@@ -896,10 +881,7 @@ impl AppContext {
     }
 
     pub fn claude_save_common_settings(&self, text: Option<&str>) -> AppResult<()> {
-        let _guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _guard = self.operation_guard()?;
         if let Some(text) = text {
             parse_settings_document(text)?;
         }
@@ -1033,21 +1015,14 @@ impl AppContext {
     }
 
     pub fn claude_get(&self, id: &str) -> AppResult<ClaudeProfileDetail> {
-        let _guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _guard = self.operation_guard()?;
         // 打开激活供应商的编辑页：先把外部改动同步回数据库快照；
         // 非激活配置不参与 live→库同步（结局注定 TargetMismatch），不发起也不留日志
         if self.database.active_claude_profile()?.as_deref() == Some(id) {
-            let _ = sync::registry().harvest(
-                self,
-                &sync::SyncTrigger::BeforeProfileRead {
-                    client: sync::ClientId::Claude,
-                    target_id: id.to_string(),
-                },
-                sync::SyncMaterial::default(),
-            );
+            let _ = self.harvest(&sync::SyncTrigger::BeforeProfileRead {
+                client: sync::ClientId::Claude,
+                target_id: id.to_string(),
+            });
         }
         Ok(detail(self.database.claude_profile(id)?))
     }
@@ -1065,13 +1040,9 @@ impl AppContext {
             },
         )?;
         // 捕获后把外部改动收敛回激活快照（对齐 Codex capture 语义）
-        sync::registry().harvest(
-            self,
-            &sync::SyncTrigger::AfterCapture {
-                client: sync::ClientId::Claude,
-            },
-            sync::SyncMaterial::default(),
-        )?;
+        self.harvest(&sync::SyncTrigger::AfterCapture {
+            client: sync::ClientId::Claude,
+        })?;
         Ok(detail)
     }
 
@@ -1082,10 +1053,7 @@ impl AppContext {
         id: Option<&str>,
         mut input: ClaudeProfileInput,
     ) -> AppResult<ClaudeProfileDetail> {
-        let _guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _guard = self.operation_guard()?;
         if input.kind.as_deref() == Some("claude-account") {
             let mut document =
                 parse_settings_document(input.raw_settings.as_deref().unwrap_or("{}"))?;
@@ -1184,21 +1152,14 @@ impl AppContext {
 
     /// 完整复制配置（列值、图标、附加 env），新名称加 `copy` 后缀、同名追加序号，插到源卡片后面（对齐 Codex codex_duplicate_profile）。
     pub fn claude_duplicate(&self, id: &str) -> AppResult<ClaudeProfileDetail> {
-        let _guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _guard = self.operation_guard()?;
         // 使用中的供应商：先把 live 的外部改动同步回快照，副本取到最新状态（对齐 Codex duplicate）；
         // 非激活配置不参与 live→库同步，不发起也不留日志
         if self.database.active_claude_profile()?.as_deref() == Some(id) {
-            let _ = sync::registry().harvest(
-                self,
-                &sync::SyncTrigger::BeforeProfileClone {
-                    client: sync::ClientId::Claude,
-                    target_id: id.to_string(),
-                },
-                sync::SyncMaterial::default(),
-            );
+            let _ = self.harvest(&sync::SyncTrigger::BeforeProfileClone {
+                client: sync::ClientId::Claude,
+                target_id: id.to_string(),
+            });
         }
         let stored = self.database.claude_profile(id)?;
         let profiles = self.database.claude_profiles()?;
@@ -1237,10 +1198,7 @@ impl AppContext {
     }
 
     pub fn claude_delete(&self, id: &str) -> AppResult<()> {
-        let _guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _guard = self.operation_guard()?;
         // 产品规则：使用中的配置不可删除（前端对激活卡片禁用删除按钮，与 Codex 同规则）。
         // 后端对齐拒绝：删除绝不能变成一次没有确认的 live 改写，托盘竞态只会得到明确报错。
         if self.database.active_claude_profile()?.as_deref() == Some(id) {
@@ -1265,10 +1223,7 @@ impl AppContext {
         id: &str,
         overwrite: bool,
     ) -> Result<(), ProfileApplyError> {
-        let _guard = self
-            .operation
-            .lock()
-            .map_err(|_| app_err!("操作锁已损坏"))?;
+        let _guard = self.operation_guard()?;
         let damaged = match std::fs::read_to_string(self.claude_settings_path()) {
             Ok(raw) => !raw.trim().is_empty() && parse_settings_document(&raw).is_err(),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
@@ -1286,14 +1241,10 @@ impl AppContext {
             });
         // 覆盖 live 前先把旧激活快照同步到现场，外部改动不随切换丢失（对齐 Codex autosync；自切跳过）
         if !damaged {
-            sync::registry().harvest(
-                self,
-                &sync::SyncTrigger::BeforeLiveOverwrite {
-                    client: sync::ClientId::Claude,
-                    target_id: id.to_string(),
-                },
-                sync::SyncMaterial::default(),
-            )?;
+            self.harvest(&sync::SyncTrigger::BeforeLiveOverwrite {
+                client: sync::ClientId::Claude,
+                target_id: id.to_string(),
+            })?;
         }
         let stored = self.database.claude_profile(id)?;
         // 上一家激活配置的附加键一并撤下：托管键之外也不残留
