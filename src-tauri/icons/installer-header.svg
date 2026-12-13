@@ -1,101 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="300" height="114" viewBox="0 0 150 57">
   <rect width="150" height="57" fill="#FCFBF7"/>
-  <svg x="12" y="11" width="35" height="35" viewBox="180 48 1030 1030">
+  <svg x="12" y="11" width="35" height="35" viewBox="-3 -3 106 106">
     <title>Agmux</title>
     <defs>
-      <rect id="tile" x="207" y="75" width="976" height="976" rx="262"/>
-      <linearGradient id="tile-base" gradientUnits="userSpaceOnUse" x1="1038" y1="126" x2="375" y2="998">
-        <stop stop-color="#090819"/>
-        <stop offset=".57" stop-color="#270519"/>
-        <stop offset="1" stop-color="#510616"/>
+      <linearGradient id="base" x2="0" y2="1">
+        <stop stop-color="#FFFFFF"/>
+        <stop offset="1" stop-color="#F3F4F7"/>
       </linearGradient>
-      <radialGradient id="tile-upper" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1"
-          gradientTransform="translate(289 144) rotate(-35) scale(645 410)">
-        <stop stop-color="#FF3B31"/>
-        <stop offset=".36" stop-color="#F00825"/>
-        <stop offset=".64" stop-color="#BB012C" stop-opacity=".71"/>
-        <stop offset="1" stop-color="#960025" stop-opacity="0"/>
-      </radialGradient>
-      <radialGradient id="tile-lower" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1"
-          gradientTransform="translate(1095 1007) rotate(-34) scale(722 454)">
-        <stop stop-color="#FF101E"/>
-        <stop offset=".38" stop-color="#F60021"/>
-        <stop offset=".64" stop-color="#BA0024" stop-opacity=".74"/>
-        <stop offset="1" stop-color="#9E001D" stop-opacity="0"/>
-      </radialGradient>
-      <path id="ghost" d="M543 309
-        C532 277 469 260 457 228 C438 180 492 143 552 133
-        C660 116 749 140 819 210 C872 264 899 317 930 336
-        C956 353 996 319 1052 333 C1129 352 1170 412 1174 487
-        C1180 594 1137 672 1052 719 C961 769 811 805 686 873
-        C608 916 542 974 503 1003 C456 1037 413 990 399 946
-        C380 886 403 826 426 786 C370 800 333 834 305 825
-        C267 813 264 765 284 711 C306 653 358 604 401 570
-        C353 553 302 579 267 585 C224 592 207 569 216 531
-        C232 451 318 388 410 351 C453 334 499 320 543 309 Z"/>
-      <linearGradient id="body" gradientUnits="userSpaceOnUse" x1="579" y1="173" x2="1096" y2="792">
-        <stop stop-color="#FFFCF8"/>
-        <stop offset=".47" stop-color="#FFF2EE"/>
-        <stop offset=".76" stop-color="#FCE4E8"/>
-        <stop offset="1" stop-color="#F7B8C7"/>
+      <linearGradient id="ink" x2=".35" y2="1">
+        <stop stop-color="#414753"/>
+        <stop offset="1" stop-color="#11141A"/>
       </linearGradient>
-      <radialGradient id="tail-top" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1"
-          gradientTransform="translate(512 307) rotate(-30) scale(158 95)">
-        <stop stop-color="#D895AA"/>
-        <stop offset=".43" stop-color="#EBB3C3" stop-opacity=".78"/>
-        <stop offset="1" stop-color="#F5C3D0" stop-opacity="0"/>
-      </radialGradient>
-      <radialGradient id="tail-middle" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1"
-          gradientTransform="translate(333 578) rotate(-25) scale(196 105)">
-        <stop stop-color="#E798AD"/>
-        <stop offset=".42" stop-color="#F0BDCA" stop-opacity=".84"/>
-        <stop offset="1" stop-color="#F0BDCA" stop-opacity="0"/>
-      </radialGradient>
-      <radialGradient id="tail-bottom" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1"
-          gradientTransform="translate(343 812) rotate(-38) scale(231 113)">
-        <stop stop-color="#F2A7B8"/>
-        <stop offset=".48" stop-color="#EDB5C6" stop-opacity=".88"/>
-        <stop offset="1" stop-color="#EDB5C6" stop-opacity="0"/>
-      </radialGradient>
-      <radialGradient id="light" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1"
-          gradientTransform="translate(859 462) rotate(20) scale(350 264)">
-        <stop stop-color="#FFFDFA"/>
-        <stop offset=".62" stop-color="#FFF9F5" stop-opacity=".6"/>
-        <stop offset="1" stop-color="#FFF9F5" stop-opacity="0"/>
-      </radialGradient>
-      <linearGradient id="fold" gradientUnits="userSpaceOnUse" x1="742" y1="600" x2="872" y2="920">
-        <stop stop-color="#F8C6D0" stop-opacity=".26"/>
-        <stop offset=".32" stop-color="#F2A4B8"/>
-        <stop offset=".66" stop-color="#E68DA8"/>
-        <stop offset="1" stop-color="#C3829D"/>
-      </linearGradient>
-      <linearGradient id="rim" gradientUnits="userSpaceOnUse" x1="445" y1="185" x2="1088" y2="861">
-        <stop stop-color="#F0D3D3"/>
-        <stop offset=".54" stop-color="#F8CED3"/>
-        <stop offset="1" stop-color="#D18EA4"/>
-      </linearGradient>
-      <clipPath id="silhouette"><use href="#ghost"/></clipPath>
     </defs>
-    <use href="#tile" fill="url(#tile-base)"/>
-    <use href="#tile" fill="url(#tile-upper)"/>
-    <use href="#tile" fill="url(#tile-lower)"/>
-    <g transform="translate(145.95 118.23) scale(.79)">
-      <use href="#ghost" fill="url(#body)"/>
-      <use href="#ghost" fill="url(#tail-top)"/>
-      <use href="#ghost" fill="url(#tail-middle)"/>
-      <use href="#ghost" fill="url(#tail-bottom)"/>
-      <use href="#ghost" fill="url(#light)"/>
-      <path d="M388 947 C446 873 557 736 696 681 C842 623 935 666 1025 651
-        C1100 638 1165 583 1183 501 L1213 1040 L371 1050 Z"
-        fill="url(#fold)" clip-path="url(#silhouette)"/>
-      <use href="#ghost" fill="none" stroke="url(#rim)" stroke-width="4"/>
-      <path fill="#62152D" stroke="#FFF4EE" stroke-width="5" d="M779 294
-        C801 288 822 305 829 332 L846 400 C853 430 841 451 819 458
-        C797 465 779 448 772 423 L754 347 C748 322 757 300 779 294 Z
-        M901 473 C913 459 927 463 941 474 C984 506 1046 513 1085 468
-        C1097 454 1112 456 1118 469 C1128 491 1101 523 1067 540
-        C1010 568 949 552 916 528 C895 512 886 489 901 473 Z"/>
-    </g>
+    <path fill="url(#base)" stroke="#000" stroke-opacity=".09" stroke-width=".45"
+      d="M50 .25C70 .25 80 .25 88 5.5Q94 9.5 97 17C99.75 24 99.75 35 99.75 50S99.75 76 97 83Q94 90.5 88 94.5C80 99.75 70 99.75 50 99.75S20 99.75 12 94.5Q6 90.5 3 83C.25 76 .25 65 .25 50S.25 24 3 17Q6 9.5 12 5.5C20 .25 30 .25 50 .25Z"/>
+    <path fill-rule="evenodd" fill="url(#ink)" d="M22.5 53.1Q13 40 12 19Q11.6 12.8 17.7 15.6Q32 20 43.4 30.6Q45 32.1 47.2 31.56L53 30.4Q55 30 56.4 28.35Q64 19 72.5 16Q78.2 13.4 77 20L74.4 36Q74 38 75.3 39.74L81.7 48.3Q83 50 85 50.45L90 51.6Q95.1 52.6 91.1 57.1Q82 68 63 75L46.2 85.92Q43 88 39.6 86.1Q15 72 8.8 53.3Q6.8 47.4 12.6 50.1L21.7 54Q24.5 55.6 22.5 53.1ZM23.3 59.2Q30 71 41.5 77.15Q43 78 44.7 77.23L62.4 69.18Q65 68 62.2 68.2C46 69.6 41 57.6 24 57Q22 57 23.3 59.2ZM55 43Q59 56 74 53Z"/>
   </svg>
   <text x="54" y="35" fill="#080808" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="600">Agmux</text>
 </svg>
