@@ -597,6 +597,7 @@ let webSettings: Settings = {
   silent_start: false,
   minimize_to_tray: false,
   tray_click_action: "show_window",
+  clawd_motion: true,
   auto_check_update: true,
   auto_backup_interval_hours: 0,
   database_backup_keep_count: 5,

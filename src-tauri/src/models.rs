@@ -363,6 +363,7 @@ pub struct Settings {
     pub startup_view: String,
     /// macOS 供应商终端的宿主终端；Windows 分支不读取此字段。
     pub macos_terminal: MacosTerminal,
+    pub clawd_motion: bool,
     pub auto_check_update: bool,
     pub auto_backup_interval_hours: u64,
     pub database_backup_keep_count: u32,
@@ -385,6 +386,7 @@ impl Default for Settings {
             tray_click_action: TrayClickAction::ShowWindow,
             startup_view: "codexProfiles".into(),
             macos_terminal: MacosTerminal::Terminal,
+            clawd_motion: true,
             auto_check_update: true,
             auto_backup_interval_hours: 0,
             database_backup_keep_count: 5,
@@ -398,6 +400,16 @@ impl Default for Settings {
 #[cfg(test)]
 mod settings_tests {
     use super::{ProxyMode, Settings, TrayClickAction};
+
+    #[test]
+    fn clawd_motion_defaults_on_and_preserves_opt_out() {
+        let mut settings: Settings = serde_json::from_str("{}").unwrap();
+        assert!(settings.clawd_motion);
+        settings.clawd_motion = false;
+        let saved = serde_json::to_string(&settings).unwrap();
+        let restored: Settings = serde_json::from_str(&saved).unwrap();
+        assert!(!restored.clawd_motion);
+    }
 
     #[test]
     fn proxy_settings_default_to_auto_and_round_trip_custom_address() {

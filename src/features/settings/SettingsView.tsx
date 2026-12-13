@@ -6,6 +6,7 @@ import {
   Database,
   MousePointerClick,
   RotateCw,
+  Sparkles,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -76,6 +77,23 @@ export default function SettingsView({ state, onPreviewTheme, onRefresh, onSaved
       <div className="flex flex-col gap-[var(--gap-section)]">
         <SettingsGeneral form={form} onPatch={(patch) => void saveGeneral(patch)} />
         <ProxySettings settings={state.settings} saving={saving} onSave={saveGeneral} />
+        <SettingsPanelSection id="extras" label={t("extras.title")}>
+          <div className="apple-group flex items-center gap-4 px-[var(--gap-card-inline)] py-4">
+            <span className="settings-icon-tile grid h-9 w-9 shrink-0 place-items-center rounded-xl">
+              <Sparkles className="h-[18px] w-[18px]" aria-hidden="true" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="setting-title">{t("extras.clawd")}</div>
+              <div className="setting-description mt-0.5">{t("extras.clawdDescription")}</div>
+            </div>
+            <AppSwitch
+              label={t("extras.clawd")}
+              checked={form.clawd_motion}
+              disabled={saving}
+              onCheckedChange={(value) => void saveGeneral({ clawd_motion: value })}
+            />
+          </div>
+        </SettingsPanelSection>
       </div>
     ) : null}
     {section === "codex" ? <>

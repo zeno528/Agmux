@@ -16,6 +16,11 @@ export default {
     zh: "简体中文",
     en: "English",
   },
+  extras: {
+    title: "Easter eggs",
+    clawd: "Claude Code icon animations",
+    clawdDescription: "Animate Clawd when you first open the Claude Code page or upgrade the CLI.",
+  },
   general: {
     appearanceGroupTitle: "Appearance & language",
     startupGroupTitle: "Startup behavior",

@@ -16,6 +16,11 @@ export default {
     zh: "简体中文",
     en: "English",
   },
+  extras: {
+    title: "彩蛋",
+    clawd: "Claude Code 图标动画",
+    clawdDescription: "首次打开 Claude Code 页面或升级 CLI 时，让 Clawd 动起来。",
+  },
   general: {
     appearanceGroupTitle: "外观与语言",
     startupGroupTitle: "启动行为",

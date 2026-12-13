@@ -352,6 +352,7 @@ export interface Settings {
   startup_view: AppView | "agentTools";
   /** macOS 供应商终端的宿主终端；Windows 分支不读取此字段。 */
   macos_terminal: "terminal" | "ghostty";
+  clawd_motion: boolean;
   auto_check_update: boolean;
   auto_backup_interval_hours: number;
   database_backup_keep_count: number;
