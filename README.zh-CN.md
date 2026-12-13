@@ -24,8 +24,8 @@
 </p>
 
 <p align="center">
-  <a href="docs/screenshots/codex-zh.jpg"><img src="docs/screenshots/codex-zh.jpg" width="49%" align="top" alt="Codex 供应商卡片，显示当前模型、推理强度和账号额度" /></a>
-  <a href="docs/screenshots/claude-code-zh.jpg"><img src="docs/screenshots/claude-code-zh.jpg" width="49%" align="top" alt="Claude Code 供应商卡片和项目终端入口" /></a>
+  <a href="docs/screenshots/codex-zh.png"><img src="docs/screenshots/codex-zh.png" width="49%" align="top" alt="Codex 供应商卡片，显示当前模型、推理强度和账号额度" /></a>
+  <a href="docs/screenshots/claude-code-zh.png"><img src="docs/screenshots/claude-code-zh.png" width="49%" align="top" alt="Claude Code 供应商卡片和项目终端入口" /></a>
 </p>
 
 ## 核心功能
@@ -99,8 +99,8 @@ Claude Desktop 使用独立配置，不读取 Claude Code 的 `settings.json`。
 工具配置按客户端管理，切换模型供应商时无需重新安装。
 
 <p align="center">
-  <a href="docs/screenshots/plugins-zh.jpg"><img src="docs/screenshots/plugins-zh.jpg" width="49%" align="top" alt="插件列表和市场管理" /></a>
-  <a href="docs/screenshots/skill-zh.jpg"><img src="docs/screenshots/skill-zh.jpg" width="49%" align="top" alt="本地 Skill 列表和各客户端的启用开关" /></a>
+  <a href="docs/screenshots/plugins-zh.png"><img src="docs/screenshots/plugins-zh.png" width="49%" align="top" alt="插件列表和市场管理" /></a>
+  <a href="docs/screenshots/skill-zh.png"><img src="docs/screenshots/skill-zh.png" width="49%" align="top" alt="本地 Skill 列表和各客户端的启用开关" /></a>
 </p>
 
 | 模块 | 管理能力 | 操作范围 |

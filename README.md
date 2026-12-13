@@ -24,8 +24,8 @@
 </p>
 
 <p align="center">
-  <a href="docs/screenshots/codex-en.jpg"><img src="docs/screenshots/codex-en.jpg" width="49%" align="top" alt="Codex profiles with model, reasoning effort, and remaining quota" /></a>
-  <a href="docs/screenshots/claude-code-en.jpg"><img src="docs/screenshots/claude-code-en.jpg" width="49%" align="top" alt="Claude Code profiles with shortcuts to launch a project terminal" /></a>
+  <a href="docs/screenshots/codex-en.png"><img src="docs/screenshots/codex-en.png" width="49%" align="top" alt="Codex profiles with model, reasoning effort, and remaining quota" /></a>
+  <a href="docs/screenshots/claude-code-en.png"><img src="docs/screenshots/claude-code-en.png" width="49%" align="top" alt="Claude Code profiles with shortcuts to launch a project terminal" /></a>
 </p>
 
 ## Key features
@@ -101,8 +101,8 @@ For aggregation, select the participating providers, choose a default, and click
 Each client has its own tool configuration. Switching model providers preserves installed tools.
 
 <p align="center">
-  <a href="docs/screenshots/plugins-en.jpg"><img src="docs/screenshots/plugins-en.jpg" width="49%" align="top" alt="Installed plugins and marketplaces" /></a>
-  <a href="docs/screenshots/skill-en.jpg"><img src="docs/screenshots/skill-en.jpg" width="49%" align="top" alt="Local Skills with separate switches for each client" /></a>
+  <a href="docs/screenshots/plugins-en.png"><img src="docs/screenshots/plugins-en.png" width="49%" align="top" alt="Installed plugins and marketplaces" /></a>
+  <a href="docs/screenshots/skill-en.png"><img src="docs/screenshots/skill-en.png" width="49%" align="top" alt="Local Skills with separate switches for each client" /></a>
 </p>
 
 | Module | Capabilities | Scope |
