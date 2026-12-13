@@ -126,6 +126,11 @@ impl Desktop3pPaths {
         }
     }
 
+    fn set_deployment_mode(&self, mode: &str, backups: &Path) -> AppResult<()> {
+        merge_deployment_mode(&self.config, mode, backups, "claude-desktop-config")?;
+        merge_deployment_mode(&self.p3_config, mode, backups, "claude-desktop-3p-config")
+    }
+
     fn profile(&self, config_uuid: &str) -> PathBuf {
         self.library.join(format!("{config_uuid}.json"))
     }
@@ -397,7 +402,7 @@ fn read_json_object(path: &Path, label: &str) -> AppResult<serde_json::Map<Strin
 
 /// 合并写 deploymentMode：保留 mcpServers 等用户键；值未变不重写。
 /// 这是用户自己的 Claude Desktop 配置，覆盖前和其他 live 文件一样先留备份。
-fn merge_deployment_mode(path: &Path, mode: &str, backup_dir: &Path) -> AppResult<()> {
+fn merge_deployment_mode(path: &Path, mode: &str, backup_dir: &Path, stem: &str) -> AppResult<()> {
     let mut document = read_json_object(path, CONFIG_FILE_NAME)?;
     if document.get("deploymentMode").and_then(Value::as_str) == Some(mode) {
         return Ok(());
@@ -405,7 +410,7 @@ fn merge_deployment_mode(path: &Path, mode: &str, backup_dir: &Path) -> AppResul
     document.insert("deploymentMode".into(), json!(mode));
     let bytes = serde_json::to_vec_pretty(&Value::Object(document))
         .map_err(|error| app_err!("{CONFIG_FILE_NAME} 序列化失败: {error}"))?;
-    backup_file(path, backup_dir, "claude-desktop-config")?;
+    backup_file(path, backup_dir, stem)?;
     atomic_write(path, &bytes)
 }
 
@@ -1092,8 +1097,7 @@ impl AppContext {
             .into_iter()
             .collect();
         let result = crate::fsutil::with_file_rollback(&rollback_paths, || {
-            merge_deployment_mode(&paths.config, "3p", &self.paths.config_backup)?;
-            merge_deployment_mode(&paths.p3_config, "3p", &self.paths.config_backup)?;
+            paths.set_deployment_mode("3p", &self.paths.config_backup)?;
             if let Some(previous) = &previous_path {
                 backup_file(
                     previous,
@@ -1184,8 +1188,7 @@ impl AppContext {
         let routing = self.database.claude_desktop_routing()?;
         let mut next_meta = meta;
         crate::fsutil::with_file_rollback(&rollback_paths, || {
-            merge_deployment_mode(&paths.config, "1p", &self.paths.config_backup)?;
-            merge_deployment_mode(&paths.p3_config, "1p", &self.paths.config_backup)?;
+            paths.set_deployment_mode("1p", &self.paths.config_backup)?;
             for file in &owned_files {
                 backup_file(file, &self.paths.config_backup, "claude-desktop-profile")?;
                 let _ = std::fs::remove_file(file);
@@ -3073,38 +3076,43 @@ mod tests {
     #[test]
     fn merge_deployment_mode_preserves_foreign_keys_and_skips_noop() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("claude_desktop_config.json");
-        std::fs::write(
-            &path,
-            serde_json::to_vec_pretty(&json!({"mcpServers": {"fetch": {"command": "uvx"}}}))
-                .unwrap(),
-        )
-        .unwrap();
+        let paths = Desktop3pPaths::from_base(dir.path());
         let backups = dir.path().join("backups");
-        merge_deployment_mode(&path, "3p", &backups).unwrap();
-        let merged: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(merged["deploymentMode"], "3p");
-        assert_eq!(merged["mcpServers"]["fetch"]["command"], "uvx");
-        let before = std::fs::read_to_string(&path).unwrap();
-        merge_deployment_mode(&path, "3p", &backups).unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
-        // 覆盖前留了原文件；值未变的那次不重写，也就不再多留
-        let mut kept: Vec<_> = std::fs::read_dir(&backups)
+        let files = [
+            (&paths.config, "claude-desktop-config-", "main"),
+            (&paths.p3_config, "claude-desktop-3p-config-", "3p"),
+        ];
+        for (path, _, marker) in files {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(
+                path,
+                json!({"mcpServers": {"fetch": {"command": "uvx"}}, "marker":marker}).to_string(),
+            )
+            .unwrap();
+        }
+        paths.set_deployment_mode("3p", &backups).unwrap();
+        let before = files.map(|(path, _, _)| std::fs::read(path).unwrap());
+        paths.set_deployment_mode("3p", &backups).unwrap();
+        let kept: Vec<_> = std::fs::read_dir(&backups)
             .unwrap()
-            .flatten()
-            .map(|entry| entry.path())
+            .map(Result::unwrap)
             .collect();
-        kept.sort();
-        assert_eq!(kept.len(), 1);
-        assert!(kept[0]
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .starts_with("claude-desktop-config-"));
-        let original: Value =
-            serde_json::from_str(&std::fs::read_to_string(&kept[0]).unwrap()).unwrap();
-        assert_eq!(original["mcpServers"]["fetch"]["command"], "uvx");
-        assert!(original.get("deploymentMode").is_none());
+        assert_eq!(kept.len(), 2);
+        for ((path, prefix, marker), bytes) in files.into_iter().zip(before) {
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+            let merged: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(merged["deploymentMode"], "3p");
+            assert_eq!(merged["mcpServers"]["fetch"]["command"], "uvx");
+            let backup = kept
+                .iter()
+                .find(|f| f.file_name().to_string_lossy().starts_with(prefix))
+                .unwrap();
+            let original: Value =
+                serde_json::from_slice(&std::fs::read(backup.path()).unwrap()).unwrap();
+            assert_eq!(original["marker"], marker);
+            assert_eq!(original["mcpServers"]["fetch"]["command"], "uvx");
+            assert!(original.get("deploymentMode").is_none());
+        }
     }
 
     #[test]

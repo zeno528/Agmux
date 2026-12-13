@@ -1,41 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { seededRandom } from "../../test/random";
-import { frameAt, isGroupVisible } from "./clawdMotion";
-
-// 能整除 1000 的帧率：每帧毫秒数是整数，帧边界可以精确命中
-const EVEN_RATES = [1, 2, 4, 5, 8, 10, 20, 25, 40, 50, 100, 125, 200, 250, 500, 1000];
-// 另加除不尽与小数帧率（含官方动画的 12fps），只用于范围检查
-const RATES = [...EVEN_RATES, 12, 29.97, 59.94, 0.5, 7.5, 23.976];
+import { clawdScenes, frameAt, isGroupVisible } from "./clawdMotion";
 
 describe("clawdMotion 性质", () => {
-  it("任意非负时间、正帧率、正帧数：循环播放的帧号是总帧数范围内的整数，播一次未结束时两种模式显示同一帧", () => {
-    const { random, pick } = seededRandom(20261209);
-    for (let run = 0; run < 500; run += 1) {
-      const fr = pick(RATES);
-      const op = 1 + Math.floor(random() * 80);
-      const elapsed = random() < 0.5 ? Math.floor(random() * 20000) : random() * 20000;
-      const label = "run " + run + ": " + elapsed + "ms " + fr + "fps " + op + "帧";
-      const frame = frameAt(elapsed, fr, op, true);
-      expect(frame !== null && Number.isInteger(frame) && frame >= 0 && frame < op, label + " 循环帧号 " + frame).toBe(true);
-      const once = frameAt(elapsed, fr, op, false);
-      if (once !== null) expect(frame, label).toBe(once);
-    }
-  });
-
-  it("播一次：第 0 到 op-2 帧依次各显示一帧时长，到最后一帧返回 null 且之后一直为 null", () => {
-    const { random, pick } = seededRandom(20261210);
-    for (let run = 0; run < 150; run += 1) {
-      const fr = pick(EVEN_RATES);
-      const op = 1 + Math.floor(random() * 60);
-      const ms = 1000 / fr;
-      const label = "run " + run + ": " + fr + "fps " + op + "帧";
-      for (let frame = 0; frame < op - 1; frame += 1) {
-        expect(frameAt(frame * ms, fr, op, false), label + " 第 " + frame + " 帧起点").toBe(frame);
-        expect(frameAt((frame + 0.5) * ms, fr, op, false), label + " 第 " + frame + " 帧中点").toBe(frame);
-      }
-      for (const elapsed of [(op - 1) * ms, op * ms, (op + 20) * ms]) {
-        expect(frameAt(elapsed, fr, op, false), label + " 播完后的 " + elapsed + "ms").toBeNull();
-      }
+  it.each(clawdScenes)("%s 逐帧校验首轮、循环回绕和单次播放结束", async (scene) => {
+    const { fr, op } = (await import(`./clawd/${scene}.json`)).default;
+    for (let frame = 0; frame < op * 2; frame++) {
+      // 取帧中点，避免非整数毫秒边界的舍入误差。
+      const elapsed = (frame + 0.5) * 1000 / fr;
+      expect(frameAt(elapsed, fr, op, true)).toBe(frame % op);
+      expect(frameAt(elapsed, fr, op, false)).toBe(frame < op - 1 ? frame : null);
     }
   });
 

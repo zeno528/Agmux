@@ -5,63 +5,43 @@ import { expect, it } from "vitest";
 const rust = readFileSync(new URL("../src-tauri/src/models.rs", import.meta.url), "utf8");
 const types = readFileSync(new URL("./types.ts", import.meta.url), "utf8");
 
-type RustField = { option: boolean; skipped: boolean };
-
-/** 逐行读 models.rs 的 pub struct：字段 → 是否 Option、是否 skip 序列化（依赖 rustfmt 的单字段单行排版）。 */
-function rustStructs(source: string): Map<string, Map<string, RustField>> {
-  const structs = new Map<string, Map<string, RustField>>();
-  let fields: Map<string, RustField> | null = null;
-  let serde = "";
-  for (const raw of source.split("\n")) {
-    const line = raw.replace(/\/\/.*/, "").trim();
-    const header = /^pub struct (\w+) \{$/.exec(line);
-    if (header) {
-      fields = new Map();
-      structs.set(header[1], fields);
-    } else if (fields && line === "}") {
-      fields = null;
-    } else if (fields && line.startsWith("#[")) {
-      serde += line;
-    } else if (fields) {
-      const field = /^pub (\w+): (.+),$/.exec(line);
-      if (field) fields.set(field[1], { option: field[2].startsWith("Option<"), skipped: /skip_serializing/.test(serde) });
-      serde = "";
-    }
-  }
-  return structs;
+// 两端都只读顶层声明。保留字段名、缺省和 null 三种契约，不比较具体值类型。
+type Field = "required" | "nullable" | "optional";
+function declarations(source: string, header: RegExp) {
+  const clean = source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, "");
+  return new Map(Array.from(clean.matchAll(header), ([, name, body]) => [name, body] as const));
 }
 
-type TsField = { optional: boolean; nullable: boolean };
-
-/** 只看顶层联合：去掉配平的 {} / [] 片段后再判断是否含 null（行内对象内部的 null 不算）。 */
-const topLevelNull = (type: string) => /\bnull\b/.test(type.replace(/\{[^{}]*\}|\[[^\[\]]*\]/g, ""));
-
-/** 逐行读 types.ts 的 export interface：字段 → 是否可选、类型是否含 null（行内对象类型跨行，拼到分号为止）。 */
-function tsInterfaces(source: string): Map<string, Map<string, TsField>> {
-  const interfaces = new Map<string, Map<string, TsField>>();
-  let fields: Map<string, TsField> | null = null;
-  let depth = 0;
-  let member = "";
-  for (const raw of source.split("\n")) {
-    const line = raw.replace(/\/\*.*?\*\/|\/\/.*/g, "").trim();
-    const header = /^export interface (\w+) \{$/.exec(line);
-    if (header) {
-      fields = new Map();
-      interfaces.set(header[1], fields);
-      depth = 1;
-      member = "";
-    } else if (fields) {
-      member += ` ${line}`;
-      depth += (line.match(/\{/g)?.length ?? 0) - (line.match(/\}/g)?.length ?? 0);
-      if (depth === 0) fields = null;
-      else if (depth === 1 && member.trim().endsWith(";")) {
-        const parsed = /^(\w+)(\?)?:\s*(.+);$/.exec(member.trim());
-        if (parsed) fields.set(parsed[1], { optional: Boolean(parsed[2]), nullable: topLevelNull(parsed[3]) });
-        member = "";
-      }
+function rustFields(body: string) {
+  const fields = new Map<string, Field>();
+  let skip = false;
+  for (const line of body.split("\n").map((line) => line.trim()).filter(Boolean)) {
+    if (line.startsWith("#[")) {
+      skip ||= line.includes("skip_serializing");
+      continue;
     }
+    const field = /^pub (\w+): (.+),$/.exec(line);
+    if (field) fields.set(field[1], !field[2].startsWith("Option<") ? "required" : skip ? "optional" : "nullable");
+    skip = false;
   }
-  return interfaces;
+  return fields;
+}
+
+function tsFields(body: string) {
+  // 去掉内联对象和元组的内容，避免把内部的分号和 null 当作外层声明。
+  const fields = new Map<string, Field>();
+  let flat = body;
+  while (/[{[]/.test(flat)) {
+    const next = flat.replace(/\{[^{}]*\}|\[[^\[\]]*\]/g, "");
+    if (next === flat) throw new Error(`无法配平字段：${flat}`);
+    flat = next;
+  }
+  for (const member of flat.split(";").map((line) => line.trim()).filter(Boolean)) {
+    const field = /^(\w+)(\?)?:([\s\S]*)$/.exec(member);
+    if (!field) throw new Error(`无法解析字段：${member}`);
+    fields.set(field[1], field[2] ? "optional" : /\bnull\b/.test(field[3]) ? "nullable" : "required");
+  }
+  return fields;
 }
 
 // 已知差异，不放行新问题，修复后必须移除。以下都是同一类：Rust 没有 skip、序列化时恒带该键，TS 却声明成可选
@@ -76,33 +56,22 @@ const KNOWN_DIVERGENCES = new Set([
   "CodexProfileDetail.fetched_model_defaults",
 ]);
 
-/** Rust 字段的序列化形状对 TS 声明的要求：非 Option 必填且非空；Option 恒序列化为必填可为 null；Option 加 skip 为可选。 */
-const mirrored = (field: RustField, declared: TsField) =>
-  !field.option ? !declared.optional && !declared.nullable
-  : field.skipped ? declared.optional
-  : !declared.optional && declared.nullable;
-
 it("models.rs 与 types.ts 的同名结构体字段名与可选性互为镜像", () => {
-  const ts = tsInterfaces(types);
-  const compared: string[] = [];
-  const mismatches: string[] = [];
-  for (const [name, fields] of rustStructs(rust)) {
-    const mirror = ts.get(name);
-    if (!mirror) continue; // 只约束同名类型，单侧独有的不在此范围
-    compared.push(name);
-    if (!fields.size || !mirror.size) mismatches.push(`${name}: 两侧没解析出字段，检查上面的逐行解析`);
-    for (const key of new Set([...fields.keys(), ...mirror.keys()])) {
-      const field = fields.get(key);
-      const declared = mirror.get(key);
-      if (!field) mismatches.push(`${name}.${key}: TS 多出字段`);
-      else if (!declared) mismatches.push(`${name}.${key}: TS 缺少字段`);
-      else if (!mirrored(field, declared)) {
-        mismatches.push(`${name}.${key}: Rust ${field.option ? (field.skipped ? "Option+skip" : "Option") : "非 Option"}，TS ${declared.optional ? "可选" : "必填"}${declared.nullable ? "可为 null" : ""}`);
-      }
+  const structs = declarations(rust, /^pub struct (\w+) \{([\s\S]*?)^\}/gm);
+  const interfaces = declarations(types, /^export interface (\w+) \{([\s\S]*?)^\}/gm);
+  const compared = [...structs.keys()].filter((name) => interfaces.has(name));
+  expect(compared).toEqual(expect.arrayContaining(["ProfileBalanceInfo", "ClaudeProfileDetail", "CodexProfileSummary"]));
+  const differences = new Set<string>();
+  for (const name of compared) {
+    const fields = rustFields(structs.get(name)!);
+    const mirror = tsFields(interfaces.get(name)!);
+    expect(fields.size, name).toBeGreaterThan(0);
+    expect(new Set(mirror.keys()), name).toEqual(new Set(fields.keys()));
+    for (const [key, expected] of fields) {
+      const path = name + "." + key;
+      if (expected !== mirror.get(key) && mirror.get(key) === "optional") differences.add(path);
+      else expect(mirror.get(key), path).toBe(expected);
     }
   }
-  expect(compared).toEqual(expect.arrayContaining(["ProfileBalanceInfo", "ClaudeProfileDetail", "CodexProfileSummary"]));
-  expect(mismatches.filter((item) => !KNOWN_DIVERGENCES.has(item.split(":")[0]))).toEqual([]);
-  // 已修复的差异要从清单移除，避免豁免腐烂。
-  expect([...KNOWN_DIVERGENCES].filter((key) => !mismatches.some((item) => item.startsWith(`${key}:`)))).toEqual([]);
+  expect(differences).toEqual(KNOWN_DIVERGENCES);
 });

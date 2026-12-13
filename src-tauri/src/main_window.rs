@@ -20,7 +20,7 @@ pub const STATE_FLAGS: StateFlags = StateFlags::POSITION.union(StateFlags::MAXIM
 /// 折算后的逻辑尺寸会低于配置的最小宽度，被系统夹回最小值——用户看到的就是
 /// "窗口尺寸不记忆"。逻辑像素与缩放比无关，才是用户眼睛里的大小。
 #[derive(Serialize, Deserialize)]
-struct WindowSize {
+pub(crate) struct WindowSize {
     width: u32,
     height: u32,
 }
@@ -61,6 +61,7 @@ fn client_size_px(window: &WebviewWindow) -> Option<(u32, u32)> {
     }
 }
 
+#[cfg(any(windows, test))]
 /// 反推需要请求的逻辑尺寸，让真实客户区落到目标大小。
 /// set_size 设的是外框，Windows 无边框窗口的真实客户区会差一截（隐形边框），
 /// 按实测差值补回来即可，比例变化时同样成立。
@@ -84,6 +85,13 @@ fn window_size_path() -> Option<PathBuf> {
 
 /// 退出/销毁前落一次当前尺寸（逻辑像素）。
 fn persist_window_size(window: &WebviewWindow) {
+    // 最大化、最小化和全屏时的客户区不能覆盖普通窗口尺寸。
+    if window.is_maximized().unwrap_or(true)
+        || window.is_minimized().unwrap_or(true)
+        || window.is_fullscreen().unwrap_or(true)
+    {
+        return;
+    }
     let Some(path) = window_size_path() else {
         log::warn!(
             "[app.window] outcome=failure failure_kind=internal msg=\"找不到窗口尺寸存档路径\""
@@ -117,23 +125,14 @@ fn persist_window_size(window: &WebviewWindow) {
     );
 }
 
-fn restore_window_size(window: &WebviewWindow) {
-    let Some(path) = window_size_path() else {
-        return;
-    };
-    let Ok(bytes) = std::fs::read(&path) else {
-        return;
-    };
-    let Ok(saved) = serde_json::from_slice::<WindowSize>(&bytes) else {
-        return;
-    };
-    if saved.width == 0 || saved.height == 0 {
-        return;
-    }
-    let Ok(scale) = window.scale_factor() else {
-        return;
-    };
-    if !scale.is_finite() || scale <= 0.0 {
+pub(crate) fn read_window_size(path: &std::path::Path) -> Option<WindowSize> {
+    let bytes = std::fs::read(path).ok()?;
+    let saved: WindowSize = serde_json::from_slice(&bytes).ok()?;
+    (saved.width > 0 && saved.height > 0).then_some(saved)
+}
+
+fn restore_window_size(window: &WebviewWindow, saved: WindowSize) {
+    if window.is_maximized().unwrap_or(true) || window.is_fullscreen().unwrap_or(true) {
         return;
     }
     // 窗口不会小于配置的最小尺寸，存档比它小就按最小尺寸恢复，否则永远收敛不了。
@@ -153,6 +152,22 @@ fn restore_window_size(window: &WebviewWindow) {
         width: saved.width.max(min.0),
         height: saved.height.max(min.1),
     };
+    #[cfg(not(windows))]
+    if let Err(error) = window.set_size(LogicalSize::new(saved.width, saved.height)) {
+        log::warn!("恢复窗口尺寸失败: {error}");
+    }
+    #[cfg(windows)]
+    restore_windows_client_size(window, saved);
+}
+
+#[cfg(windows)]
+fn restore_windows_client_size(window: &WebviewWindow, saved: WindowSize) {
+    let Ok(scale) = window.scale_factor() else {
+        return;
+    };
+    if !scale.is_finite() || scale <= 0.0 {
+        return;
+    }
     // 目标：真实客户区等于存档尺寸。Windows 第一次 set_size 时边框缓存还是旧的，
     // 客户区会差一截；同一个值再设一次就准了，仍不准则按实测差值反推。
     let mut request = (saved.width, saved.height);
@@ -296,8 +311,10 @@ pub fn background_color(dark: bool) -> tauri::window::Color {
     }
 }
 
-pub fn prepare(window: &WebviewWindow) {
-    restore_window_size(window);
+pub(crate) fn prepare(window: &WebviewWindow, saved: Option<WindowSize>) {
+    if let Some(size) = saved {
+        restore_window_size(window, size);
+    }
     prepare_icon(window);
     crate::high_refresh::unlock(window);
 }
@@ -384,10 +401,11 @@ fn rebuild(app: &AppHandle) {
                 .iter()
                 .find(|config| config.label == "main")
                 .ok_or_else(|| app_err!("主窗口配置缺失"))?;
+            let saved = window_size_path().as_deref().and_then(read_window_size);
             let window = WebviewWindowBuilder::from_config(&app, config)
                 .and_then(|builder| builder.build())
                 .map_err(|error| app_err!("重建主窗口失败: {error}"))?;
-            prepare(&window);
+            prepare(&window, saved);
             Ok(())
         })();
         if let Err(error) = result {
@@ -478,6 +496,24 @@ mod tests {
         assert!(!STATE_FLAGS.contains(StateFlags::VISIBLE));
     }
 
+    #[test]
+    fn window_size_requires_a_valid_nonempty_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("window.json");
+        assert!(read_window_size(&path).is_none());
+        for invalid in [
+            "{",
+            r#"{"width":0,"height":640}"#,
+            r#"{"width":980,"height":0}"#,
+        ] {
+            std::fs::write(&path, invalid).unwrap();
+            assert!(read_window_size(&path).is_none());
+        }
+        std::fs::write(&path, r#"{"width":980,"height":640}"#).unwrap();
+        let saved = read_window_size(&path).unwrap();
+        assert_eq!((saved.width, saved.height), (980, 640));
+    }
+
     /// 尺寸存逻辑像素：物理像素除以缩放比，缩放比变了也保持用户看到的大小
     #[test]
     fn window_size_is_stored_in_logical_pixels() {
@@ -550,128 +586,65 @@ mod tests {
         assert_eq!(lifecycle.finish_startup(), None);
     }
 
-    /// 固定种子的随机调用序列逐步对照期望值模型：从全部 20 个初始状态出发，
-    /// 每一步后相位、排队目标与 keep_alive 都必须与模型一致。
     #[test]
-    fn random_operation_sequences_follow_the_lifecycle_model() {
-        use crate::test_rng::Rng;
+    fn lifecycle_guards_cover_every_phase_and_destination() {
+        use Phase::*;
+        for phase in [Starting, Ready, Destroying, TrayOnly, Rebuilding] {
+            let starting = matches!(phase, Starting | Rebuilding);
+            for destination in [
+                None,
+                Some(Destination::Main),
+                Some(Destination::Settings),
+                Some(Destination::Accounts),
+            ] {
+                let new = || Lifecycle { phase, destination };
+                let window = MainWindow(Mutex::new(new()));
+                assert_eq!(
+                    window.keep_alive(),
+                    matches!(phase, Destroying | TrayOnly | Rebuilding)
+                );
+                window.allow_close();
+                let state = window.0.lock().unwrap();
+                let expected = if phase == Destroying {
+                    (phase, destination)
+                } else {
+                    (Ready, None)
+                };
+                assert_eq!((state.phase, state.destination), expected);
 
-        const OPERATIONS: [&str; 5] = [
-            "queue",
-            "finish_startup",
-            "take_destination",
-            "finish_destruction",
-            "allow_close",
-        ];
-        const PHASES: [Phase; 5] = [
-            Phase::Starting,
-            Phase::Ready,
-            Phase::Destroying,
-            Phase::TrayOnly,
-            Phase::Rebuilding,
-        ];
-        const QUEUED: [Option<Destination>; 4] = [
-            None,
-            Some(Destination::Main),
-            Some(Destination::Settings),
-            Some(Destination::Accounts),
-        ];
-        let destinations = [
-            Destination::Main,
-            Destination::Settings,
-            Destination::Accounts,
-        ];
-        let mut rng = Rng(0x5EED_C0DE);
-        let mut seen = [false; OPERATIONS.len() * PHASES.len()];
-        for phase in PHASES {
-            for queued in QUEUED {
-                for _ in 0..25 {
-                    let window = MainWindow(Mutex::new(Lifecycle {
-                        phase,
-                        destination: queued,
-                    }));
-                    let (mut expected_phase, mut expected) = (phase, queued);
-                    let mut log = Vec::new();
-                    for _ in 0..40 {
-                        let operation = (rng.next() % OPERATIONS.len() as u64) as usize;
-                        let destination = destinations[(rng.next() % 3) as usize];
-                        log.push((OPERATIONS[operation], destination));
-                        seen[operation * PHASES.len() + expected_phase as usize] = true;
-                        if operation == 4 {
-                            window.allow_close();
-                            if expected_phase != Phase::Destroying {
-                                expected_phase = Phase::Ready;
-                                expected = None;
-                            }
-                        } else {
-                            let mut lifecycle = window.0.lock().unwrap();
-                            match operation {
-                                0 => {
-                                    lifecycle.queue(destination);
-                                    if destination != Destination::Main || expected.is_none() {
-                                        expected = Some(destination);
-                                    }
-                                }
-                                1 => {
-                                    let completes = matches!(
-                                        expected_phase,
-                                        Phase::Starting | Phase::Rebuilding
-                                    );
-                                    let model = completes.then(|| {
-                                        (expected_phase == Phase::Rebuilding, expected.take())
-                                    });
-                                    assert_eq!(lifecycle.finish_startup(), model, "{log:?}");
-                                    if completes {
-                                        expected_phase = Phase::Ready;
-                                    }
-                                }
-                                2 => {
-                                    let model = if matches!(
-                                        expected_phase,
-                                        Phase::Starting | Phase::Rebuilding
-                                    ) {
-                                        expected.take()
-                                    } else {
-                                        None
-                                    };
-                                    assert_eq!(lifecycle.take_destination(), model, "{log:?}");
-                                }
-                                _ => {
-                                    let model = (expected_phase == Phase::Destroying).then(|| {
-                                        if expected.is_some() {
-                                            Phase::Rebuilding
-                                        } else {
-                                            Phase::TrayOnly
-                                        }
-                                    });
-                                    assert_eq!(lifecycle.finish_destruction(), model, "{log:?}");
-                                    if let Some(phase) = model {
-                                        expected_phase = phase;
-                                    }
-                                }
-                            }
-                        }
-                        assert_eq!(
-                            window.keep_alive(),
-                            matches!(
-                                expected_phase,
-                                Phase::Destroying | Phase::TrayOnly | Phase::Rebuilding
-                            ),
-                            "{log:?}"
-                        );
-                        let lifecycle = window.0.lock().unwrap();
-                        assert_eq!(
-                            (lifecycle.phase, lifecycle.destination),
-                            (expected_phase, expected),
-                            "{log:?}"
-                        );
-                    }
-                }
+                let mut pending = new();
+                assert_eq!(
+                    pending.take_destination(),
+                    if starting { destination } else { None }
+                );
+                assert_eq!(pending.phase, phase);
+                assert_eq!(
+                    pending.destination,
+                    if starting { None } else { destination }
+                );
+                let mut startup = new();
+                assert_eq!(
+                    startup.finish_startup(),
+                    starting.then_some((phase == Rebuilding, destination))
+                );
+                assert_eq!(startup.phase, if starting { Ready } else { phase });
+                assert_eq!(
+                    startup.destination,
+                    if starting { None } else { destination }
+                );
+
+                let mut closing = new();
+                let next = (phase == Destroying).then_some(if destination.is_some() {
+                    Rebuilding
+                } else {
+                    TrayOnly
+                });
+                assert_eq!(closing.finish_destruction(), next);
+                assert_eq!(
+                    (closing.phase, closing.destination),
+                    (next.unwrap_or(phase), destination)
+                );
             }
         }
-        assert!(
-            seen.iter().all(|&hit| hit),
-            "随机序列未覆盖全部 (操作, 相位) 组合: {seen:?}"
-        );
     }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import { frameAt, isGroupVisible, type ClawdScene, type ClawdSceneData } from "./clawdMotion";
 import stand from "./clawd/stand.json";
 
@@ -43,13 +43,11 @@ export default function ClaudeCodeLogo({ scene, loop, onSceneEnd }: { scene: Cla
   const [play, setPlay] = useState<ClawdSceneData | null>(null);
   const [leaving, setLeaving] = useState<ClawdSceneData | null>(null);
   const [frame, setFrame] = useState(0);
-  // 结束回调经 ref 转发：父组件每次渲染都会传入新的内联函数，不能让它重启动画。
-  const endRef = useRef(onSceneEnd);
-  useEffect(() => { endRef.current = onSceneEnd; });
+  const finish = useEffectEvent(onSceneEnd);
 
   useEffect(() => {
     if (!scene) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { endRef.current(); return; }
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { finish(); return; }
     let cancelled = false;
     void loaders[scene]().then(
       (mod) => {
@@ -59,7 +57,7 @@ export default function ClaudeCodeLogo({ scene, loop, onSceneEnd }: { scene: Cla
         setPlay(mod.default as ClawdSceneData);
         if (!loop) localStorage.setItem("agmux.clawd-last-entry", scene);
       },
-      () => { if (!cancelled) endRef.current(); },
+      () => { if (!cancelled) finish(); },
     );
     return () => { cancelled = true; };
   }, [scene, loop]);
@@ -79,7 +77,7 @@ export default function ClaudeCodeLogo({ scene, loop, onSceneEnd }: { scene: Cla
     let raf = 0;
     const tick = (now: number) => {
       const next = frameAt(now - start, play.fr, play.op, loop);
-      if (next === null) { setLeaving(play); setPlay(null); endRef.current(); return; }
+      if (next === null) { setLeaving(play); setPlay(null); finish(); return; }
       if (next !== last) { last = next; setFrame(next); }
       raf = requestAnimationFrame(tick);
     };

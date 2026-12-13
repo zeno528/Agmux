@@ -67,6 +67,9 @@ pub fn run() {
     }));
 
     let paths = paths::app_paths().expect("无法定位用户数据目录");
+    // 与数据库初始化并行，窗口创建前取回结果，避免首屏展示与尺寸恢复竞速。
+    let size_path = paths.root.join("window.json");
+    let size_reader = std::thread::spawn(move || main_window::read_window_size(&size_path));
     let database = match database::Database::open(&paths) {
         Ok(database) => Arc::new(database),
         Err(error) => {
@@ -108,6 +111,7 @@ pub fn run() {
         }
     }
 
+    let saved_size = size_reader.join().unwrap_or_default();
     tauri::Builder::default()
         // WebView 文档加载完成点：webview 导航结束的里程碑，折算到进程起点。
         // 只记 Finished——Started 在文档开始拉取时就触发，对启动诊断没有增量信息。
@@ -344,7 +348,7 @@ pub fn run() {
                 env!("CARGO_PKG_VERSION")
             );
             if let Some(window) = app.get_webview_window("main") {
-                main_window::prepare(&window);
+                main_window::prepare(&window, saved_size);
             }
 
             use tauri_plugin_autostart::ManagerExt;
