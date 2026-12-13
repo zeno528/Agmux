@@ -87,7 +87,7 @@ describe("AppSelect styles", () => {
       styleSource.indexOf(".app-select-menu {"),
     );
     expect(popoverSource).toContain("transform-origin: var(--app-popover-origin, 0 0);");
-    expect(popoverSource).toContain("animation: app-popover-in var(--motion-popover) var(--motion-popover-in) both;");
+    expect(popoverSource).toMatch(/\.app-popover\[data-popover-in\]\s*\{[^}]*transition: opacity [^,]+, transform/);
     const menuSource = styleSource.slice(
       styleSource.indexOf(".app-select-menu {"),
       styleSource.indexOf(".app-select-option {"),
@@ -96,7 +96,7 @@ describe("AppSelect styles", () => {
   });
 
   it("搜索菜单锁宽高用 offsetWidth，不受进场缩放影响", () => {
-    // getBoundingClientRect 会读到动画首帧的缩放尺寸，把菜单永久锁成 80% 大小
+    // getBoundingClientRect 会读到动画首帧的缩放尺寸，把菜单永久锁成缩小后的尺寸
     expect(componentSource).toContain("menu.offsetWidth");
     expect(componentSource).toContain("menu.offsetHeight");
     expect(componentSource).not.toContain("getBoundingClientRect()");

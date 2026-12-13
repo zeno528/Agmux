@@ -46,7 +46,7 @@ export function useFixedMenuPosition(
           : { top: `${rect.bottom + gap}px`, bottom: "auto" }),
         maxHeight: `${Math.min(MENU_MAX_HEIGHT, available)}px`,
         "--app-popover-origin": `${originX} ${originY}`,
-        "--app-popover-scale-x": align === "match" && menuWidth == null ? 1 : 0.8,
+        "--app-popover-scale-x": align === "match" && menuWidth == null ? 1 : undefined,
       });
     };
     updatePosition();

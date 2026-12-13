@@ -1,9 +1,6 @@
 import { CircleQuestionMark } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-
-/** 出场动画时长，与 style.css 的 --motion-popover 保持一致。 */
-export const POPOVER_EXIT_MS = 200;
 
 /** 提示卡位置与缩放原点的解算结果。 */
 interface PlacedPosition extends CSSProperties {
@@ -43,6 +40,17 @@ export function tooltipOriginX(trigger: Pick<DOMRect, "left" | "right">, panelLe
   return panelCenter >= triggerCenter ? "0%" : "100%";
 }
 
+export function waitForTooltipExit(animations: (EventTarget & { transitionProperty?: string })[], unmount: () => void) {
+  const exit = animations.find((item) => item.transitionProperty === "opacity");
+  if (!exit) { unmount(); return; }
+  exit.addEventListener("finish", unmount);
+  exit.addEventListener("cancel", unmount);
+  return () => {
+    exit.removeEventListener("finish", unmount);
+    exit.removeEventListener("cancel", unmount);
+  };
+}
+
 /** 与 MCP 差异说明同款的悬停卡片；Portal 避免被卡片的 overflow: hidden 裁切。 */
 export function AppTooltip({ label, children, icon, placement, compact = false, alignRightTo }: AppTooltipProps) {
   const id = useId();
@@ -51,26 +59,14 @@ export function AppTooltip({ label, children, icon, placement, compact = false, 
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [position, setPosition] = useState<PlacedPosition | null>(null);
-  // 退出中仍保持节点在场，让 .app-popover 的出场动画播完再卸载；
-  // 关闭途中重新悬停/聚焦会取消退出（下方 effect 依赖 open）。
-  const [exiting, setExiting] = useState(false);
   const open = hovered || focused;
-  const mounted = open || exiting;
-  // 位置未解算完成时不播进场动画，避免首帧退回兜底原点
   const placed = position !== null;
-
-  useEffect(() => {
-    // 只管退出的存在态，不要在这里清 position：
-    // 本 effect 是被动 effect，跑在上面的定位 useLayoutEffect 之后，
-    // 清掉会把刚解算好的位置抹成 null，而定位 effect 依赖 [open] 不会重跑，
-    // 卡片就永远停在 visibility: hidden。旧位置由定位 effect 每次打开时覆盖。
-    if (open) { setExiting(false); return; }
-    // 首次挂载或 Activity 恢复时没有面板，不应凭空播放退出动画。
-    if (!panelRef.current) return;
-    setExiting(true);
-    const timer = setTimeout(() => setExiting(false), POPOVER_EXIT_MS);
-    return () => { clearTimeout(timer); setExiting(false); };
-  }, [open]);
+  // 已定位的面板留到退场结束。重新打开时取消卸载，减弱动态效果时直接卸载。
+  const mounted = open || placed;
+  useLayoutEffect(() => {
+    if (open || !placed) return;
+    return waitForTooltipExit(panelRef.current?.getAnimations() ?? [], () => setPosition(null));
+  }, [open, placed]);
 
   useLayoutEffect(() => {
     if (!open) return;

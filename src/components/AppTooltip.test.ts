@@ -1,7 +1,7 @@
 // @ts-expect-error 测试运行于 Node，但应用的浏览器 tsconfig 不加载 Node 类型。
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
-import { POPOVER_EXIT_MS, tooltipOriginX, tooltipOriginY, tooltipPosition } from "./AppTooltip";
+import { describe, expect, it, vi } from "vitest";
+import { tooltipOriginX, tooltipOriginY, tooltipPosition, waitForTooltipExit } from "./AppTooltip";
 
 const styleSource = readFileSync(new URL("../style.css", import.meta.url), "utf8");
 
@@ -53,28 +53,43 @@ describe("浮层缩放原点", () => {
     // 把刚算好的位置抹掉，而定位 effect 依赖 [open] 不会重跑，
     // position 永远为 null → 卡片停在 visibility: hidden，悬停完全无反应。
     const source = readFileSync(new URL("./AppTooltip.tsx", import.meta.url), "utf8");
-    expect(source).not.toContain("setPosition(null)");
+    expect(source.indexOf("if (open || !placed) return;")).toBeGreaterThan(0);
+    expect(source.indexOf("setPosition(null)")).toBeGreaterThan(source.indexOf("if (open || !placed) return;"));
   });
 });
 
 describe("提示卡出场", () => {
-  it("退出时长与 CSS --motion-popover 一致，否则动画被提前截断", () => {
-    expect(styleSource).toContain("--motion-popover: 200ms;");
-    expect(POPOVER_EXIT_MS).toBe(200);
+  it.each(["finish", "cancel"])("退场 %s 后才卸载，重新悬停时取消卸载", (event) => {
+    const exit = Object.assign(new EventTarget(), { transitionProperty: "opacity" });
+    const unmount = vi.fn();
+    const reopen = waitForTooltipExit([exit], unmount);
+    reopen?.();
+    exit.dispatchEvent(new Event(event));
+    expect(unmount).not.toHaveBeenCalled();
+    waitForTooltipExit([exit], unmount);
+    expect(unmount).not.toHaveBeenCalled();
+    exit.dispatchEvent(new Event(event));
+    expect(unmount).toHaveBeenCalledOnce();
+  });
+
+  it("减弱动态效果时直接卸载", () => {
+    const unmount = vi.fn();
+    waitForTooltipExit([], unmount);
+    expect(unmount).toHaveBeenCalledOnce();
   });
 
   it("出场缓出而非 antd 的 motionEaseInQuint", () => {
     // cubic-bezier(.755,.05,.855,.06) 在 200ms 里前 140ms 只走完 14%，
     // 可见动作全挤在最后 3 帧，为悬停菜单的 mouseLeaveDelay 设计；
     // 本项目浮层点击触发、关闭零延迟，必须用缓出曲线才看得见。
-    expect(styleSource).toContain("--motion-popover-out: cubic-bezier(0.22, 1, 0.36, 1);");
+    expect(styleSource).toMatch(/\.app-popover\[data-popover-out\]\s*\{[^}]*opacity [^,]*ease-out/);
     expect(styleSource).not.toContain("cubic-bezier(0.755, 0.05, 0.855, 0.06)");
   });
 
-  it("进场出场各走一个关键帧，且共用全局浮层动画类", () => {
+  it("退场时保留定位节点，允许中途反向", () => {
     const source = readFileSync(new URL("./AppTooltip.tsx", import.meta.url), "utf8");
     expect(source).toContain('data-popover-out={open ? undefined : (placed ? "" : undefined)}');
-    // 出场期间节点仍在场，卸载交给 exiting 状态
-    expect(source).toContain("const mounted = open || exiting;");
+    // 出场期间节点仍在场，由已定位的面板保留节点
+    expect(source).toContain("const mounted = open || placed;");
   });
 });
