@@ -48,8 +48,7 @@ describe("AppShell 布局", () => {
     expect(source).not.toContain("profilesReset");
     expect(source).not.toContain("mcpReset");
     // 外层 key 不得含 view：否则每次切页整树重挂载，保活失效
-    expect(source).toContain('key={state ? "app" : "loading"}');
-    expect(source).not.toContain('key={state ? view : "loading"}');
+    expect(source).not.toMatch(/key=\{[^}]*\b(?<!\.)view\b[^}]*\}/);
     expect(source).toContain('<SettingsView state={state} onPreviewTheme={previewTheme}');
     // 首进页面必须在渲染期进挂载清单：useEffect 晚一帧才提交，
     // 「旧页已隐藏、新页未挂载」的空主区域帧正是首进闪屏的来源
@@ -62,7 +61,7 @@ describe("AppShell 布局", () => {
     expect(source).toContain("if (target !== view) setView(target);");
     expect(source).toContain("setPopRequest((current) => ({ view: target, epoch: (current?.epoch ?? 0) + 1 }))");
     // 托盘与编辑页的程序化跳转不参与弹回
-    expect(source).toMatch(/const openTrayPage =[^}]+startupViewApplied.current = true;[^}]+setView\(page\);/);
+    expect(source).toMatch(/const openTrayPage =[^}]+trayPageOpened = true;[^}]+setView\(page\);/);
     expect(source).toContain('onManageChatgptAccounts={() => setView("accounts")}');
     // 有整页子级的五个视图都接了 popEpoch；effect 体逐字锁定：只清子页状态、带零反应守卫、无刷新调用
     const popEffects: [string, string][] = [
@@ -195,18 +194,6 @@ describe("AppShell 布局", () => {
     expect(updater).toContain("proxyMode={state?.settings.proxy_mode}");
     expect(updater).toContain("proxyUrl={state?.settings.proxy_url}");
     expect(startup.indexOf("setStartupReady(true);")).toBeGreaterThan(startup.indexOf("await api.mainWindowReady(showWindow)"));
-  });
-
-  it("冷启动首帧：主题在首帧前定色，Tauri 下不画骨架屏", () => {
-    const html = readFileSync(new URL("../../index.html", import.meta.url), "utf8");
-    // 内联脚本要在首帧之前把主题类挂上，否则深色用户冷启动先看到一帧白底
-    expect(html).toContain('localStorage.getItem("agmux.theme")');
-    expect(html).toContain('root.classList.toggle("dark", dark)');
-    expect(html.indexOf('root.classList.toggle("dark", dark)')).toBeLessThan(html.indexOf('id="app"'));
-    // 主题生效后写回缓存，下次冷启动的内联脚本才有值可读
-    expect(hooksSource).toContain('localStorage.setItem("agmux.theme", theme ?? "system")');
-    // Tauri 下窗口此刻还隐藏着，骨架屏只会变成出窗那一帧的闪屏
-    expect(source).toContain("isTauri ? null : (");
   });
 
   it("启动里程碑上报：state_ready 在数据就绪时、pre_show 带留痕、window_shown 在出窗后", () => {

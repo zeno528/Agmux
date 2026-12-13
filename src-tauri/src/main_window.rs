@@ -287,11 +287,16 @@ pub fn set_dock_visibility(app: &AppHandle, visible: bool) {
     let _ = (app, visible);
 }
 
-pub fn prepare(window: &WebviewWindow) {
-    // macOS 的配置 visible:false 可能仍创建可见窗口，先隐藏，再让前端完成首绘。
-    if let Err(error) = window.hide() {
-        log::warn!("初始化窗口可见性失败: {error}");
+/// 与 style.css 中的 --app-bg 一致，覆盖 WebView 首次合成前露出的原生底色。
+pub fn background_color(dark: bool) -> tauri::window::Color {
+    if dark {
+        tauri::window::Color(0x1a, 0x1d, 0x1f, 255)
+    } else {
+        tauri::window::Color(0xf7, 0xf7, 0xf9, 255)
     }
+}
+
+pub fn prepare(window: &WebviewWindow) {
     restore_window_size(window);
     prepare_icon(window);
     crate::high_refresh::unlock(window);
@@ -380,11 +385,9 @@ fn rebuild(app: &AppHandle) {
                 .find(|config| config.label == "main")
                 .ok_or_else(|| app_err!("主窗口配置缺失"))?;
             let window = WebviewWindowBuilder::from_config(&app, config)
-                .and_then(|builder| builder.visible(false).focused(false).build())
+                .and_then(|builder| builder.build())
                 .map_err(|error| app_err!("重建主窗口失败: {error}"))?;
-            prepare_icon(&window);
-            crate::high_refresh::unlock(&window);
-            restore_window_size(&window);
+            prepare(&window);
             Ok(())
         })();
         if let Err(error) = result {
@@ -458,6 +461,22 @@ pub fn destroyed(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_desktop_configs_wait_for_the_first_page_before_showing() {
+        for source in [
+            include_str!("../tauri.conf.json"),
+            include_str!("../tauri.macos.conf.json"),
+        ] {
+            let config: serde_json::Value = serde_json::from_str(source).unwrap();
+            let window: tauri::utils::config::WindowConfig =
+                serde_json::from_value(config["app"]["windows"][0].clone()).unwrap();
+            assert_eq!(window.label, "main");
+            assert!(!window.visible);
+            assert!(!window.focus);
+        }
+        assert!(!STATE_FLAGS.contains(StateFlags::VISIBLE));
+    }
 
     /// 尺寸存逻辑像素：物理像素除以缩放比，缩放比变了也保持用户看到的大小
     #[test]

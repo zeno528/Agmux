@@ -5,21 +5,6 @@
     <link rel="icon" type="image/svg+xml" href="/app-icon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Agmux</title>
-    <!-- 首帧前定色：主题类由 React 的 useThemeMode 施加，那时首帧已经画完，
-         深色用户冷启动会先看到一帧白底。这里读上次缓存的主题先把底色定住。
-         两个色值与 style.css 的 --app-bg 一致（浅 #f7f7f9 / 深 #1a1d1f）。 -->
-    <script>
-      try {
-        var cached = localStorage.getItem("agmux.theme") || "system";
-        var dark = cached === "dark" || (cached === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
-        var root = document.documentElement;
-        root.classList.toggle("dark", dark);
-        root.style.colorScheme = dark ? "dark" : "light";
-        root.style.background = dark ? "#1a1d1f" : "#f7f7f9";
-      } catch (error) {
-        // localStorage 不可用：按浅色走，与默认设置一致
-      }
-    </script>
   </head>
 
   <body>

@@ -190,9 +190,13 @@ body,
   overflow: hidden;
 }
 
+/* 正文挂载前保留 WebView 的原生底色，避免空文档先铺上默认浅色。 */
+#app:not(:empty) {
+  background: var(--app-bg);
+}
+
 body {
   margin: 0;
-  background: var(--app-bg);
   color: #1c1c1e;
   font-family: var(--font-ui);
   font-size: var(--font-size-base);
@@ -2570,43 +2574,6 @@ pre.mcp-diff-line--add {
   right: var(--gap-card-inline);
   left: var(--gap-card-inline);
   border-top: 1px solid var(--panel-divider);
-}
-
-.startup-skeleton > div {
-  background: color-mix(in srgb, var(--panel-border) 64%, transparent);
-}
-
-.startup-skeleton__title {
-  border-radius: 6px;
-  height: 22px;
-  width: 96px;
-}
-
-.startup-skeleton__subtitle {
-  border-radius: 5px;
-  height: 16px;
-  margin-top: 10px;
-  width: 240px;
-}
-
-.startup-skeleton__panel,
-.startup-skeleton__list {
-  border-radius: var(--radius-card);
-  height: 86px;
-  margin-top: 32px;
-  width: 100%;
-}
-
-.startup-skeleton__heading {
-  border-radius: 5px;
-  height: 22px;
-  margin-top: 38px;
-  width: 88px;
-}
-
-.startup-skeleton__list {
-  height: 190px;
-  margin-top: 14px;
 }
 
 button {
