@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
-# Agmux pre-commit — 由 pnpm hooks:sync 安装，所有提交入口共用。
+# Agmux pre-commit — 由 pnpm hooks:sync 安装，仅检查命令行提交。
 set -eo pipefail
+# VS Code 源代码管理面板直接放行，不加载工具链或创建快照。
+if [[ -n ${VSCODE_GIT_EDITOR_MAIN:-} ]]; then
+  exit 0
+fi
+
 cd "$(git rev-parse --show-toplevel)"
 if [[ -f work/dev-env/env.sh ]]; then
   source ./work/dev-env/env.sh
