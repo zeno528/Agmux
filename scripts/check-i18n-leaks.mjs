@@ -31,19 +31,14 @@ const EN_ALLOWLIST = [
 const CJK = /[一-鿿]/;
 
 function changedFiles() {
-  try {
-    const output = execFileSync("git", ["status", "--porcelain=v1", "--untracked-files=all"], {
-      cwd: ROOT,
-      encoding: "utf8",
-    });
-    return new Set(output.split(/\r?\n/).filter(Boolean).map((line) => {
-      const path = line.slice(3);
-      const renameSeparator = path.lastIndexOf(" -> ");
-      return renameSeparator >= 0 ? path.slice(renameSeparator + 4) : path;
-    }));
-  } catch {
-    return new Set();
+  if (process.env.AGMUX_STAGED_PATHS) {
+    return new Set(readFileSync(process.env.AGMUX_STAGED_PATHS, "utf8").split("\0"));
   }
+  if (!existsSync(join(ROOT, ".git"))) return new Set();
+  const output = execFileSync("git", [
+    "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--", "src/i18n/locales",
+  ], { cwd: ROOT, encoding: "utf8" });
+  return new Set(output.split("\0").map((line) => line.slice(3)));
 }
 
 /**
@@ -89,15 +84,13 @@ const usedAllowlist = new Set();
 for (const filePath of walk(join(SRC_ROOT, "i18n", "locales", "en-US"))) {
   const relative = rel(filePath);
   for (const line of stripComments(readFileSync(filePath, "utf8")).split("\n")) {
-    const match = line.match(/^\s*([A-Za-z0-9_]+):\s*"(.*?)",?\s*$/);
-    if (!match) continue;
-    const [, key, value] = match;
-    if (!CJK.test(value)) continue;
+    if (!CJK.test(line)) continue;
+    const key = line.match(/^\s*(\w+):\s*["']简体中文["'],?\s*$/)?.[1];
     if (EN_ALLOWLIST.some((item) => item.file === relative && item.key === key)) {
       usedAllowlist.add(`${relative}::${key}`);
-      continue;
+    } else {
+      violations.push({ file: relative, detail: `${line.trim().slice(0, 80)}  ← 英文资源里出现中文（漏翻？）` });
     }
-    violations.push({ file: relative, detail: `${key}: "${value}"  ← 英文资源里出现中文（漏翻？）` });
   }
 }
 
@@ -111,7 +104,7 @@ for (const file of changed) {
   const [, locale, relativePath] = match;
   const counterpartLocale = locale === "zh-CN" ? "en-US" : "zh-CN";
   const counterpart = `src/i18n/locales/${counterpartLocale}/${relativePath}`;
-  if (existsSync(join(ROOT, counterpart)) && !changed.has(counterpart)) {
+  if (!changed.has(counterpart)) {
     violations.push({ file, detail: `对应的 ${counterpart} 未同步修改` });
   }
 }

@@ -1,41 +1,47 @@
-#!/bin/sh
-# 提交前检查：命令行执行检查，VS Code 源代码管理面板跳过。
-# 按暂存内容分级，只跑能真正校验到本次改动的链：
-#   - 暂存含 src-tauri/ 代码/配置 → 全量 pnpm check（含 cargo fmt/clippy/测试，较慢）
-#   - 暂存含前端代码或其配置（src/ scripts/ package.json lockfile tsconfig vite.config index.html）
-#     → 前端链（样式 + i18n + typecheck + 单测，约 6 秒）
-#   - 其余（纯文档/忽略规则/资源，如 README、.gitignore、docs/、work/、public/、.github/、图片资产）
-#     → 检查链覆盖不到，直接放行
-# 图片资产（src-tauri/icons 等 *.svg *.png *.bmp *.ico *.icns）不进 Rust 编译，
-# 单独提交时不触发全量检查；与代码混合提交时仍命中最重的一档。--no-verify 仍是逃生门。
-# 本文件是正本（随仓库分发）；本机副本由 `pnpm hooks:sync` 安装到 .git/hooks/。
-set -e
-# 工作区关闭 git.terminalGitEditor，避免 VS Code 终端携带面板的编辑器标记。
-if [ -n "${VSCODE_GIT_EDITOR_MAIN:-}" ]; then
-  echo "[pre-commit] VS Code 面板提交，跳过检查"
-  exit 0
-fi
-cd "$(git rev-parse --show-toplevel)" || exit 1
-
-STAGED="$(git diff --cached --name-only)"
-if [ -z "$STAGED" ]; then
-  echo "[pre-commit] 暂存区为空，跳过检查"
-  exit 0
+#!/usr/bin/env bash
+# Agmux pre-commit — 由 pnpm hooks:sync 安装，所有提交入口共用。
+set -eo pipefail
+cd "$(git rev-parse --show-toplevel)"
+if [[ -f work/dev-env/env.sh ]]; then
+  source ./work/dev-env/env.sh
 fi
 
-# src-tauri/ 里剔除图片资产后剩下的才算代码/配置改动
-SRC_TAURI_CODE=$(echo "$STAGED" | grep '^src-tauri/' | grep -ivE '\.(svg|png|bmp|ico|icns)$' || true)
+# 用 NUL 分隔路径。重命名同时检查旧、新路径，避免移出源码目录时漏检。
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/agmux-index.XXXXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+git diff --cached --name-only --no-renames -z > "$tmp/paths"
+check=
+workflow=false
+shopt -s nocasematch
+while IFS= read -r -d '' path; do
+  case "$path" in
+    .github/workflows/*.yml|.github/workflows/*.yaml) workflow=true ;;
+    src-tauri/*.svg|src-tauri/*.png|src-tauri/*.bmp|src-tauri/*.ico|src-tauri/*.icns) ;;
+    src-tauri/*|rust-toolchain.toml) check=check ;;
+    src/*|scripts/*|package.json|pnpm-lock.yaml|pnpm-workspace.yaml|tsconfig*.json|vite.config.*|index.html)
+      check=${check:-check:frontend} ;;
+  esac
+done < "$tmp/paths"
+if [[ -z $check && $workflow == false ]]; then exit 0; fi
 
-if [ -n "$SRC_TAURI_CODE" ]; then
-  echo "[pre-commit] 检测到 src-tauri/ 改动 → 全量 pnpm check（含 Rust 链，请稍候）"
-  pnpm check
-elif echo "$STAGED" | grep -qE '^(src/|scripts/|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tsconfig\.|vite\.config\.|index\.html)'; then
-  echo "[pre-commit] 检测到前端代码/配置改动 → 前端链：样式 + i18n + typecheck + 单测"
-  node scripts/check-style-leaks.mjs
-  node scripts/check-i18n-leaks.mjs
-  npx tsc --noEmit
-  npx vitest run --dir src
-else
-  echo "[pre-commit] 本次提交不含代码（纯文档/配置/资源），跳过检查链"
+# 只检出 Git 本次提交的索引，不 stash、不修改工作区，支持部分暂存与 commit --only。
+snapshot="$tmp/tree"
+mkdir "$snapshot"
+git checkout-index --all --prefix="$snapshot/"
+unset $(git rev-parse --local-env-vars)
+if [[ $workflow == true ]]; then
+  (cd "$snapshot"
+   shopt -s nullglob
+   files=(.github/workflows/*.yml .github/workflows/*.yaml)
+   if (( ${#files[@]} )); then actionlint "${files[@]}"; fi)
 fi
-echo "[pre-commit] 通过"
+if [[ -z $check ]]; then exit 0; fi
+
+# 复用已安装的前端依赖。Rust 单独缓存，避免并行构建替换工作区产物。
+export AGMUX_STAGED_PATHS="$tmp/paths"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/src-tauri/target}/pre-commit"
+export pnpm_config_verify_deps_before_run=false
+node -e 'const fs = require("node:fs"); fs.symlinkSync(fs.realpathSync("node_modules"), process.argv[1], "junction")' "$snapshot/node_modules"
+cd "$snapshot"
+echo "[pre-commit] 暂存快照 → pnpm $check"
+pnpm "$check"

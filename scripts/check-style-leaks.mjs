@@ -19,7 +19,7 @@ const WHITELIST = [
 const RULES = [
   {
     name: "任意值字号（应使用层级类或 meta-xs）",
-    pattern: /(?:^|[\s"'`])text-\[(\d+(?:\.\d+)?)(?:px|rem)\]/g,
+    pattern: /(?:^|[\s"'`])(?:[a-z-]+:)*text-\[(\d+(?:\.\d+)?)(?:px|rem)\]/g,
     extract: (match) => match.trim(),
   },
   {
@@ -106,7 +106,9 @@ const violations = [];
 const files = walk(SRC_ROOT);
 for (const filePath of files) {
   const rel = filePath.slice(SRC_ROOT.length + 1).replace(/\\/g, "/");
-  const content = readFileSync(filePath, "utf8");
+  const content = readFileSync(filePath, "utf8")
+    .replace(/^[ \t]*\/\/.*$/gm, "")
+    .replace(/\/\*[\s\S]*?\*\//g, " ");
   for (const rule of RULES) {
     rule.pattern.lastIndex = 0;
     let match;

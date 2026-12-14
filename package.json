@@ -20,7 +20,8 @@
     "test:unit": "vitest run --dir src",
     "check:style": "node scripts/check-style-leaks.mjs",
     "check:i18n": "node scripts/check-i18n-leaks.mjs",
-    "check": "pnpm typecheck && pnpm test:unit && pnpm check:style && pnpm check:i18n && pnpm check:rust",
+    "check:frontend": "pnpm check:style && pnpm check:i18n && pnpm typecheck && pnpm test:unit",
+    "check": "pnpm check:frontend && pnpm check:rust",
     "check:rust": "cargo fmt --all --manifest-path src-tauri/Cargo.toml -- --check && cargo clippy --all-targets --manifest-path src-tauri/Cargo.toml -- -D warnings && cargo test --manifest-path src-tauri/Cargo.toml",
     "tauri": "pnpm sync-version && tauri"
   },
