@@ -112,18 +112,7 @@ impl AppContext {
             }
         }
         let mut paths = vec![config_path.clone()];
-        let catalog_path = if let Some(kind) = payload.builtin.as_deref() {
-            codex_builtin::template(kind)?
-                .catalog
-                .map(|(target, _)| self.paths.codex_home.join(target))
-        } else if payload.raw_catalog.is_some() {
-            self.raw_catalog_destination(&payload)
-        } else {
-            None
-        };
-        if let Some(path) = catalog_path {
-            paths.push(path);
-        }
+        paths.extend(self.profile_catalog_path(&payload)?);
         if oauth_auth.is_some()
             || auth_source == Some(AuthSource::Desktop)
             || (auth_source.is_none()
@@ -133,20 +122,7 @@ impl AppContext {
         }
         // 所有 live 写入（含 OAuth）成功后才提交激活位；任何失败都恢复切换前的文件。
         crate::fsutil::with_file_rollback(&paths, || {
-            if payload.builtin.is_some() {
-                self.apply_builtin_profile(&payload, &document)?;
-            } else {
-                let content = if let Some(raw) = &payload.raw_config {
-                    // MCP 全局生效，完整快照里的 MCP 段仍跟随当前 live。
-                    codex_config::merge_mcp_section(raw, &document)
-                } else {
-                    codex_config::apply_to_document(&mut document, &payload)?;
-                    codex_config::normalize_global_section_order(&document.to_string())
-                };
-                backup_file(&config_path, &self.paths.config_backup, "config")?;
-                atomic_write(&config_path, content.as_bytes())?;
-                self.write_raw_catalog(&payload)?;
-            }
+            self.write_profile_config(&payload, document)?;
             if let Some(content) = oauth_auth {
                 self.write_auth_json(content)?;
             } else {
@@ -167,6 +143,132 @@ impl AppContext {
             profile.name
         );
         Ok(())
+    }
+
+    fn profile_catalog_path(&self, payload: &CodexProfilePayload) -> AppResult<Option<PathBuf>> {
+        if let Some(kind) = payload.builtin.as_deref() {
+            return Ok(codex_builtin::template(kind)?
+                .catalog
+                .map(|(target, _)| self.paths.codex_home.join(target)));
+        }
+        Ok(self
+            .raw_catalog_destination(payload)
+            .filter(|_| payload.raw_catalog.is_some()))
+    }
+
+    fn write_profile_config(
+        &self,
+        payload: &CodexProfilePayload,
+        mut document: toml_edit::DocumentMut,
+    ) -> AppResult<()> {
+        if payload.builtin.is_some() {
+            return self.apply_builtin_profile(payload, &document);
+        }
+        let content = if let Some(raw) = &payload.raw_config {
+            codex_config::merge_mcp_section(raw, &document)
+        } else {
+            codex_config::apply_to_document(&mut document, payload)?;
+            codex_config::normalize_global_section_order(&document.to_string())
+        };
+        let path = self.paths.codex_config();
+        backup_file(&path, &self.paths.config_backup, "config")?;
+        atomic_write(&path, content.as_bytes())?;
+        self.write_raw_catalog(payload)
+    }
+
+    fn restored_oauth_auth(&self, id: Option<&str>) -> AppResult<String> {
+        let account = self
+            .database
+            .accounts()?
+            .into_iter()
+            .find(|a| Some(a.id.as_str()) == id)
+            .ok_or_else(|| app_err!("备份缺少激活配置绑定的 OAuth 账号"))?;
+        let raw = account
+            .auth_json
+            .ok_or_else(|| app_err!("备份缺少激活账号的 OAuth 凭证快照"))?;
+        let parsed =
+            parse_external_auth_json(&raw).ok_or_else(|| app_err!("备份中的 OAuth 凭证无效"))?;
+        if parsed.account_id != account.chatgpt_account_id.as_deref().unwrap_or(&account.id)
+            || account
+                .user_identity
+                .as_ref()
+                .is_some_and(|user| Some(user) != parsed.user_identity.as_ref())
+        {
+            return Err(app_err!("备份中的 OAuth 凭证与绑定账号不匹配"));
+        }
+        Ok(raw)
+    }
+
+    /// 恢复时数据库已替换，不能走普通切换的 live 回写或自动认领凭证。
+    /// config.toml 由外层与 MCP 一起回滚，认证和模型目录随其余客户端一起提交。
+    pub(super) fn with_restored_codex_live(
+        &self,
+        has_mcp: bool,
+        finish: impl FnOnce() -> AppResult<()>,
+    ) -> AppResult<()> {
+        let Some(id) = self.active_profile_state()? else {
+            return finish();
+        };
+        let stored = self.database.codex_profile(&id)?;
+        let payload = &stored.payload;
+        let source = payload.effective_auth_source(stored.kind, stored.account_id.as_deref());
+        let auth = if source == Some(AuthSource::Oauth) {
+            Some(self.restored_oauth_auth(stored.account_id.as_deref())?)
+        } else {
+            normalize_auth_override(payload.raw_auth.as_deref())
+        };
+        let mut paths = Vec::new();
+        if auth.is_some() || source == Some(AuthSource::Desktop) {
+            paths.push(self.paths.codex_home.join("auth.json"));
+        }
+        let catalog = self.profile_catalog_path(payload)?;
+        let custom = self
+            .raw_catalog_destination(payload)
+            .filter(|path| payload.raw_catalog.is_some() && Some(path) != catalog.as_ref());
+        let write_custom = custom.is_some();
+        for path in catalog.into_iter().chain(custom) {
+            // 导入的数据库不能指定任意文件作为恢复写入目标。
+            let relative = path
+                .strip_prefix(&self.paths.codex_home)
+                .map_err(|_| app_err!("备份模型目录超出 Codex 目录"))?;
+            if relative
+                .components()
+                .any(|c| !matches!(c, std::path::Component::Normal(_)))
+                || path.extension().is_none_or(|ext| ext != "json")
+                || path
+                    .file_name()
+                    .is_some_and(|name| name.eq_ignore_ascii_case("auth.json"))
+                || path
+                    .ancestors()
+                    .take_while(|p| *p != self.paths.codex_home)
+                    .any(Path::is_symlink)
+            {
+                return Err(app_err!("备份模型目录路径无效"));
+            }
+            paths.push(path);
+        }
+        let document = if has_mcp {
+            toml_edit::DocumentMut::new()
+        } else {
+            codex_config::parse_document(&self.read_live_config()?)
+                .map_err(|_| app_err!("无法保留现有 MCP 配置"))?
+        };
+        if let Some(raw) = &payload.raw_config {
+            codex_config::parse_document(raw).map_err(|_| app_err!("备份中的 Codex 配置无效"))?;
+        }
+        crate::fsutil::with_file_rollback(&paths, || {
+            self.write_profile_config(payload, document)?;
+            // 内置模板默认只写自带目录，用户改过路径时还需恢复实际引用的文件。
+            if write_custom {
+                self.write_raw_catalog(payload)?;
+            }
+            if let Some(raw) = auth {
+                self.write_auth_json(&raw)?;
+            } else if source == Some(AuthSource::Desktop) {
+                self.remove_raw_auth()?;
+            }
+            finish()
+        })
     }
 
     /// 内置官方供应商：整文件替换为模板原文（仅替换密钥占位符；MCP 段跟随 live 携带），

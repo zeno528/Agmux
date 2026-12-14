@@ -260,6 +260,8 @@ pub struct CodexOAuthManager {
     accounts: RwLock<HashMap<String, CodexAccountData>>,
     default_account_id: RwLock<Option<String>>,
     access_tokens: RwLock<HashMap<String, CachedAccessToken>>,
+    /// 防止换库前的刷新请求在恢复后才落库，普通请求仍按账号并行。
+    pub(crate) restore_lock: RwLock<()>,
     refresh_locks: RwLock<HashMap<String, Arc<Mutex<()>>>>,
     /// live auth.json 因「不比账号新」被拒时记一次 workspace，避免轮询周期反复刷同一条 Debug
     last_stale_live_sync_workspace: std::sync::Mutex<Option<String>>,
@@ -362,11 +364,12 @@ impl CodexOAuthManager {
     }
 
     pub fn new(database: Arc<Database>) -> Self {
-        let manager = Self {
+        let mut manager = Self {
             client: Mutex::new(None),
             accounts: RwLock::new(HashMap::new()),
             default_account_id: RwLock::new(None),
             access_tokens: RwLock::new(HashMap::new()),
+            restore_lock: RwLock::new(()),
             refresh_locks: RwLock::new(HashMap::new()),
             last_stale_live_sync_workspace: std::sync::Mutex::new(None),
             pending_browser: std::sync::Mutex::new(None),
@@ -374,17 +377,25 @@ impl CodexOAuthManager {
             last_mismatched_live_sync_workspace: std::sync::Mutex::new(None),
             database,
         };
-        if let Err(error) = manager.load_accounts() {
-            tauri_plugin_log::log::warn!(
+        match manager.load_accounts() {
+            Ok((accounts, default)) => {
+                *manager.accounts.get_mut() = accounts;
+                *manager.default_account_id.get_mut() = default;
+            }
+            Err(error) => tauri_plugin_log::log::warn!(
                 "[auth.account.load] outcome=failure failure_kind=io_error error={error:?} msg=\"加载认证账号失败\""
-            );
+            ),
         }
         manager
     }
 
     /// 数据库恢复/导入后，重新从 SQLite 加载账号（不再触发旧 JSON 导入）。
-    pub fn reload_from_database(&self) -> AppResult<()> {
-        self.load_accounts()
+    pub async fn reload_from_database(&self) -> AppResult<()> {
+        let (accounts, default) = self.load_accounts()?;
+        *self.accounts.write().await = accounts;
+        *self.default_account_id.write().await = default;
+        self.access_tokens.write().await.clear();
+        Ok(())
     }
 
     async fn exchange_code_for_tokens(
@@ -429,6 +440,7 @@ impl CodexOAuthManager {
         &self,
         tokens: OAuthTokenResponse,
     ) -> Result<ManagedAccount, CodexOAuthError> {
+        let _restore = self.restore_lock.read().await;
         let refresh_token = tokens.refresh_token.clone().ok_or_else(|| {
             tauri_plugin_log::log::warn!(
                 "[auth.login.token] outcome=failure failure_kind=validation_error error=\"missing refresh_token\" msg=\"登录响应缺少 refresh_token\""
@@ -718,6 +730,7 @@ impl CodexOAuthManager {
         &self,
         account_id: &str,
     ) -> Result<String, CodexOAuthError> {
+        let _restore = self.restore_lock.read().await;
         let refresh_lock = self.get_refresh_lock(account_id).await;
         let _guard = refresh_lock.lock().await;
         self.get_valid_token_for_account_locked(account_id).await
@@ -810,6 +823,7 @@ impl CodexOAuthManager {
 
     /// 生成官方 Codex CLI 的 auth.json 内容（ChatGPT 订阅登录格式）。
     pub async fn codex_auth_json(&self, account_id: &str) -> Result<String, CodexOAuthError> {
+        let _restore = self.restore_lock.read().await;
         let refresh_lock = self.get_refresh_lock(account_id).await;
         let _guard = refresh_lock.lock().await;
         self.codex_auth_json_locked(account_id).await
@@ -867,6 +881,7 @@ impl CodexOAuthManager {
         &self,
         account_id: &str,
     ) -> Result<String, CodexOAuthError> {
+        let _restore = self.restore_lock.read().await;
         let refresh_lock = self.get_refresh_lock(account_id).await;
         let _guard = refresh_lock.lock().await;
         self.access_tokens.write().await.remove(account_id);
@@ -1057,6 +1072,7 @@ impl CodexOAuthManager {
     }
 
     pub async fn remove_account(&self, account_id: &str) -> Result<(), CodexOAuthError> {
+        let _restore = self.restore_lock.read().await;
         {
             let mut accounts = self.accounts.write().await;
             accounts
@@ -1324,7 +1340,7 @@ impl CodexOAuthManager {
             .map_err(|error| CodexOAuthError::IoError(error.to_string()))
     }
 
-    fn load_accounts(&self) -> AppResult<()> {
+    fn load_accounts(&self) -> AppResult<(HashMap<String, CodexAccountData>, Option<String>)> {
         let stored = self.database.accounts()?;
         let accounts: HashMap<String, CodexAccountData> = stored
             .into_iter()
@@ -1339,13 +1355,7 @@ impl CodexOAuthManager {
             .app_state()?
             .1
             .or_else(|| fallback_default_account_id(&accounts));
-        if let Ok(mut slot) = self.accounts.try_write() {
-            *slot = accounts;
-        }
-        if let Ok(mut slot) = self.default_account_id.try_write() {
-            *slot = default;
-        }
-        Ok(())
+        Ok((accounts, default))
     }
 }
 
@@ -2021,6 +2031,8 @@ mod tests {
                 .unwrap(),
             access_token
         );
+        manager.reload_from_database().await.unwrap();
+        assert!(!manager.access_tokens.read().await.contains_key(&account.id));
     }
 
     fn test_access_token(chatgpt_account_id: &str, exp: i64) -> String {

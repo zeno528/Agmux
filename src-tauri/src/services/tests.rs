@@ -1250,20 +1250,12 @@ fn focus_refresh_keeps_last_desktop_snapshot_when_live_auth_is_invalid() {
     );
 }
 
-#[tokio::test]
-async fn oauth_activation_and_account_switch_write_only_the_bound_account_snapshot() {
-    let (_home, context) = chatgpt_test_context();
-    let initial_oauth_auth = oauth_auth(
+fn seed_oauth_account(context: &AppContext) -> String {
+    let auth = oauth_auth(
         "oauth-account",
         "cached-access",
         "refresh-token",
         "id-token",
-    );
-    let initial_second_oauth_auth = oauth_auth(
-        "oauth-second",
-        "cached-second-access",
-        "second-refresh-token",
-        "second-id-token",
     );
     context
         .database
@@ -1272,13 +1264,26 @@ async fn oauth_activation_and_account_switch_write_only_the_bound_account_snapsh
             email: None,
             id_token: Some("id-token".into()),
             refresh_token: "refresh-token".into(),
-            auth_json: Some(initial_oauth_auth.clone()),
+            auth_json: Some(auth.clone()),
             chatgpt_account_id: Some("oauth-account".into()),
             user_identity: None,
             plan_type: None,
             authenticated_at: 1,
         })
         .unwrap();
+    auth
+}
+
+#[tokio::test]
+async fn oauth_activation_and_account_switch_write_only_the_bound_account_snapshot() {
+    let (_home, context) = chatgpt_test_context();
+    seed_oauth_account(&context);
+    let initial_second_oauth_auth = oauth_auth(
+        "oauth-second",
+        "cached-second-access",
+        "second-refresh-token",
+        "second-id-token",
+    );
     context
         .database
         .upsert_account(&crate::database::StoredAccount {
@@ -1860,11 +1865,7 @@ fn corrupted_live_config_reports_parse_error_and_keeps_last_valid_snapshot() {
     ));
 
     // 走真实被动收割（get_state 同一条路径）：损坏内容不得覆盖最后一次有效快照
-    crate::services::sync::registry().harvest_passive(
-        &context,
-        &crate::services::sync::SyncTrigger::StateRefresh,
-        crate::services::sync::SyncMaterial::default(),
-    );
+    crate::services::sync::registry().harvest_passive(&context, false);
     let state = context.get_state().unwrap();
     let failure = state
         .sync_failures
@@ -1892,11 +1893,7 @@ fn corrupted_live_config_reports_parse_error_and_keeps_last_valid_snapshot() {
         context.live_document_checked(),
         Err(super::codex_profiles::LiveReadError::Unreadable)
     ));
-    crate::services::sync::registry().harvest_passive(
-        &context,
-        &crate::services::sync::SyncTrigger::StateRefresh,
-        crate::services::sync::SyncMaterial::default(),
-    );
+    crate::services::sync::registry().harvest_passive(&context, false);
     assert_eq!(
         context.get_state().unwrap().sync_failures[0].reason,
         "live_unreadable"
@@ -1914,11 +1911,7 @@ fn corrupted_live_config_reports_parse_error_and_keeps_last_valid_snapshot() {
     // 修好后同一路径自愈
     std::fs::remove_dir(context.paths.codex_config()).unwrap();
     std::fs::write(context.paths.codex_config(), "model = \"gpt-5.8\"\n").unwrap();
-    crate::services::sync::registry().harvest_passive(
-        &context,
-        &crate::services::sync::SyncTrigger::StateRefresh,
-        crate::services::sync::SyncMaterial::default(),
-    );
+    crate::services::sync::registry().harvest_passive(&context, false);
     assert!(context
         .database
         .codex_profile(&profile.id)
@@ -2548,6 +2541,78 @@ fn deleting_active_profile_is_rejected() {
     assert!(context.database.codex_profile(&profile.id).is_ok());
 }
 
+#[tokio::test]
+async fn restore_snapshot_codex_after_oauth_switch() -> Result<(), Box<dyn std::error::Error>> {
+    let (_home, ctx) = chatgpt_test_context();
+    let auth = ctx.paths.codex_home.join("auth.json");
+    let catalog = ctx.paths.codex_home.join("models.json");
+    let a = chatgpt_auth("desktop", "token-a");
+    std::fs::write(&auth, &a)?;
+    let desktop = ctx.codex_add_builtin_profile("chatgpt", None, None, None, None, None)?;
+    let b = seed_oauth_account(&ctx);
+    let oauth =
+        ctx.codex_add_builtin_profile("chatgpt", None, None, None, None, Some("oauth-account"))?;
+    ctx.codex_apply_profile(&desktop.id)?;
+    ctx.codex_update_profile_config(
+        &desktop.id,
+        "model = 'model-a'\nmodel_catalog_json = \"models.json\"\n",
+        Some("[]"),
+        None,
+    )?;
+    let backup = ctx.export_database()?;
+
+    let manager = crate::auth::codex_oauth::CodexOAuthManager::new(ctx.database.clone());
+    manager
+        .seed_access_token_for_test("oauth-account", "token-b")
+        .await;
+    ctx.codex_apply_profile_with_auth(&oauth.id, &manager, false)
+        .await?;
+    let applied_b = std::fs::read_to_string(&auth)?;
+    assert!(applied_b.contains("token-b"));
+    std::fs::write(&catalog, "[1]")?;
+    ctx.database.codex_delete_profile(&desktop.id)?;
+    let oauth_backup = ctx.export_database()?;
+
+    // 后续客户端写入失败时，已写入的 Codex 文件和数据库也必须回滚。
+    let settings = ctx.paths.claude_home.join("settings.json");
+    std::fs::create_dir_all(&ctx.paths.claude_home)?;
+    std::fs::write(&settings, "{}")?;
+    let claude = ctx.claude_capture("current")?;
+    ctx.claude_apply(&claude.id)?;
+    std::fs::write(&settings, "{")?;
+    let config = ctx.read_live_config()?;
+    assert!(ctx.import_database(backup.to_str().unwrap()).is_err());
+    assert!(ctx.is_active_profile(&oauth.id)?);
+    assert_eq!(ctx.read_live_config()?, config);
+    assert_eq!(std::fs::read_to_string(&auth)?, applied_b);
+    assert_eq!(std::fs::read_to_string(&catalog)?, "[1]");
+    std::fs::write(&settings, "{}")?;
+
+    ctx.restore_with_accounts(&manager, move |ctx| {
+        ctx.restore_database(backup.file_name().unwrap().to_str().unwrap())
+    })
+    .await?;
+    ctx.get_state()?;
+    let saved = ctx.database.codex_profile(&desktop.id)?.payload;
+    assert_eq!(saved.raw_auth.as_ref(), Some(&a));
+    assert_eq!(std::fs::read_to_string(&auth)?, a);
+    assert!(saved.raw_config.unwrap().contains("model-a"));
+    assert_eq!(std::fs::read_to_string(&catalog)?, "[]");
+    assert_eq!(
+        ctx.bound_account_id(&oauth.id)?.as_deref(),
+        Some("oauth-account")
+    );
+    assert_eq!(manager.cached_auth_json("oauth-account").await, Some(b));
+
+    ctx.restore_with_accounts(&manager, move |ctx| {
+        ctx.import_database(oauth_backup.to_str().unwrap())
+    })
+    .await?;
+    ctx.get_state()?;
+    assert_eq!(std::fs::read_to_string(auth)?, applied_b);
+    Ok(())
+}
+
 #[test]
 fn export_and_restore_database_round_trip() {
     let home = tempfile::tempdir().unwrap();
@@ -2846,6 +2911,16 @@ fn restore_reconciles_claude_live_with_restored_active_profile() {
 
     context.restore_database(&name).unwrap();
 
+    context.get_state().unwrap();
+    assert_eq!(
+        context
+            .database
+            .claude_profile(&b.id)
+            .unwrap()
+            .auth_token
+            .as_deref(),
+        Some("tok-b")
+    );
     // 激活位回到 B，live 跟着回到 B：A 的附加键撤下，未托管键保留
     assert_eq!(
         context.database.active_claude_profile().unwrap().as_deref(),

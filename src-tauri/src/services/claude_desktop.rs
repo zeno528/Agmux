@@ -489,6 +489,11 @@ fn detail(profile: StoredClaudeDesktopProfile) -> ClaudeDesktopProfileDetail {
     }
 }
 
+enum DesktopWrite {
+    Apply { overwrite: bool },
+    Restore,
+}
+
 impl AppContext {
     fn replace_desktop_gateway(&self, gateway: Option<GatewayHandle>) -> AppResult<()> {
         let mut current = self.desktop_gateway_guard()?;
@@ -661,6 +666,7 @@ impl AppContext {
     }
 
     pub fn claude_desktop_get(&self, id: &str) -> AppResult<ClaudeDesktopProfileDetail> {
+        let _guard = self.operation_guard()?;
         if self.database.active_claude_desktop_profile()?.as_deref() == Some(id) {
             let _ = self.harvest(&sync::SyncTrigger::BeforeProfileRead {
                 client: sync::ClientId::ClaudeDesktop,
@@ -729,6 +735,7 @@ impl AppContext {
     }
 
     pub fn claude_desktop_duplicate(&self, id: &str) -> AppResult<ClaudeDesktopProfileDetail> {
+        let _guard = self.operation_guard()?;
         if self.database.active_claude_desktop_profile()?.as_deref() == Some(id) {
             let _ = self.harvest(&sync::SyncTrigger::BeforeProfileClone {
                 client: sync::ClientId::ClaudeDesktop,
@@ -887,14 +894,16 @@ impl AppContext {
         self.replace_desktop_gateway(Some(handle))
     }
 
+    fn applied_routes(routing: &ClaudeDesktopRouting) -> AppResult<BTreeMap<String, GatewayRoute>> {
+        let raw = routing
+            .gateway_routes
+            .as_deref()
+            .ok_or_else(|| app_err!("缺少已应用的网关快照，请重新应用"))?;
+        serde_json::from_str(raw).map_err(|error| app_err!("网关快照无效: {error}"))
+    }
+
     fn start_applied_desktop_gateway(routing: &ClaudeDesktopRouting) -> AppResult<GatewayHandle> {
-        let routes = serde_json::from_str(
-            routing
-                .gateway_routes
-                .as_deref()
-                .ok_or_else(|| app_err!("缺少已应用的网关快照，请重新应用"))?,
-        )
-        .map_err(|error| app_err!("网关快照无效: {error}"))?;
+        let routes = Self::applied_routes(routing)?;
         let client = tauri::async_runtime::block_on(crate::network::Network::current())
             .map_err(|error| app_err!("{error}"))?
             .client()
@@ -995,8 +1004,6 @@ impl AppContext {
         members: Option<Vec<String>>,
     ) -> Result<(), ProfileApplyError> {
         let _guard = self.operation_guard()?;
-        let paths = self.desktop3p();
-        let stored = self.database.claude_desktop_profile(id)?;
         let mut routing = self.database.claude_desktop_routing()?;
         if let Some(mode) = mode {
             routing.mode = mode;
@@ -1013,9 +1020,67 @@ impl AppContext {
             }
             routing.selected_members = Some(routing.members.clone());
         }
+        let previous = self.active_desktop_uuid().ok().flatten();
+        self.apply_desktop_locked(id, routing, previous, DesktopWrite::Apply { overwrite })
+    }
+
+    pub(super) fn active_desktop_uuid(&self) -> AppResult<Option<String>> {
+        let Some(id) = self.database.active_claude_desktop_profile()? else {
+            return Ok(None);
+        };
+        Ok(Some(self.database.claude_desktop_profile(&id)?.config_uuid))
+    }
+
+    fn desktop_uuids(&self, previous: Option<&String>) -> AppResult<HashSet<String>> {
+        let mut ids: HashSet<_> = self
+            .database
+            .claude_desktop_config_uuids()?
+            .into_iter()
+            .collect();
+        ids.extend(previous.cloned());
+        Ok(ids)
+    }
+
+    pub(super) fn reconcile_desktop_after_restore(
+        &self,
+        previous: Option<String>,
+    ) -> AppResult<()> {
+        let Some(id) = self.database.active_claude_desktop_profile()? else {
+            return previous.map_or(Ok(()), |uuid| self.restore_official_locked(Some(uuid)));
+        };
+        let routing = self.database.claude_desktop_routing()?;
+        self.apply_desktop_locked(&id, routing, previous, DesktopWrite::Restore)
+            .map_err(|error| app_err!("{error}"))
+    }
+
+    fn apply_desktop_locked(
+        &self,
+        id: &str,
+        mut routing: ClaudeDesktopRouting,
+        previous: Option<String>,
+        action: DesktopWrite,
+    ) -> Result<(), ProfileApplyError> {
+        let restoring = matches!(action, DesktopWrite::Restore);
+        let paths = self.desktop3p();
+        let stored = self.database.claude_desktop_profile(id)?;
+        if !stored
+            .config_uuid
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() || c == '-')
+            || stored.config_uuid.is_empty()
+        {
+            return Err(app_err!("Claude Desktop 配置标识无效").into());
+        }
         let route = routing.mode != ClaudeDesktopMode::Direct;
-        let config = self.desktop_gateway_config(&stored, &routing)?;
-        let gateway_routes = if route {
+        // 恢复备份中实际应用的路由，保留编辑后尚未应用的供应商与聚合选择。
+        let config = match (restoring, route) {
+            (true, true) => Self::applied_routes(&routing)?,
+            (true, false) => BTreeMap::new(),
+            (false, _) => self.desktop_gateway_config(&stored, &routing)?,
+        };
+        let gateway_routes = if restoring {
+            routing.gateway_routes.clone()
+        } else if route {
             Some(
                 serde_json::to_string(&config)
                     .map_err(|error| app_err!("网关快照序列化失败: {error}"))?,
@@ -1050,7 +1115,14 @@ impl AppContext {
             }
         }
         routing.gateway_routes = gateway_routes;
-        let snapshot = render_profile(&stored, None)?;
+        let snapshot = match routing.snapshot.as_ref() {
+            Some(raw) if restoring => {
+                serde_json::from_str::<ProfileFile>(raw)
+                    .map_err(|_| app_err!("备份的桌面端配置无效"))?;
+                raw.clone()
+            }
+            _ => render_profile(&stored, None)?,
+        };
         let gateway_profile = route
             .then(|| {
                 let url = format!("http://127.0.0.1:{}", routing.port);
@@ -1059,14 +1131,9 @@ impl AppContext {
             .transpose()?;
         let profile_path = paths.profile(&stored.config_uuid);
         let meta_path = paths.meta();
-        let previous_path = self
-            .database
-            .active_claude_desktop_profile()
-            .ok()
-            .flatten()
-            .filter(|previous| previous != id)
-            .and_then(|previous| self.database.claude_desktop_profile(&previous).ok())
-            .map(|profile| paths.profile(&profile.config_uuid))
+        let previous_path = previous
+            .as_deref()
+            .map(|uuid| paths.profile(uuid))
             .filter(|path| path != &profile_path);
         let mut rollback_paths = vec![
             paths.config.clone(),
@@ -1082,20 +1149,16 @@ impl AppContext {
             std::fs::read_to_string(path)
                 .is_ok_and(|raw| !raw.trim().is_empty() && read_json_object(path, "").is_err())
         });
-        if damaged && !overwrite {
+        if damaged && !matches!(action, DesktopWrite::Apply { overwrite: true }) {
             return Err(ProfileApplyError::overwrite_required());
         }
-        if !damaged {
+        if !damaged && !restoring {
             self.harvest(&sync::SyncTrigger::BeforeLiveOverwrite {
                 client: sync::ClientId::ClaudeDesktop,
                 target_id: id.to_string(),
             })?;
         }
-        let our_uuids: HashSet<String> = self
-            .database
-            .claude_desktop_config_uuids()?
-            .into_iter()
-            .collect();
+        let our_uuids = self.desktop_uuids(previous.as_ref())?;
         let result = crate::fsutil::with_file_rollback(&rollback_paths, || {
             paths.set_deployment_mode("3p", &self.paths.config_backup)?;
             if let Some(previous) = &previous_path {
@@ -1123,6 +1186,9 @@ impl AppContext {
             });
             meta.applied_id = Some(stored.config_uuid.clone());
             write_meta(&meta, &meta_path)?;
+            if restoring {
+                return self.database.save_claude_desktop_routing(&routing);
+            }
             routing.snapshot = Some(snapshot);
             self.database.commit_claude_desktop_apply(
                 Some(id),
@@ -1150,26 +1216,23 @@ impl AppContext {
     /// （外来条目保留）。无激活且 meta 无我们的条目时幂等成功。
     pub fn claude_desktop_restore_official(&self) -> AppResult<()> {
         let _guard = self.operation_guard()?;
+        self.restore_official_locked(None)
+    }
+
+    fn restore_official_locked(&self, previous: Option<String>) -> AppResult<()> {
         let paths = self.desktop3p();
         let meta_path = paths.meta();
         let meta = read_meta(&meta_path)?.unwrap_or_default();
-        let our_uuids: HashSet<String> = self
-            .database
-            .claude_desktop_config_uuids()?
-            .into_iter()
-            .collect();
+        let our_uuids = self.desktop_uuids(previous.as_ref())?;
         let mut owned_files: Vec<PathBuf> = meta
             .entries
             .iter()
             .filter(|entry| our_uuids.contains(&entry.id))
             .map(|entry| paths.profile(&entry.id))
             .collect();
-        if let Some(active) = self
-            .database
-            .active_claude_desktop_profile()?
-            .and_then(|id| self.database.claude_desktop_profile(&id).ok())
-        {
-            let path = paths.profile(&active.config_uuid);
+        let restoring = previous.is_some();
+        if let Some(uuid) = previous.or_else(|| self.active_desktop_uuid().ok().flatten()) {
+            let path = paths.profile(&uuid);
             if !owned_files.contains(&path) {
                 owned_files.push(path);
             }
@@ -1206,6 +1269,9 @@ impl AppContext {
                 next_meta.applied_id = None;
             }
             write_meta(&next_meta, &meta_path)?;
+            if restoring {
+                return Ok(());
+            }
             self.database.commit_claude_desktop_apply(
                 None,
                 &ClaudeDesktopRouting {
@@ -2448,6 +2514,7 @@ mod tests {
             assert_eq!(restored["key"], "Bearer second-key");
             assert_eq!(restored["model"], "kimi-fixture");
             assert!(pending());
+            let backup = context.export_database().unwrap();
             let applying = context.clone();
             let id = first.id.clone();
             tauri::async_runtime::spawn_blocking(move || applying.claude_desktop_apply(&id))
@@ -2489,6 +2556,20 @@ mod tests {
             assert_eq!(response["model"], "updated-kimi");
             assert_eq!(response["key"], "Bearer unapplied-edit");
             assert!(!pending());
+            // 恢复时网关应重新使用已应用的聚合快照，未应用的编辑仍保留。
+            let restoring = context.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                restoring.import_database(backup.to_str().unwrap())
+            })
+            .await
+            .unwrap()
+            .unwrap();
+            context.get_state().unwrap();
+            assert!(pending());
+            let restored = context.database.claude_desktop_routing().unwrap();
+            assert_eq!(restored.gateway_routes, routing.gateway_routes);
+            assert_eq!(send(&applied.token).await.unwrap().status(), 401);
+            assert_eq!(send(&routing.token).await.unwrap().status(), 200);
             context.claude_desktop_restore_official().unwrap();
             assert!(!context.claude_desktop_status().unwrap().gateway_running);
             let restored = context.database.claude_desktop_routing().unwrap();
@@ -2600,6 +2681,28 @@ mod tests {
             .database
             .claude_desktop_profile(&created.id)
             .unwrap()
+    }
+
+    #[test]
+    fn restore_snapshot_desktop_switches() -> Result<(), Box<dyn std::error::Error>> {
+        let (_home, ctx) = test_context();
+        let official = ctx.export_database()?;
+        let stored = applied_profile(&ctx);
+        let backup = ctx.export_database()?;
+        let path = ctx.desktop3p().profile(&stored.config_uuid);
+        let original = std::fs::read_to_string(&path)?;
+        std::fs::write(&path, original.replace("sk-fixture", "other-key"))?;
+        ctx.restore_database(backup.file_name().unwrap().to_str().unwrap())?;
+        ctx.get_state()?;
+        assert_eq!(
+            ctx.database.claude_desktop_profile(&stored.id)?.api_key,
+            stored.api_key
+        );
+        assert_eq!(std::fs::read_to_string(&path)?, original);
+        ctx.import_database(official.to_str().unwrap())?;
+        assert!(ctx.desktop3p().applied_id()?.is_none());
+        assert!(!path.exists());
+        Ok(())
     }
 
     #[test]

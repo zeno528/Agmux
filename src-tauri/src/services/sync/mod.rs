@@ -482,10 +482,7 @@ impl AppContext {
 
 impl SyncRegistry {
     /// 收割：主动路径出错即返回，被动路径记录失败后继续检查其余客户端。
-    /// 顺序 = 注册顺序（确定）。互斥由调用方保证：两个引擎的 apply（覆盖 live 的
-    /// 临界段，含 BeforeLiveOverwrite 收割）都在 operation 锁内调用；被动路径走
-    /// harvest_passive 让路；读/捕获路径（Read/Clone/AfterCapture）不持锁，
-    /// 接受与切换的窄竞态（重构前即如此，SQLite 连接锁兜底单条写）。
+    /// 按注册顺序执行。主动回写由调用方持有操作锁，被动刷新经 harvest_passive 尝试持锁。
     pub fn harvest(
         &self,
         ctx: &AppContext,
@@ -557,11 +554,18 @@ impl SyncRegistry {
     pub fn harvest_passive(
         &self,
         ctx: &AppContext,
-        trigger: &SyncTrigger,
-        material: SyncMaterial<'_>,
-    ) {
-        match ctx.operation.try_lock() {
+        cold_start: bool,
+    ) -> Option<toml_edit::DocumentMut> {
+        let trigger = &SyncTrigger::StateRefresh;
+        // 先尝试持锁再读文件，避免恢复前读取的旧文档在恢复完成后写入新库。
+        let guard = ctx.operation.try_lock();
+        let live = ctx.live_document();
+        match guard {
             Ok(_guard) => {
+                let material = SyncMaterial {
+                    codex_document: live.as_ref(),
+                    cold_start,
+                };
                 if let Err(error) = self.harvest(ctx, trigger, material) {
                     // 内部错误也统一截断，与仓库日志规范一致（防 sqlite 报错内嵌意外长文本）
                     let brief: String = error.0.chars().take(160).collect();
@@ -578,6 +582,7 @@ impl SyncRegistry {
                 );
             }
         }
+        live
     }
 }
 
@@ -614,11 +619,7 @@ mod tests {
         context.codex_apply_profile(&profile.id).unwrap();
         // 外部改写 live：被动收割后激活快照必须收敛到最新内容
         std::fs::write(context.paths.codex_config(), "model = \"glm-5.4\"\n").unwrap();
-        registry().harvest_passive(
-            &context,
-            &SyncTrigger::StateRefresh,
-            SyncMaterial::default(),
-        );
+        registry().harvest_passive(&context, false);
         let stored = context.database.codex_profile(&profile.id).unwrap();
         assert!(stored
             .payload
@@ -627,11 +628,7 @@ mod tests {
             .unwrap_or_default()
             .contains("glm-5.4"));
         // 幂等：同内容再收割一次仍是 no-op，不报错
-        registry().harvest_passive(
-            &context,
-            &SyncTrigger::StateRefresh,
-            SyncMaterial::default(),
-        );
+        registry().harvest_passive(&context, false);
     }
 
     /// 宽松读路径的三种非正常结局必须可辨且带名（守卫契约硬要求：LiveAbsent 与

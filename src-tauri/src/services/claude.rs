@@ -1029,9 +1029,10 @@ impl AppContext {
 
     /// 捕获完整 settings.json，不改变 live 文件。
     pub fn claude_capture(&self, name: &str) -> AppResult<ClaudeProfileDetail> {
+        let _guard = self.operation_guard()?;
         let text = std::fs::read_to_string(self.claude_settings_path())
             .map_err(|error| app_err!("读取 Claude settings.json 失败: {error}"))?;
-        let detail = self.claude_save(
+        let detail = self.claude_save_locked(
             None,
             ClaudeProfileInput {
                 name: name.to_string(),
@@ -1051,9 +1052,17 @@ impl AppContext {
     pub fn claude_save(
         &self,
         id: Option<&str>,
-        mut input: ClaudeProfileInput,
+        input: ClaudeProfileInput,
     ) -> AppResult<ClaudeProfileDetail> {
         let _guard = self.operation_guard()?;
+        self.claude_save_locked(id, input)
+    }
+
+    fn claude_save_locked(
+        &self,
+        id: Option<&str>,
+        mut input: ClaudeProfileInput,
+    ) -> AppResult<ClaudeProfileDetail> {
         if input.kind.as_deref() == Some("claude-account") {
             let mut document =
                 parse_settings_document(input.raw_settings.as_deref().unwrap_or("{}"))?;
@@ -3919,11 +3928,7 @@ API_KEY = "secret"
         // 外部改写 live：get_state 同一条被动路径必须收敛进激活快照
         let drifted = r#"{"env":{"ANTHROPIC_BASE_URL":"https://drift.example","ANTHROPIC_AUTH_TOKEN":"drift"}}"#;
         std::fs::write(context.claude_settings_path(), drifted).unwrap();
-        crate::services::sync::registry().harvest_passive(
-            &context,
-            &sync::SyncTrigger::StateRefresh,
-            sync::SyncMaterial::default(),
-        );
+        crate::services::sync::registry().harvest_passive(&context, false);
         assert!(context.get_state().unwrap().sync_failures.is_empty());
         let last_valid = context
             .database
@@ -3941,11 +3946,7 @@ API_KEY = "secret"
             r#"{"env":{"ANTHROPIC_BASE_URL":"https://drift.example"},"hooks":{"Stop":[]},}"#,
         )
         .unwrap();
-        crate::services::sync::registry().harvest_passive(
-            &context,
-            &sync::SyncTrigger::StateRefresh,
-            sync::SyncMaterial::default(),
-        );
+        crate::services::sync::registry().harvest_passive(&context, false);
         let state = context.get_state().unwrap();
         let failure = state
             .sync_failures
@@ -3966,11 +3967,7 @@ API_KEY = "secret"
 
         // 修好后同一路径自愈
         std::fs::write(context.claude_settings_path(), drifted).unwrap();
-        crate::services::sync::registry().harvest_passive(
-            &context,
-            &sync::SyncTrigger::StateRefresh,
-            sync::SyncMaterial::default(),
-        );
+        crate::services::sync::registry().harvest_passive(&context, false);
         assert!(context
             .database
             .claude_profile(&profile.id)

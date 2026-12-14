@@ -114,6 +114,20 @@ impl AppContext {
         Ok(true)
     }
 
+    pub(crate) async fn restore_with_accounts(
+        &self,
+        oauth: &crate::auth::codex_oauth::CodexOAuthManager,
+        restore: impl FnOnce(&Self) -> AppResult<()> + Send + 'static,
+    ) -> AppResult<()> {
+        let _activation = self.activation.lock().await;
+        let _restore = oauth.restore_lock.write().await;
+        let ctx = self.clone();
+        tauri::async_runtime::spawn_blocking(move || restore(&ctx))
+            .await
+            .map_err(|error| app_err!("恢复数据库任务失败: {error}"))??;
+        oauth.reload_from_database().await
+    }
+
     /// 从用户选择的备份文件导入并恢复。
     pub fn import_database(&self, path: &str) -> AppResult<()> {
         let source = PathBuf::from(path);
@@ -199,6 +213,7 @@ impl AppContext {
     fn restore_database_from_path(&self, path: &Path) -> AppResult<()> {
         let _guard = self.operation_guard()?;
         let previous_mcp = self.database.mcp_server_records()?;
+        let previous_desktop = self.active_desktop_uuid()?;
         // 恢复会整表替换 claude_profiles / app_state：先记下恢复前的激活行，
         // 恢复后把 live settings.json 的托管键收敛到恢复出的激活位（回到备份时刻状态）
         let previous_profile = self
@@ -229,7 +244,7 @@ impl AppContext {
             ],
             || {
                 let has_mcp = self.database.restore_from_backup(path)?;
-                let result = (|| {
+                let result = self.with_restored_codex_live(has_mcp, || {
                     let restored_profile = self
                         .database
                         .active_claude_profile()?
@@ -244,8 +259,9 @@ impl AppContext {
                     if has_mcp {
                         self.write_mcp_to_live_from_database(&previous_mcp)?;
                     }
-                    Ok(())
-                })();
+                    // 最后切换桌面端，确保网关发布后不再有其他客户端写入可能失败。
+                    self.reconcile_desktop_after_restore(previous_desktop)
+                });
                 if let Err(error) = result {
                     self.database
                         .restore_from_backup(&backup)

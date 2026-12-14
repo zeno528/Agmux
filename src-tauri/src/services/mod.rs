@@ -274,15 +274,7 @@ impl AppContext {
         // 被动回写统一走时机层（StateRefresh 覆盖启动预发/窗口激活/页内刷新）；
         // 已解析的 live 文档直接复用，不在启动路径二次读盘；
         // 操作锁被切换/应用占用时本轮跳过，下一轮激活自愈
-        let live = self.live_document();
-        sync::registry().harvest_passive(
-            self,
-            &sync::SyncTrigger::StateRefresh,
-            sync::SyncMaterial {
-                codex_document: live.as_ref(),
-                cold_start,
-            },
-        );
+        let live = sync::registry().harvest_passive(self, cold_start);
         let settings = self.settings()?;
         let profiles = self.database.codex_profiles()?;
         // 激活状态只来自手动应用（显式状态或应用事件），不做 live 配置推断，

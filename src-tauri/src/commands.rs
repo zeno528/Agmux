@@ -914,10 +914,9 @@ pub async fn import_database(
     state: State<'_, AppContext>,
     oauth: State<'_, CodexOAuthState>,
 ) -> AppResult<()> {
-    state.import_database(&path)?;
-    // 数据库整体替换后，内存中的订阅账号同步重载
-    oauth.0.reload_from_database()?;
-    Ok(())
+    state
+        .restore_with_accounts(&oauth.0, move |ctx| ctx.import_database(&path))
+        .await
 }
 
 #[tauri::command]
@@ -931,9 +930,9 @@ pub async fn restore_database(
     state: State<'_, AppContext>,
     oauth: State<'_, CodexOAuthState>,
 ) -> AppResult<()> {
-    state.restore_database(&name)?;
-    oauth.0.reload_from_database()?;
-    Ok(())
+    state
+        .restore_with_accounts(&oauth.0, move |ctx| ctx.restore_database(&name))
+        .await
 }
 
 #[tauri::command]

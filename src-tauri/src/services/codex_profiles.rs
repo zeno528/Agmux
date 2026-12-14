@@ -71,6 +71,7 @@ impl AppContext {
     }
 
     pub fn codex_capture_profile(&self, name: &str) -> AppResult<CodexProfileSummary> {
+        let _guard = self.operation_guard()?;
         let name = validated_name(name)?;
         let mut payload = codex_config::read_profile(&self.paths.codex_config())?;
         // 保存完整配置原文，编辑页按完整文件展示/编辑
@@ -315,6 +316,7 @@ impl AppContext {
 
     /// 完整复制供应商（配置、关联文件、图标、账号绑定），新供应商名加 `copy` 后缀，同名时追加序号。
     pub fn codex_duplicate_profile(&self, id: &str) -> AppResult<CodexProfileSummary> {
+        let _guard = self.operation_guard()?;
         // 使用中的供应商：先把 live 的 config/models.json 改动同步回快照，副本取到最新状态；
         // 非激活配置不参与 live→库同步，不发起也不留日志
         let active = self.is_active_profile(id)?;
@@ -378,6 +380,11 @@ impl AppContext {
     }
 
     pub fn codex_get_profile(&self, id: &str) -> AppResult<CodexProfileDetail> {
+        let _guard = self.operation_guard()?;
+        self.codex_get_profile_locked(id)
+    }
+
+    fn codex_get_profile_locked(&self, id: &str) -> AppResult<CodexProfileDetail> {
         // 打开激活供应商的编辑页：先把外部改动同步回数据库快照；
         // 非激活配置不参与 live→库同步（结局注定 TargetMismatch），不发起也不留日志
         let active = self.is_active_profile(id)?;
@@ -514,7 +521,7 @@ impl AppContext {
         fast: Option<bool>,
     ) -> AppResult<CodexProfileDetail> {
         let _operation = self.operation_guard()?;
-        let detail = self.codex_get_profile(id)?;
+        let detail = self.codex_get_profile_locked(id)?;
         if fast.is_some() && (detail.auth_source.is_none() || detail.provider.is_some()) {
             return Err(app_err!("快速模式只支持官方 ChatGPT 订阅配置"));
         }
@@ -650,7 +657,7 @@ impl AppContext {
             stored.name,
             fields.join(",")
         );
-        self.codex_get_profile(id)
+        self.codex_get_profile_locked(id)
     }
 
     pub fn codex_update_profile(
