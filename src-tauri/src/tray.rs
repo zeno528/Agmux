@@ -38,7 +38,7 @@ fn tray_icon(lightweight: bool) -> Image<'static> {
     let width = icon.width() as usize;
     let center = width as f32 * 0.82;
     let radius = width as f32 * 0.135;
-    for (i, pixel) in rgba.chunks_exact_mut(4).enumerate() {
+    for (i, pixel) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let x = (i % width) as f32 + 0.5 - center;
         let y = (i / width) as f32 + 0.5 - center;
         let distance = x.hypot(y);
