@@ -1,11 +1,11 @@
-import { Activity, Check, Layers2, Play, Plus, Plug, RefreshCw, Route } from "lucide-react";
+import { Activity, ArrowRight, Check, Layers2, Play, Plus, Plug, RefreshCw, Route } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { DndContext, DragOverlay, closestCenter } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { createPortal } from "react-dom";
 import { api } from "../../api";
-import { AppTabBar } from "../../components/AppTabBar";
+import { AppSegmentedControl } from "../../components/AppSegmentedControl";
 import { AppTooltip } from "../../components/AppTooltip";
 import { AppSelect } from "../../components/AppSelect";
 import { EmptyStateCard } from "../../components/EmptyStateCard";
@@ -135,7 +135,9 @@ export default function ClaudeDesktopProfilesView({ activeId, status, onChanged,
 
   const refresh = async () => {
     try {
-      setItems(await loadClaudeDesktopProfiles(true));
+      const profiles = await loadClaudeDesktopProfiles(true);
+      setItems(profiles);
+      return profiles;
     } catch (error) {
       feedback.error(String(error));
     } finally {
@@ -175,11 +177,17 @@ export default function ClaudeDesktopProfilesView({ activeId, status, onChanged,
     }
   };
 
-  const closeEdit = async () => {
+  const closeEdit = async (savedId?: string) => {
     setEditingProfile(null);
     setEditDetail(null);
     setCreatingProfile(false);
-    await refresh();
+    const profiles = await refresh();
+    if (savedId && profiles) {
+      const saved = profiles.find(({ id }) => id === savedId);
+      feedback.success(mode === "direct" && saved?.requires_routing
+        ? t("modes.savedForRouting", { name: saved.name })
+        : creatingProfile ? tProfiles("edit.providerAdded") : tProfiles("edit.providerUpdated"));
+    }
     onChanged();
   };
 
@@ -227,34 +235,28 @@ export default function ClaudeDesktopProfilesView({ activeId, status, onChanged,
         profile={editingProfile}
         create={creatingProfile}
         initialDetail={editDetail}
-        onBack={() => void closeEdit()}
+        onBack={closeEdit}
       />
     );
   }
 
   const applyDesktopProfile = async (profile: ClaudeDesktopProfileSummary) => {
     if (busy) return;
-    let targetMode = mode;
-    const nextMembers = targetMode === "aggregate"
+    const nextMembers = mode === "aggregate"
       ? [...new Set([profile.id, ...members.filter((id) => items.some((item) => item.id === id))])]
       : status.members;
-    setBusy(targetMode === "aggregate" ? "apply" : true);
+    setBusy(mode === "aggregate" ? "apply" : true);
     try {
-      if (targetMode === "direct" && profile.requires_routing) {
-        if (!await feedback.confirm({ title: t("modes.mappingTitle"), description: t("modes.mappingDescription"), confirmText: t("modes.useRouting") })) return;
-        targetMode = "route";
-      }
       const applied = await applyProfileWithConfirmation(
-        (overwrite) => api.claudeDesktopApplyProfile(profile.id, overwrite, targetMode, nextMembers),
+        (overwrite) => api.claudeDesktopApplyProfile(profile.id, overwrite, mode, nextMembers),
         () => feedback.confirm({ title: t("writeback.overwriteTitle", { ns: "common" }), description: t("writeback.overwriteDescription", { ns: "common", file: "claude_desktop_config.json", name: profile.name }), confirmText: t("writeback.overwriteConfirm", { ns: "common" }), destructive: true }),
       );
       if (!applied) return;
-      if (targetMode === "aggregate") setMembers(nextMembers);
-      setMode(targetMode);
+      if (mode === "aggregate") setMembers(nextMembers);
       feedback.success(t("status.applyRestartHint"));
       await refresh();
       await onChanged();
-      if (targetMode === "aggregate") setDefaultDraft(undefined);
+      if (mode === "aggregate") setDefaultDraft(undefined);
     } catch (error) {
       feedback.error(String(error));
     } finally {
@@ -338,6 +340,16 @@ export default function ClaudeDesktopProfilesView({ activeId, status, onChanged,
 
   const appliedMembers = [...new Set([...(activeId ? [activeId] : []), ...status.members])];
   const membershipChanged = members.length !== appliedMembers.length || members.some((id) => !appliedMembers.includes(id));
+  const directItems = items.filter((profile) => !profile.requires_routing);
+  const visibleItems = mode === "direct" ? directItems : items;
+  const hiddenCount = items.length - visibleItems.length;
+  const activeProfile = items.find(({ id }) => id === activeId);
+  const showApplied = activeProfile && (mode !== status.mode || !visibleItems.includes(activeProfile));
+  const routeLink = (
+    <button type="button" className="inline-flex items-center gap-1 font-medium text-accent" onClick={() => setMode("route")}>
+      {t("modes.viewRouting")}<ArrowRight size={14} aria-hidden="true" />
+    </button>
+  );
   const aggregate = mode === "aggregate";
   const selectedMembers = items.filter((profile) => members.includes(profile.id));
   const selectedDefault = defaultDraft === undefined
@@ -378,30 +390,44 @@ export default function ClaudeDesktopProfilesView({ activeId, status, onChanged,
         </div>
       </header>
       <div className="settings-tab-bar flex items-center gap-1">
-        <AppTabBar selected={mode} onSelect={setMode} label={t("modes.label")} items={modes.map((id) => {
-          const Icon = icons[id];
-          return {
-            id,
-            label: t(`modes.${id}`),
-            icon: <Icon size={16} strokeWidth={2} aria-hidden="true" />,
-          };
-        })} />
+        <AppSegmentedControl role="tablist" label={t("modes.label")} selectedIndex={modes.indexOf(mode)}
+          className="h-[var(--toolbar-control-height)] w-96 max-w-full">
+          {modes.map((id) => {
+            const Icon = icons[id];
+            return (
+              <button key={id} type="button" role="tab" aria-selected={mode === id} className="apple-action-button" onClick={() => setMode(id)}>
+                <Icon size={16} aria-hidden="true" />
+                {t(`modes.${id}`)}
+                {loaded && id !== "aggregate" ? <span className="muted tabular-nums">{id === "direct" ? directItems.length : items.length}</span> : null}
+              </button>
+            );
+          })}
+        </AppSegmentedControl>
         <AppTooltip label={t("modes.label")}>
           <div className="field-subtitle">{t("modes.label")}</div>
           {modes.map((id) => <p key={id} className="muted meta-xs"><strong className="font-semibold">{t(`modes.${id}`)}</strong>{" · "}{t(`modes.${id}Hint`)}</p>)}
         </AppTooltip>
-        {activeId && <span className="shrink-0 whitespace-nowrap rounded-full bg-(--selection-bg) px-2.5 py-1 text-sm font-semibold" role="status">{t("modes.appliedMode", { mode: t(`modes.${status.mode}`) })}</span>}
-        {/* 与标签项同一套外观，靠到行尾：紧挨模式标签时，切模式容易误点 */}
         <button type="button" className="settings-tab ml-auto flex h-10 items-center gap-1.5 rounded-md px-3 text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]" onClick={() => setDiagnosticsOpen(true)}>
           <Activity size={16} strokeWidth={2} aria-hidden="true" /><span>{t("diagnostics.title")}</span>
         </button>
       </div>
       <div className="apple-edit-content">
+        <div className="mb-3 flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
+          <p className="muted">{t(`modes.${mode}Summary`)}</p>
+          {showApplied ? <span className="truncate rounded-full bg-(--selection-bg) px-2.5 py-1 font-semibold" role="status">
+            {t("modes.appliedMode", { mode: t(`modes.${status.mode}`), name: activeProfile.name })}
+          </span> : null}
+        </div>
         {activeId && status.mode !== "direct" && !status.gateway_running ? <p className="setting-description mb-4" role="status">{t("modes.gatewayStopped")}</p> : null}
         {!status.installed ? <p className="setting-description mb-4">{t("status.notInstalledHint")}</p> : null}
         {!loaded ? <EmptyStateCard icon={<Layers2 size={18} strokeWidth={2} />} loading>{null}</EmptyStateCard> : items.length === 0 ? (
           <EmptyStateCard icon={<Layers2 size={18} strokeWidth={2} />}>
             <p className="muted">{t("list.emptyHint")}</p>
+          </EmptyStateCard>
+        ) : !visibleItems.length ? (
+          <EmptyStateCard icon={<Plug size={18} />}>
+            <p className="muted">{t("modes.noDirect")}</p>
+            {routeLink}
           </EmptyStateCard>
         ) : (
           <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={onDragStart} onDragCancel={onDragCancel} onDragEnd={onDragEnd}>
@@ -429,14 +455,20 @@ export default function ClaudeDesktopProfilesView({ activeId, status, onChanged,
                   </div>
                 </div>
               ) : null}
-              <SortableContext items={items.map((item) => item.id)} strategy={verticalListSortingStrategy}>
-                {items.map((profile) => <ClaudeDesktopProfileCard key={profile.id} profile={profile}
+              <SortableContext items={visibleItems.map((item) => item.id)} strategy={verticalListSortingStrategy}>
+                {visibleItems.map((profile) => <ClaudeDesktopProfileCard key={profile.id} profile={profile}
                   active={profile.id === activeId} live={mode === status.mode && profile.id === activeId} reapply={mode !== status.mode || profile.has_unapplied_changes || (mode !== "direct" && !status.gateway_running)}
                   busy={working} testing={testingId === profile.id} activationEpoch={activationEpoch} coldStart={coldStart} balanceCache={balanceCache}
                   member={members.includes(profile.id)} savingMembers={savingMembers} onMember={aggregate ? () => void toggleMember(profile.id) : undefined}
                   defaultMember={aggregate && selectedDefault?.id === profile.id}
                   onEdit={() => void openEdit(profile)} onApply={aggregate ? undefined : () => void applyDesktopProfile(profile)} onDuplicate={() => void duplicateProfile(profile)} onTest={() => void testProfile(profile)} onRemove={() => void deleteProfile(profile)} />)}
               </SortableContext>
+              {hiddenCount > 0 ? (
+                <div className="muted flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-sm">
+                  <span>{t("modes.requiresRouting", { count: hiddenCount })}</span>
+                  {routeLink}
+                </div>
+              ) : null}
             </div>
             {createPortal(<DragOverlay dropAnimation={null}>{dragPreview ? <CardDragPreview card={dragPreview} /> : null}</DragOverlay>, document.body)}
           </DndContext>

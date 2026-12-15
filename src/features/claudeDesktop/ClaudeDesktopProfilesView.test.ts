@@ -28,7 +28,7 @@ describe("remembered aggregate selection", () => {
   });
 });
 
-describe("aggregate banner", () => {
+describe("Claude Desktop 供应商列表", () => {
   // mock 掉 createPortal 后 document.body 仍会作为参数求值，给个桩
   (globalThis as { document?: unknown }).document = { body: { nodeType: 1 } };
   const summary = (id: string, name: string): ClaudeDesktopProfileSummary => ({
@@ -47,6 +47,37 @@ describe("aggregate banner", () => {
   ));
   const applyButton = (html: string) => html.match(/<button\b[^>]*aria-label="(?:应用聚合|已应用)"[^>]*>/)?.[0] ?? "";
 
+  it("直连只展示可直接使用的配置，路由和聚合保留全部配置", () => {
+    setupI18n("zh-CN");
+    setClaudeDesktopProfilesCache([summary("p1", "First"), { ...summary("p2", "Second"), requires_routing: true }]);
+    const direct = render("p1", status({ mode: "direct" }));
+    expect(direct).toContain("First");
+    expect(direct).not.toContain("Second");
+    expect(direct).toContain("另有 1 家供应商需要通过路由使用");
+    expect(direct).toContain("查看路由");
+    expect(direct).toContain('aria-pressed="true"');
+    for (const mode of ["route", "aggregate"] as const) {
+      const all = render("p1", status({ mode }));
+      expect(all).toContain("First");
+      expect(all).toContain("Second");
+      expect(all).not.toContain("查看路由");
+    }
+  });
+
+  it("直连无匹配项时保留路由入口和已生效配置，完全没有配置时显示新增引导", () => {
+    setupI18n("zh-CN");
+    setClaudeDesktopProfilesCache([{ ...summary("p1", "First"), requires_routing: true, has_unapplied_changes: true }]);
+    const direct = render("p1", status({ mode: "direct" }));
+    expect(direct).toContain("当前没有支持直连的供应商");
+    expect(direct).toContain("当前生效 · 直连 · First");
+    expect(direct).toContain("查看路由");
+    expect(direct).not.toContain('aria-pressed=');
+    setClaudeDesktopProfilesCache([]);
+    const empty = render(null, status({ mode: "direct" }));
+    expect(empty).not.toContain("查看路由");
+    expect(empty).toContain("添加供应商");
+  });
+
   it("聚合卡片只负责勾选，应用由配置栏统一处理", () => {
     setupI18n("zh-CN");
     setClaudeDesktopProfilesCache([summary("p1", "First"), summary("p2", "Second")]);
@@ -55,7 +86,7 @@ describe("aggregate banner", () => {
     expect(applied).toContain("默认供应商");
     expect(applied).toContain("已选 2 家");
     expect(applied).not.toContain("有更改未应用");
-    expect(applied).toContain("当前生效 · 聚合");
+    expect(applied).not.toContain("当前生效 · 聚合");
     expect(applied.match(/type="checkbox"/g)).toHaveLength(2);
     expect(applied).not.toMatch(/<button[^>]*aria-pressed=/);
     expect(applyButton(applied)).toContain('aria-label="已应用"');

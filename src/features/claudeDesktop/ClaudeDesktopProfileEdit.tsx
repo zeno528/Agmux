@@ -16,7 +16,7 @@ interface ClaudeDesktopProfileEditProps {
   profile: ClaudeDesktopProfileSummary | null;
   create?: boolean;
   initialDetail?: ClaudeDesktopProfileDetail | null;
-  onBack: () => void;
+  onBack: (savedId?: string) => void;
 }
 
 type SlotState = { name: string; label: string; supports1m: boolean };
@@ -145,7 +145,7 @@ function ClaudeDesktopEditor({ profile, create = false, initialDetail = null, on
     setSaving(true);
     try {
       if (!apiKey.trim() && !await confirmSaveWithoutKey(feedback, tProfiles)) return;
-      await api.claudeDesktopSaveProfile({
+      const saved = await api.claudeDesktopSaveProfile({
         id: profile?.id,
         name: name.trim(),
         kind,
@@ -166,8 +166,7 @@ function ClaudeDesktopEditor({ profile, create = false, initialDetail = null, on
         description: description.trim() || null,
         fetchedModels: fetchedModels.length ? fetchedModels : null,
       });
-      feedback.success(create ? tProfiles("edit.providerAdded") : tProfiles("edit.providerUpdated"));
-      onBack();
+      onBack(saved.id);
     } catch (error) {
       feedback.error(String(error));
     } finally {
