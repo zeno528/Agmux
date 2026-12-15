@@ -71,8 +71,8 @@ describe("ProfileCard 官网入口", () => {
     expect(styles).not.toContain(".profile-list > .apple-group.is-active:not(.brand-gradient-surface)");
     expect(styles).toContain("--brand-gradient-start: #263b63;");
     expect(styles).toContain("--brand-gradient-middle: #3f72b8;");
-    expect(styles).toContain("--brand-gradient-start-mix: 42%;");
-    expect(styles).toContain("--brand-gradient-middle-mix: 58%;");
+    expect(styles).toContain("--brand-gradient-start-mix: 17%;");
+    expect(styles).toContain("--brand-gradient-middle-mix: 24%;");
     expect(styles).toContain(":root.dark {\n  color-scheme: dark;");
     expect(styles).toContain(".brand-gradient-surface {\n  background-image: linear-gradient(90deg, color-mix(in srgb, var(--brand-gradient-start) var(--brand-gradient-start-mix), transparent) 0%, color-mix(in srgb, var(--brand-gradient-blend) var(--brand-gradient-blend-mix), transparent) 20%, color-mix(in srgb, var(--brand-gradient-middle) var(--brand-gradient-middle-mix), transparent) 40%, color-mix(in srgb, var(--brand-gradient-middle) var(--brand-gradient-fade-mix), transparent) 58%, transparent 100%);");
   });

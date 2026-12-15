@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// 同步 skill 指针：.codex/skills/<name>/SKILL.md 是唯一正本（随仓库分发），
+// 同步 skill 指针：.codex/skills/<name>/SKILL.md 是唯一正本，
 // 本脚本为每个正本生成 .claude/skills/<name>/SKILL.md 指针文件（.claude/ 被 gitignore，属本地物料）。
 // 触发：pnpm install（postinstall）或手动 pnpm skills:sync。新增/修改 skill 只改正本，重跑本脚本即可。
-import { readdirSync, readFileSync, rmSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { readdirSync, readFileSync, lstatSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -32,41 +32,71 @@ function pointer(name, description) {
     "",
     `# ${name}（指针）`,
     "",
-    `本 skill 的正本在 \`.codex/skills/${name}/SKILL.md\`（随仓库分发、单一事实来源，\`.claude/\` 被 gitignore）。你应该立即用 Read 工具完整读取该文件，并严格遵循其全部 Instructions 执行；不要只凭本指针行动。`,
+    `本 skill 的正本在 \`.codex/skills/${name}/SKILL.md\`（单一事实来源，\`.claude/\` 被 gitignore）。你应该立即用 Read 工具完整读取该文件，并严格遵循其全部 Instructions 执行；不要只凭本指针行动。`,
     "",
     "修改本 skill 时只改正本，然后运行 `pnpm skills:sync`；本文件由脚本生成，勿手改。",
     "",
   ].join("\n");
 }
 
-const canonical = existsSync(SOURCE)
-  ? readdirSync(SOURCE, { withFileTypes: true }).filter((entry) => entry.isDirectory())
-  : [];
-mkdirSync(TARGET, { recursive: true });
-
-let created = 0;
-for (const dir of canonical) {
-  const sourcePath = join(SOURCE, dir.name, "SKILL.md");
-  if (!existsSync(sourcePath)) continue;
-  const { name, description } = readFrontmatter(readFileSync(sourcePath, "utf8"));
-  if (name !== dir.name) throw new Error(`正本目录名 ${dir.name} 与 frontmatter name ${name} 不一致`);
-  mkdirSync(join(TARGET, dir.name), { recursive: true });
-  writeFileSync(join(TARGET, dir.name, "SKILL.md"), pointer(name, description));
-  created += 1;
+function isPointer(text) {
+  const header = /^---\r?\nname: .+\r?\ndescription: .+\r?\n---\r?\n\r?\n/.exec(text);
+  return header && text.slice(header[0].length).split(/\r?\n/, 1)[0] === MARKER;
 }
 
-// 清理孤儿：脚本生成的指针若正本已删除则移除；无生成标记的目录视为个人本地 skill，不动
-let removed = 0;
-for (const dir of readdirSync(TARGET, { withFileTypes: true })) {
-  if (!dir.isDirectory()) continue;
-  const pointerPath = join(TARGET, dir.name, "SKILL.md");
-  if (!existsSync(pointerPath)) continue;
-  const text = readFileSync(pointerPath, "utf8");
-  if (!text.includes(MARKER)) continue;
-  if (!canonical.some((entry) => entry.name === dir.name)) {
-    rmSync(join(TARGET, dir.name), { recursive: true });
-    removed += 1;
+const stat = (path) => lstatSync(path, { throwIfNoEntry: false });
+// 父目录也不跟随链接。整个正本目录不可用时，不能把所有指针当成孤儿。
+for (const path of [join(ROOT, ".codex"), SOURCE, join(ROOT, ".claude"), TARGET]) {
+  if (stat(path)?.isSymbolicLink()) {
+    console.warn(`跳过 skills 同步：${path} 是符号链接`);
+    process.exit(0);
   }
 }
+if (!stat(SOURCE)?.isDirectory()) {
+  console.warn("跳过 skills 同步：缺少 .codex/skills");
+  process.exit(0);
+}
+mkdirSync(TARGET, { recursive: true });
 
-console.log(`skills 同步完成：${created} 个指针${removed ? `，清理 ${removed} 个孤儿` : ""}`);
+let synced = 0;
+let removed = 0;
+for (const dir of new Set([...readdirSync(SOURCE), ...readdirSync(TARGET)])) {
+  const from = join(SOURCE, dir);
+  const to = join(TARGET, dir);
+  const sourceDir = stat(from);
+  const targetDir = stat(to);
+  if (!sourceDir?.isDirectory() && !targetDir?.isDirectory()) continue;
+  if ((sourceDir && !sourceDir.isDirectory()) || (targetDir && !targetDir.isDirectory())) {
+    console.warn(`跳过 ${dir}：目录为符号链接或路径冲突`);
+    continue;
+  }
+  const sourcePath = join(from, "SKILL.md");
+  const pointerPath = join(to, "SKILL.md");
+  const source = stat(sourcePath);
+  const target = stat(pointerPath);
+  if ((source && !source.isFile()) || (target && (!target.isFile() || target.nlink !== 1))) {
+    console.warn(`跳过 ${dir}：SKILL.md 为链接或非常规文件`);
+    continue;
+  }
+  const current = target && readFileSync(pointerPath, "utf8");
+  if (target && !isPointer(current)) {
+    if (source) console.warn(`同名冲突：保留手写文件 ${pointerPath}`);
+    continue;
+  }
+  if (!source) {
+    // 只移除生成的文件，保留同目录中的个人资料。
+    if (target) {
+      unlinkSync(pointerPath);
+      removed += 1;
+    }
+    continue;
+  }
+  const { name, description } = readFrontmatter(readFileSync(sourcePath, "utf8"));
+  if (name !== dir) throw new Error(`正本目录名 ${dir} 与 frontmatter name ${name} 不一致`);
+  const next = pointer(name, description);
+  if (!targetDir) mkdirSync(to);
+  if (current !== next) writeFileSync(pointerPath, next, { flag: target ? "w" : "wx" });
+  synced += 1;
+}
+
+console.log(`skills 同步完成：${synced} 个指针${removed ? `，清理 ${removed} 个孤儿` : ""}`);

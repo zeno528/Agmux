@@ -31,13 +31,13 @@
   /* 配置卡片与独立列表卡片共用的全局描边 */
   --card-edge-shadow: 0 0 0 0.5px var(--panel-border);
   --panel-divider: rgba(60, 60, 67, 0.1);
-  --brand-gradient-start: #263b63;
+  --brand-gradient-start: #639bff;
   --brand-gradient-middle: #3f72b8;
-  --brand-gradient-start-mix: 42%;
-  --brand-gradient-middle-mix: 21%;
+  --brand-gradient-start-mix: 17%;
+  --brand-gradient-middle-mix: 8%;
   --brand-gradient-blend: color-mix(in srgb, var(--brand-gradient-start) 55%, var(--brand-gradient-middle));
-  --brand-gradient-blend-mix: 31%;
-  --brand-gradient-fade-mix: 11%;
+  --brand-gradient-blend-mix: 13%;
+  --brand-gradient-fade-mix: 5%;
   /* 品牌本色（主题不变量，两套主题同值）：Claude 星芒的品牌橙，启停状态只调不透明度 */
   --brand-claude: #d97757;
   --text-primary: #1c1c1e;
@@ -155,10 +155,11 @@
   --panel-ring: rgba(255, 255, 255, 0.14);
   --card-edge-shadow: 0 0 0 0.5px var(--panel-ring);
   --panel-divider: rgba(255, 255, 255, 0.1);
-  --brand-gradient-start-mix: 78%;
-  --brand-gradient-middle-mix: 58%;
-  --brand-gradient-blend-mix: 68%;
-  --brand-gradient-fade-mix: 38%;
+  --brand-gradient-start: #263b63;
+  --brand-gradient-start-mix: 48%;
+  --brand-gradient-middle-mix: 24%;
+  --brand-gradient-blend-mix: 36%;
+  --brand-gradient-fade-mix: 13%;
   --text-primary: #ffffff;
   --text-secondary-rgb: 255 255 255;
   --hover-bg: rgb(255 255 255 / 0.08);

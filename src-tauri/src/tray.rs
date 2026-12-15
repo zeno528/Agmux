@@ -5,6 +5,7 @@ use std::sync::{
 
 use serde::Serialize;
 use tauri::{
+    image::Image,
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager,
@@ -25,6 +26,31 @@ use crate::{
 pub const ICON: &[u8] = include_bytes!("../icons/tray-macos.png");
 #[cfg(not(target_os = "macos"))]
 pub const ICON: &[u8] = include_bytes!("../icons/128x128.png");
+
+fn tray_icon(lightweight: bool) -> Image<'static> {
+    let icon = Image::from_bytes(ICON).expect("托盘图标解码失败");
+    if !lightweight {
+        return icon;
+    }
+
+    // 右下角留出透明隔圈，macOS 模板图标由系统着色。
+    let mut rgba = icon.rgba().to_vec();
+    let width = icon.width() as usize;
+    let center = width as f32 * 0.82;
+    let radius = width as f32 * 0.135;
+    for (i, pixel) in rgba.chunks_exact_mut(4).enumerate() {
+        let x = (i % width) as f32 + 0.5 - center;
+        let y = (i / width) as f32 + 0.5 - center;
+        let distance = x.hypot(y);
+        if distance < radius + 0.5 {
+            pixel[..3].copy_from_slice(&[0, 184, 135]);
+            pixel[3] = (255.0 * (radius + 0.5 - distance).min(1.0)) as u8;
+        } else if distance < width as f32 * 0.20 {
+            pixel[3] = 0;
+        }
+    }
+    Image::new_owned(rgba, icon.width(), icon.height())
+}
 
 struct TrayState {
     language: Mutex<String>,
@@ -180,13 +206,13 @@ pub fn setup(
     // 首帧前仍只构建菜单骨架，供应商在前端加载状态后填充。
     let empty = ClientId::ALL.map(|client| (client, TrayProfiles::default()));
     let menu = tray_menu(app, &language, &empty)?;
-    TrayIconBuilder::with_id("main")
+    let _tray = TrayIconBuilder::with_id("main")
         .tooltip(if cfg!(debug_assertions) {
             "Agmux DEV"
         } else {
             "Agmux"
         })
-        .icon(tauri::image::Image::from_bytes(ICON).expect("托盘图标解码失败"))
+        .icon(tray_icon(false))
         .icon_as_template(cfg!(target_os = "macos"))
         .menu(&menu)
         .show_menu_on_left_click(show_menu_on_left_click)
@@ -224,6 +250,14 @@ pub fn setup(
             }
         })
         .build(app)?;
+    #[cfg(target_os = "macos")]
+    _tray.with_inner_tray_icon(|tray| {
+        if let Some(item) = tray.ns_status_item() {
+            // 换图时先设置原图再缩放，使用系统方形占位避免菜单栏瞬间扩宽。
+            const NS_SQUARE_STATUS_ITEM_LENGTH: f64 = -2.0;
+            item.setLength(NS_SQUARE_STATUS_ITEM_LENGTH);
+        }
+    })?;
     Ok(())
 }
 
@@ -253,6 +287,13 @@ pub fn refresh(app: &AppHandle, language: Option<String>) -> AppResult<()> {
 pub fn set_lightweight_checked(app: &AppHandle, checked: bool) {
     if let Err(error) = app.state::<TrayState>().lightweight.set_checked(checked) {
         log::warn!("更新轻量模式菜单状态失败: {error}");
+    }
+    if let Some(tray) = app.tray_by_id("main") {
+        if let Err(error) =
+            tray.set_icon_with_as_template(Some(tray_icon(checked)), cfg!(target_os = "macos"))
+        {
+            log::warn!("更新轻量模式托盘图标失败: {error}");
+        }
     }
 }
 
