@@ -2249,6 +2249,8 @@ fn chatgpt_quota_maps_windows_to_remaining_display_data() {
             available_count: Some(2),
         }),
         rate_limit: Some(connections::ChatgptRateLimit {
+            allowed: None,
+            limit_reached: None,
             primary_window: Some(connections::ChatgptRateLimitWindow {
                 used_percent: Some(18.0),
                 limit_window_seconds: Some(18_000),
@@ -2293,6 +2295,8 @@ fn chatgpt_quota_uses_a_seven_day_primary_window_without_faking_five_hours() {
     let info = connections::chatgpt_quota_info(connections::ChatgptUsageResponse {
         rate_limit_reset_credits: None,
         rate_limit: Some(connections::ChatgptRateLimit {
+            allowed: None,
+            limit_reached: None,
             primary_window: Some(connections::ChatgptRateLimitWindow {
                 used_percent: Some(62.0),
                 limit_window_seconds: Some(604_800),
@@ -2312,10 +2316,35 @@ fn chatgpt_quota_uses_a_seven_day_primary_window_without_faking_five_hours() {
 }
 
 #[test]
+fn chatgpt_quota_keeps_one_percent_only_when_usage_is_confirmed_available() {
+    for (allowed, reached, expected) in [
+        (Some(true), Some(false), 99),
+        (Some(false), Some(true), 100),
+        (Some(true), Some(true), 100),
+        (None, None, 100),
+    ] {
+        let response = serde_json::from_value(serde_json::json!({
+            "rate_limit": {
+                "allowed": allowed,
+                "limit_reached": reached,
+                "primary_window": {"used_percent": 0, "limit_window_seconds": 18000},
+                "secondary_window": {"used_percent": 100, "limit_window_seconds": 604800}
+            }
+        }))
+        .unwrap();
+        let info = connections::chatgpt_quota_info(response).unwrap();
+        assert_eq!(info.usage_percent, Some(0));
+        assert_eq!(info.weekly_usage_percent, Some(expected));
+    }
+}
+
+#[test]
 fn chatgpt_quota_skips_empty_primary_window() {
     let info = connections::chatgpt_quota_info(connections::ChatgptUsageResponse {
         rate_limit_reset_credits: None,
         rate_limit: Some(connections::ChatgptRateLimit {
+            allowed: None,
+            limit_reached: None,
             primary_window: Some(connections::ChatgptRateLimitWindow {
                 used_percent: None,
                 limit_window_seconds: Some(18_000),

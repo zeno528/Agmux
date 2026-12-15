@@ -501,6 +501,8 @@ struct ChatgptResetCreditResponse {
 
 #[derive(Debug, serde::Deserialize)]
 pub(crate) struct ChatgptRateLimit {
+    pub(crate) allowed: Option<bool>,
+    pub(crate) limit_reached: Option<bool>,
     pub(crate) primary_window: Option<ChatgptRateLimitWindow>,
     pub(crate) secondary_window: Option<ChatgptRateLimitWindow>,
 }
@@ -1227,6 +1229,13 @@ pub(crate) fn chatgpt_quota_info(response: ChatgptUsageResponse) -> Option<Profi
         .rate_limit_reset_credits
         .and_then(|credits| credits.available_count);
     let rate_limit = response.rate_limit?;
+    // 接口在尚未触限时也可能返回已用 100%，此时至少显示剩余 1%。
+    let max_used = if rate_limit.allowed == Some(true) && rate_limit.limit_reached == Some(false) {
+        99.0
+    } else {
+        100.0
+    };
+    let display_used = |used: f64| used.clamp(0.0, max_used).round() as u32;
     let windows = [rate_limit.primary_window, rate_limit.secondary_window];
     let mut usable_windows = windows
         .iter()
@@ -1234,7 +1243,7 @@ pub(crate) fn chatgpt_quota_info(response: ChatgptUsageResponse) -> Option<Profi
         .filter(|window| window.used_percent.is_some());
     let primary = usable_windows.next()?;
     let secondary = usable_windows.next();
-    let usage_percent = primary.used_percent?.clamp(0.0, 100.0).round() as u32;
+    let usage_percent = display_used(primary.used_percent?);
     Some(ProfileBalanceInfo {
         currency: String::new(),
         total_balance: String::new(),
@@ -1247,7 +1256,7 @@ pub(crate) fn chatgpt_quota_info(response: ChatgptUsageResponse) -> Option<Profi
         weekly_usage_percent: secondary
             .as_ref()
             .and_then(|window| window.used_percent)
-            .map(|used| used.clamp(0.0, 100.0).round() as u32),
+            .map(display_used),
         weekly_reset: secondary.as_ref().and_then(|window| {
             chatgpt_reset_countdown(window.reset_at, window.limit_window_seconds)
         }),
