@@ -5,7 +5,6 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { api, isMacWindow, isTauri } from "../api";
 import { McpIcon } from "../components/McpIcon";
-import { useDialogMotion } from "../components/useDialogMotion";
 import { FeedbackProvider, useFeedback } from "./Feedback";
 import { authQuotaErrorKind } from "./authQuotaCache";
 import { armCliUpdateTicker, getCachedCliUpdate, getMcpDiffBadge, loadClaudeDesktopProfiles, loadClaudeMcpServers, loadClaudeProfiles, loadMcpServers, loadPluginMarketplaces, loadPlugins, loadSkills, setMcpDiffBadge, subscribeCliUpdate, subscribeMcpDiffBadge } from "./managementDataCache";
@@ -202,7 +201,6 @@ function AppSidebar({ view, sidebarGroups }: { view: AppView; sidebarGroups: Sid
 }
 
 export default function AppShell() {
-  useDialogMotion();
   const [view, setView] = useState<AppView>("codexProfiles");
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
   // null 表示还在确定首屏。静默启动也要提交正文并完成原生窗口握手。

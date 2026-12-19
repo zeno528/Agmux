@@ -3884,7 +3884,6 @@ textarea.app-input::-webkit-scrollbar { width: 0; height: 0; display: none; }
   }
   :is(.app-dialog-panel, .app-dialog-overlay)[data-state="open"] {
     animation: app-dialog-in var(--motion-dialog) ease-out both;
-    animation-play-state: paused;
   }
   :is(.app-dialog-panel, .app-dialog-overlay)[data-state="closed"] {
     animation: app-dialog-out var(--motion-dialog) ease-in both;

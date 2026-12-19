@@ -1,3 +1,4 @@
+import { restoreDialogFocus, syncDialogInert } from "./dialogFocus";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useCallback, useLayoutEffect, useRef, useState, type ComponentProps, type ReactElement, type ReactNode } from "react";
 
@@ -9,14 +10,6 @@ interface DialogSurfaceProps extends Pick<ComponentProps<typeof Dialog.Content>,
   dismissible?: boolean;
   className: string;
   children: ReactNode;
-}
-
-export function syncDialogInert(excluded?: Element) {
-  const panels = [...document.querySelectorAll<HTMLElement>(".app-dialog-panel")].filter((panel) => panel !== excluded);
-  const active = panels.filter((panel) => panel.dataset.state === "open");
-  const workspace = document.querySelector<HTMLElement>(".apple-workspace");
-  if (workspace) workspace.inert = active.length > 0;
-  panels.forEach((panel) => { panel.inert = panel !== active[active.length - 1]; });
 }
 
 /** 全局弹窗基座：Radix 管理 Presence、焦点循环和关闭；原生 inert 隔离背景与下层弹窗。
@@ -31,14 +24,26 @@ export function DialogSurface({ open, onOpenChange, trigger, dismissible = true,
     contentNode.current = node;
     opener.current = document.activeElement as HTMLElement | null;
     syncDialogInert();
-    return () => { contentNode.current = null; syncDialogInert(node); };
+    return () => {
+      contentNode.current = null;
+      if (!node.inert) {
+        syncDialogInert(node);
+        restoreDialogFocus(node, opener.current);
+      }
+    };
   }, []);
   const blockDismiss = (event: Event) => event.preventDefault();
   useLayoutEffect(() => {
-    if (contentNode.current) syncDialogInert();
+    const panel = contentNode.current;
+    if (!panel) return;
+    // 退场中重开会复用原节点，Radix 不会再次触发挂载时的自动聚焦。
+    if (shown && !panel.inert) return;
+    syncDialogInert();
+    if (shown) panel.focus({ preventScroll: true });
+    else restoreDialogFocus(panel, opener.current);
   }, [shown]);
   return <Dialog.Root modal={false} open={shown} onOpenChange={(next) => {
-    setInternalOpen(next);
+    if (open === undefined) setInternalOpen(next);
     onOpenChange?.(next);
   }}>
     {trigger ? <Dialog.Trigger asChild>{trigger}</Dialog.Trigger> : null}
@@ -49,10 +54,7 @@ export function DialogSurface({ open, onOpenChange, trigger, dismissible = true,
         onInteractOutside={(event) => { if (!dismissible || contentNode.current?.inert) event.preventDefault(); }}
         onCloseAutoFocus={(event) => {
           onCloseAutoFocus?.(event);
-          if (!event.defaultPrevented) {
-            event.preventDefault();
-            if (document.activeElement === document.body) opener.current?.focus({ preventScroll: true });
-          }
+          event.preventDefault();
         }}
         onEscapeKeyDown={dismissible ? undefined : blockDismiss}>
         {children}

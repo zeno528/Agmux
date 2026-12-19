@@ -38,7 +38,7 @@ interface ToastState {
 interface ConfirmationState extends ConfirmOptions {
   id: number;
   resolve: (confirmed: boolean) => void;
-  result?: boolean;
+  closing?: boolean;
 }
 
 const toastIcons = { success: Check, error: X, warning: TriangleAlert, info: Info } as const;
@@ -94,7 +94,9 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const closeConfirmation = (confirmed: boolean) => {
-    setConfirmation((current) => current && current.result === undefined ? { ...current, result: confirmed } : current);
+    if (!confirmation || confirmation.closing) return;
+    setConfirmation({ ...confirmation, closing: true });
+    confirmation.resolve(confirmed);
   };
 
   const currentToast = toasts[toasts.length - 1];
@@ -162,7 +164,7 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
         role="alertdialog" dismissible={false}
         className="app-dialog-panel app-dialog-content app-dialog-content--confirm"
         key={confirmation?.id}
-        open={confirmation !== null && confirmation.result === undefined}
+        open={confirmation !== null && !confirmation.closing}
         onOpenChange={(open) => {
           if (!open) closeConfirmation(false);
         }}
@@ -172,9 +174,8 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
           confirmActionRef.current.focus({ preventScroll: true });
         }}
         onCloseAutoFocus={() => {
-          if (confirmation?.result === undefined) return;
+          if (!confirmation?.closing) return;
           setConfirmation((current) => current?.id === confirmation.id ? null : current);
-          confirmation.resolve(confirmation.result);
         }}
       >
         <Dialog.Title className="app-dialog-title flex items-center gap-1.5">

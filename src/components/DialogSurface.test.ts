@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { syncDialogInert } from "./DialogSurface";
+import { syncDialogInert } from "./dialogFocus";
 
 afterEach(() => vi.unstubAllGlobals());
 
