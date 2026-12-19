@@ -109,7 +109,7 @@ function ClaudeProfileEditor({
   const envDirty = envText !== initialEnvText;
   const [editingCompactWindow, setEditingCompactWindow] = useState(false);
   const [compactWindowDraft, setCompactWindowDraft] = useState<string | null>(null);
-  const { autoCompactDisabled, autoCompactWindow, effortLevel, autoMemoryEnabled, bashEditDiffEnabled, bypassPermissionsEnabled, webToolsDisabled } = readAdvancedSettings(envText);
+  const { autoCompactDisabled, autoCompactWindow, effortLevel, autoMemoryEnabled, bypassPermissionsEnabled, webToolsDisabled } = readAdvancedSettings(envText);
   const showCompactWindow = !autoCompactDisabled && (editingCompactWindow || Boolean(autoCompactWindow));
   const gitAttributionHidden = readGitAttributionDisabled(envText);
   const agentTeamsEnabled = readEnvValue(envText, "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS") === "1";
@@ -550,19 +550,16 @@ function ClaudeProfileEditor({
                     value={null}
                     options={[
                       { value: "bypassPermissions", label: t("advanced.bypassPermissionsLabel") },
-                      { value: "bashEditDiff", label: t("advanced.bashEditDiffLabel") },
                       { value: "autoMemory", label: t("advanced.autoMemoryLabel") },
                       { value: "webTools", label: t("advanced.webToolsLabel") },
                     ]}
                     checkedValues={[
                       ...(!autoMemoryEnabled ? ["autoMemory"] : []),
-                      ...(bashEditDiffEnabled ? ["bashEditDiff"] : []),
                       ...(bypassPermissionsEnabled ? ["bypassPermissions"] : []),
                       ...(webToolsDisabled ? ["webTools"] : []),
                     ]}
                     onChange={(value) => {
                       if (value === "autoMemory") updateEnvValue("CLAUDE_CODE_DISABLE_AUTO_MEMORY", autoMemoryEnabled ? "1" : null, "autoMemoryEnabled");
-                      else if (value === "bashEditDiff") updateEnvValue("CLAUDE_CODE_BASH_EDIT_DIFF", bashEditDiffEnabled ? null : "1", "bashEditDiffEnabled");
                       else if (value === "bypassPermissions") {
                         const next = patchBypassPermissions(envText, !bypassPermissionsEnabled);
                         if (!bypassPermissionsEnabled) editorRef.current?.revealField(next, "defaultMode");
@@ -577,7 +574,7 @@ function ClaudeProfileEditor({
                     renderLabel={(option) => (
                       <span title={t(option.value === "autoMemory" ? "advanced.autoMemoryTitle"
                         : option.value === "webTools" ? "advanced.webToolsTitle"
-                        : option.value === "bashEditDiff" ? "advanced.bashEditDiffTitle" : "advanced.bypassPermissionsTitle")}>
+                        : "advanced.bypassPermissionsTitle")}>
                         {option.label}
                       </span>
                     )}

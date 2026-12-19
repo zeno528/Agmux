@@ -155,7 +155,6 @@ export function readAdvancedSettings(text: string) {
   const settings = parseSettingsObject(text);
   const env = settingsEnv(settings);
   const disableAutoMemory = readString(env, "CLAUDE_CODE_DISABLE_AUTO_MEMORY");
-  const bashEditDiff = readString(env, "CLAUDE_CODE_BASH_EDIT_DIFF");
   const permissions = settings?.permissions;
   const deny = permissions && typeof permissions === "object" && !Array.isArray(permissions)
     ? (permissions as Record<string, unknown>).deny : undefined;
@@ -167,7 +166,6 @@ export function readAdvancedSettings(text: string) {
     autoCompactWindow,
     effortLevel: readEffort(settings, env),
     autoMemoryEnabled: disableAutoMemory === "0" || (disableAutoMemory !== "1" && settings?.autoMemoryEnabled !== false),
-    bashEditDiffEnabled: bashEditDiff === "1" || (bashEditDiff !== "0" && settings?.bashEditDiffEnabled === true),
     webToolsDisabled: Array.isArray(deny) && BUILTIN_WEB_TOOLS.every((tool) => deny.includes(tool)),
     bypassPermissionsEnabled: !!permissions && typeof permissions === "object" && !Array.isArray(permissions)
       && (permissions as Record<string, unknown>).defaultMode === "bypassPermissions",

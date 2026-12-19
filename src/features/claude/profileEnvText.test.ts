@@ -105,7 +105,7 @@ describe("Claude 通用模板", () => {
     expect(JSON.parse(fillClaudeCommonSettings(current, template)!)).toEqual({ ...JSON.parse(current), ...common });
   });
 
-  it("更多中的开关不进入通用模板，也不从旧模板补入配置", () => {
+  it("自动记忆与旧版 Shell 配置不通过通用模板传递", () => {
     const template = JSON.stringify({ autoMemoryEnabled: false, bashEditDiffEnabled: true,
       env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", CLAUDE_CODE_BASH_EDIT_DIFF: "1", KEEP: "keep" },
       autoMemoryDirectory: "/fixture/memory", permissions: { deny: ["WebFetch"] }, hooks: { Stop: [] },
@@ -115,7 +115,6 @@ describe("Claude 通用模板", () => {
     expect(JSON.parse(fillClaudeCommonSettings("{}", template)!)).toEqual(common);
     const current = '{"autoMemoryEnabled":true,"env":{"CLAUDE_CODE_DISABLE_AUTO_MEMORY":"0"}}';
     expect(readAdvancedSettings(fillClaudeCommonSettings(current, template)!)).toMatchObject({ autoMemoryEnabled: true });
-    expect(readAdvancedSettings(fillClaudeCommonSettings(current, template)!).bashEditDiffEnabled).toBe(false);
   });
 });
 
@@ -220,19 +219,6 @@ describe("settings.json 全文与表单同步", () => {
     expect(patchEnvFields(account, fields, "claude-account")).toBe(account);
     expect(patchEnvFields('{', fields, "claude-account")).toBe('{');
     expect(JSON.parse(patchEnvFields('{"apiKeyHelper":"fixture-helper"}', { baseUrl: "", authToken: "", model: "" }, "claude-account"))).toEqual({ env: {} });
-  });
-
-  it("Shell 文件改动开关回显遵循 env 优先，切换保留其他配置", () => {
-    expect(readAdvancedSettings("{}").bashEditDiffEnabled).toBe(false);
-    expect(readAdvancedSettings('{"bashEditDiffEnabled":true}').bashEditDiffEnabled).toBe(true);
-    expect(readAdvancedSettings('{"bashEditDiffEnabled":true,"env":{"CLAUDE_CODE_BASH_EDIT_DIFF":"0"}}').bashEditDiffEnabled).toBe(false);
-    expect(readAdvancedSettings('{"bashEditDiffEnabled":false,"env":{"CLAUDE_CODE_BASH_EDIT_DIFF":"1"}}').bashEditDiffEnabled).toBe(true);
-    const raw = '{"bashEditDiffEnabled":false,"hooks":{"Stop":[]},"permissions":{"deny":["WebFetch"]},"env":{"KEEP":"keep"}}';
-    const enabled = patchEnvValue(raw, "CLAUDE_CODE_BASH_EDIT_DIFF", "1", "bashEditDiffEnabled");
-    expect(readAdvancedSettings(enabled).bashEditDiffEnabled).toBe(true);
-    const disabled = patchEnvValue(enabled, "CLAUDE_CODE_BASH_EDIT_DIFF", null, "bashEditDiffEnabled");
-    expect(readAdvancedSettings(disabled).bashEditDiffEnabled).toBe(false);
-    expect(JSON.parse(disabled)).toEqual({ hooks: { Stop: [] }, permissions: { deny: ["WebFetch"] }, env: { KEEP: "keep" } });
   });
 
   const raw = '{\n  "model": "opus",\n  "permissions": { "allow": ["Read"] },\n  "env": { "ANTHROPIC_BASE_URL": "https://a.example", "CUSTOM": "keep" }\n}\n';
@@ -417,13 +403,13 @@ describe("settings.json 全文与表单同步", () => {
     expect(readAdvancedSettings('{"autoMemoryEnabled":false}').autoMemoryEnabled).toBe(false);
     expect(readAdvancedSettings('{"autoMemoryEnabled":false,"env":{"CLAUDE_CODE_DISABLE_AUTO_MEMORY":"0"}}').autoMemoryEnabled).toBe(true);
     expect(readAdvancedSettings('{"autoMemoryEnabled":true,"env":{"CLAUDE_CODE_DISABLE_AUTO_MEMORY":"1"}}').autoMemoryEnabled).toBe(false);
-    const raw = '{"autoMemoryEnabled":false,"autoMemoryDirectory":"/fixture/memory","hooks":{"Stop":[]},"env":{"KEEP":"keep"}}';
+    const raw = '{"autoMemoryEnabled":false,"bashEditDiffEnabled":true,"autoMemoryDirectory":"/fixture/memory","hooks":{"Stop":[]},"env":{"KEEP":"keep"}}';
     const enabled = patchEnvValue(raw, "CLAUDE_CODE_DISABLE_AUTO_MEMORY", null, "autoMemoryEnabled");
     expect(readAdvancedSettings(enabled).autoMemoryEnabled).toBe(true);
     const disabled = patchEnvValue(enabled, "CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1", "autoMemoryEnabled");
     expect(readAdvancedSettings(disabled).autoMemoryEnabled).toBe(false);
     expect(JSON.parse(patchEnvValue(disabled, "CLAUDE_CODE_DISABLE_AUTO_MEMORY", null, "autoMemoryEnabled"))).toEqual({
-      autoMemoryDirectory: "/fixture/memory", hooks: { Stop: [] }, env: { KEEP: "keep" },
+      bashEditDiffEnabled: true, autoMemoryDirectory: "/fixture/memory", hooks: { Stop: [] }, env: { KEEP: "keep" },
     });
   });
 
