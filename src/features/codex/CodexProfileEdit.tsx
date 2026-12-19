@@ -141,7 +141,7 @@ function CodexProfileEditor({
   const showProviderFields = create ? (isCustom || Boolean(selectedPreset?.base_url)) : Boolean(detail?.provider);
   const showLongContextOverride = isOfficial;
   const advanced = useProfileAdvancedPatches({
-    configText, setConfigText, initialized, showLongContextOverride,
+    configText, setConfigText, showLongContextOverride,
     onPatched: (text, field) => editorRef.current?.revealField(text, field),
   });
   const supportsBalance = create ? presetKind === "chatgpt" || balanceQueryProviders.has(selectedPreset?.provider ?? "") : isOfficial || balanceQueryProviders.has(detail?.provider ?? "");
@@ -297,7 +297,6 @@ function CodexProfileEditor({
           setSelectedIcon(loaded.icon);
           setBoundAccountId(loaded.account_id);
           setShowBalance(loaded.show_balance);
-          advanced.syncFromConfig(loadedConfigText, loaded.provider === null);
           if (loaded.provider === null) {
             const source = resolveAuthSource(loaded);
             if (source === "oauth") {
@@ -431,7 +430,6 @@ function CodexProfileEditor({
     const nextConfig = withMcpSection(patchProviderFields(template, preset.base_url, ""), currentMcpSection);
     setConfigText(nextConfig);
     setConfigInitial(nextConfig);
-    advanced.syncFromConfig(nextConfig, kind === "chatgpt");
     setActiveTab("config");
   };
 

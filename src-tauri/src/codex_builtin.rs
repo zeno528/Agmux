@@ -275,6 +275,14 @@ impl BuiltinTemplate {
         Ok(bytes)
     }
 
+    /// 仅新建预览和保存使用，旧配置缺少快照时仍按原模板回退。
+    pub fn new_profile_config(&self) -> AppResult<String> {
+        let rendered = self.render_config(None)?;
+        let text =
+            std::str::from_utf8(&rendered).map_err(|_| app_err!("内置模板不是有效 UTF-8"))?;
+        crate::codex::config::patch_system_proxy(text, true)
+    }
+
     /// 渲染生产 config 原文：仅替换密钥占位符（未填则保留），
     /// minimax 额外在 model_context_window 之后插入 model_catalog_json 行，其余字节不动。
     pub fn render_config(&self, api_key: Option<&str>) -> AppResult<Vec<u8>> {

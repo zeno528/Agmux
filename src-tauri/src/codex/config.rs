@@ -80,23 +80,27 @@ pub fn format_document(text: &str) -> String {
 pub fn patch_context_override(
     text: &str,
     enabled: bool,
-    compact_token_limit: i64,
+    compact_token_limit: Option<i64>,
 ) -> AppResult<String> {
     let mut document = parse_document(text)?;
     if enabled {
-        if !(1..=1_000_000).contains(&compact_token_limit) {
-            return Err(app_err!("压缩阈值必须在 1 到 1000000 Token 之间"));
-        }
         document.as_table_mut().insert(
             "model_context_window",
             Item::Value(Value::from(1_000_000_i64)),
         );
-        document.as_table_mut().insert(
-            "model_auto_compact_token_limit",
-            Item::Value(Value::from(compact_token_limit)),
-        );
     } else {
         document.as_table_mut().remove("model_context_window");
+    }
+    // 未指定阈值时移除覆盖项，由 Codex 按模型决定何时压缩。
+    if let Some(limit) = compact_token_limit.filter(|_| enabled) {
+        if !(1..=1_000_000).contains(&limit) {
+            return Err(app_err!("压缩阈值必须在 1 到 1000000 Token 之间"));
+        }
+        document.as_table_mut().insert(
+            "model_auto_compact_token_limit",
+            Item::Value(Value::from(limit)),
+        );
+    } else {
         document
             .as_table_mut()
             .remove("model_auto_compact_token_limit");
@@ -104,7 +108,6 @@ pub fn patch_context_override(
     Ok(document.to_string())
 }
 
-/// features 表：不存在则创建；"features 不是 TOML table" 的报错两个 patch 共用。
 fn features_table_mut(document: &mut DocumentMut) -> AppResult<&mut Table> {
     document
         .as_table_mut()
@@ -125,25 +128,6 @@ pub fn patch_system_proxy(text: &str, enabled: bool) -> AppResult<String> {
         .and_then(Item::as_table_mut)
     {
         features.remove("respect_system_proxy");
-    }
-    Ok(document.to_string())
-}
-
-pub fn patch_context_management(text: &str, enabled: bool) -> AppResult<String> {
-    let mut document = parse_document(text)?;
-    if enabled {
-        let context_management = features_table_mut(&mut document)?
-            .entry("context_management")
-            .or_insert_with(|| Item::Table(Table::new()))
-            .as_table_mut()
-            .ok_or_else(|| app_err!("features.context_management 不是 TOML table"))?;
-        context_management.insert("experimental_mode", Item::Value(Value::from(true)));
-    } else if let Some(features) = document
-        .as_table_mut()
-        .get_mut("features")
-        .and_then(Item::as_table_mut)
-    {
-        features.remove("context_management");
     }
     Ok(document.to_string())
 }
@@ -968,41 +952,42 @@ model_auto_compact_token_limit = 200000
 goals = true
 "#;
 
-        let enabled = patch_context_override(source, true, 900_000).unwrap();
+        let enabled = patch_context_override(source, true, Some(900_000)).unwrap();
         assert!(enabled.contains("model_context_window = 1000000"));
         assert!(enabled.contains("model_auto_compact_token_limit = 900000"));
         assert!(enabled.contains("# keep this comment"));
         assert_eq!(enabled.matches("model_context_window").count(), 1);
         assert_eq!(enabled.matches("model_auto_compact_token_limit").count(), 1);
 
-        let disabled = patch_context_override(&enabled, false, 900_000).unwrap();
+        let disabled = patch_context_override(&enabled, false, Some(900_000)).unwrap();
         assert!(!disabled.contains("model_context_window"));
         assert!(!disabled.contains("model_auto_compact_token_limit"));
         assert!(disabled.contains("# keep this comment"));
     }
 
     #[test]
-    fn patch_context_override_uses_custom_compact_limit_and_rejects_out_of_range_values() {
-        let source = "model = \"gpt-5.6\"\n";
-
-        let enabled = patch_context_override(source, true, 750_000).unwrap();
-        assert!(enabled.contains("model_context_window = 1000000"));
-        assert!(enabled.contains("model_auto_compact_token_limit = 750000"));
-
-        assert!(patch_context_override(source, true, 0).is_err());
-        assert!(patch_context_override(source, true, 1_000_001).is_err());
+    fn auto_compaction_omits_the_root_limit_and_keeps_nested_settings() {
+        let source = "model_auto_compact_token_limit = 900000\n[profiles.work]\nmodel_auto_compact_token_limit = 50000\n";
+        let auto = patch_context_override(source, true, None).unwrap();
+        let doc = parse_document(&auto).unwrap();
+        assert_eq!(doc["model_context_window"].as_integer(), Some(1_000_000));
+        assert!(doc.get("model_auto_compact_token_limit").is_none());
+        assert_eq!(
+            doc["profiles"]["work"]["model_auto_compact_token_limit"].as_integer(),
+            Some(50_000)
+        );
     }
 
     #[test]
-    fn context_management_can_be_toggled_without_losing_features() {
-        let source = "[features]\ngoals = true\n";
-        let enabled = patch_context_management(source, true).unwrap();
-        assert!(enabled.contains("goals = true"));
-        assert!(enabled.contains("experimental_mode = true"));
+    fn patch_context_override_uses_custom_compact_limit_and_rejects_out_of_range_values() {
+        let source = "model = \"gpt-5.6\"\n";
 
-        let disabled = patch_context_management(&enabled, false).unwrap();
-        assert!(disabled.contains("goals = true"));
-        assert!(!disabled.contains("experimental_mode"));
+        let enabled = patch_context_override(source, true, Some(750_000)).unwrap();
+        assert!(enabled.contains("model_context_window = 1000000"));
+        assert!(enabled.contains("model_auto_compact_token_limit = 750000"));
+
+        assert!(patch_context_override(source, true, Some(0)).is_err());
+        assert!(patch_context_override(source, true, Some(1_000_001)).is_err());
     }
 
     #[test]
@@ -1690,7 +1675,7 @@ url = "https://mcp.tavily.com/mcp"
         struct PatchArgs {
             enabled: bool,
             #[serde(default)]
-            compact_token_limit: i64,
+            compact_token_limit: Option<i64>,
         }
 
         #[derive(serde::Deserialize)]
@@ -1719,7 +1704,6 @@ url = "https://mcp.tavily.com/mcp"
                     case.args.compact_token_limit,
                 ),
                 "systemProxy" => patch_system_proxy(&case.text, case.args.enabled),
-                "contextManagement" => patch_context_management(&case.text, case.args.enabled),
                 other => panic!("未知补丁：{other}"),
             };
             if let Some(Expected::Error(message)) = &case.rust {

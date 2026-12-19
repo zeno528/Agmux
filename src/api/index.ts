@@ -170,12 +170,10 @@ export const api = {
   ) => call<CodexProfileDetail>("codex_update_profile_config", { id, configText, catalogText, authText }),
   codexSetProfileModel: (id: string, changes: { model?: string; effort?: string; fast?: boolean }) =>
     call<CodexProfileDetail>("codex_set_profile_model", { id, ...changes }),
-  codexPatchChatgptContextConfig: (configText: string, enabled: boolean, compactTokenLimit: number) =>
+  codexPatchChatgptContextConfig: (configText: string, enabled: boolean, compactTokenLimit: number | null) =>
     call<string>("codex_patch_chatgpt_context_config", { configText, enabled, compactTokenLimit }),
   codexPatchSystemProxyConfig: (configText: string, enabled: boolean) =>
     call<string>("codex_patch_system_proxy_config", { configText, enabled }),
-  codexPatchContextManagementConfig: (configText: string, enabled: boolean) =>
-    call<string>("codex_patch_context_management_config", { configText, enabled }),
   validateToml: (text: string) => call<TomlDiagnostic[]>("validate_toml", { text }),
   formatToml: (text: string) => call<string>("format_toml", { text }),
   listPlugins: () => call<PluginSummary[]>("list_plugins"),

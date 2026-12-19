@@ -3470,7 +3470,7 @@ button:focus-visible {
   -moz-appearance: textfield;
 }
 
-/* 两端共用的压缩数值输入：固定宽度，数值与默认占位文字使用正常文字色。 */
+/* 两端共用的压缩数值输入：数值使用正文色，占位提示使用次级文字色。 */
 .app-input.compact-token-input {
   width: 4.5rem;
 }
@@ -3480,7 +3480,7 @@ button:focus-visible {
 }
 
 .app-input.compact-token-input::placeholder {
-  color: inherit;
+  color: var(--text-secondary);
 }
 
 /* 启用但未聚焦时复用紧凑按钮的淡描边；聚焦时沿用 .app-input 的蓝色描边。 */

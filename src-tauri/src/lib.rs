@@ -219,7 +219,6 @@ pub fn run() {
             commands::codex_set_profile_model,
             commands::codex_patch_chatgpt_context_config,
             commands::codex_patch_system_proxy_config,
-            commands::codex_patch_context_management_config,
             commands::validate_toml,
             commands::format_toml,
             commands::codex_delete_profile,

@@ -115,16 +115,14 @@ impl AppContext {
         let base_url = base_url.map(str::trim).filter(|value| !value.is_empty());
         let api_key = api_key.map(str::trim).filter(|key| !key.is_empty());
         // 只创建快照，不写生产环境；快照内容与最终应用时渲染的 config 一致
-        let rendered = template.render_config(None)?;
-        let text =
-            std::str::from_utf8(&rendered).map_err(|_| app_err!("内置模板不是有效 UTF-8"))?;
+        let text = template.new_profile_config()?;
         let mut payload =
-            codex_config::capture_from_document(&codex_config::parse_document(text)?)?;
+            codex_config::capture_from_document(&codex_config::parse_document(&text)?)?;
         payload.description = validated_description(description)?;
         payload.builtin = Some(template.kind.to_string());
         // 快照优先并入数据库 MCP 镜像；首次使用时镜像为空才回退 live。
         payload.raw_config = Some(codex_config::without_managed_mcp_servers(
-            &codex_config::merge_mcp_section(text, &self.mcp_document_for_new_profile()?),
+            &codex_config::merge_mcp_section(&text, &self.mcp_document_for_new_profile()?),
         )?);
         if let Some(admin_url) = admin_url.map(str::trim).filter(|value| !value.is_empty()) {
             payload.admin_url = Some(admin_url.to_string());

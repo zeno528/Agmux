@@ -2965,6 +2965,29 @@ fn restore_reconciles_claude_live_with_restored_active_profile() {
 }
 
 #[test]
+fn new_builtin_proxy_matches_preview_and_can_be_disabled() {
+    let (context, _home) = mcp_test_context("");
+    let preview = crate::commands::codex_get_builtin_config("deepseek".into()).unwrap();
+    assert!(preview.contains("[features]\nrespect_system_proxy = true"));
+    let profile = context
+        .codex_add_builtin_profile("deepseek", None, None, None, None, None)
+        .unwrap();
+    let read = || {
+        context
+            .codex_get_profile(&profile.id)
+            .unwrap()
+            .config_fragment
+    };
+    assert_eq!(read(), preview);
+    let disabled = codex_config::patch_system_proxy(&preview, false).unwrap();
+    context
+        .codex_update_profile_config(&profile.id, &disabled, None, None)
+        .unwrap();
+    assert_eq!(read(), disabled);
+    assert!(!context.paths.codex_config().exists());
+}
+
+#[test]
 fn apply_builtin_profile_writes_exact_config_and_catalog() {
     let home = tempfile::tempdir().unwrap();
     let paths = crate::paths::from_home(home.path()).unwrap();
@@ -2984,7 +3007,7 @@ fn apply_builtin_profile_writes_exact_config_and_catalog() {
         .unwrap();
     context.codex_apply_profile(&profile.id).unwrap();
 
-    // 整文件替换，模板之外的键全部清掉，仅密钥占位符被替换；
+    // 整文件替换，模板替换密钥占位符并默认开启系统代理；
     // MCP 段例外——跟随 live 携带（全局生效，不随供应商模板丢失）
     let config = std::fs::read(context.paths.codex_config()).unwrap();
     let rendered = crate::codex_builtin::template("deepseek")
@@ -2994,8 +3017,11 @@ fn apply_builtin_profile_writes_exact_config_and_catalog() {
     let live =
         codex_config::parse_document("model = \"other\"\n[mcp_servers.keep]\ncommand = \"node\"\n")
             .unwrap();
-    let expected =
-        codex_config::merge_mcp_section(&String::from_utf8_lossy(&rendered), &live).into_bytes();
+    let expected = format!(
+        "{}\n\n[features]\nrespect_system_proxy = true\n",
+        String::from_utf8_lossy(&rendered)
+    );
+    let expected = codex_config::merge_mcp_section(&expected, &live).into_bytes();
     assert_eq!(config, expected);
     assert!(!String::from_utf8_lossy(&config).contains("<YOUR_API_KEY>"));
     // 关联文件按本供应商字节写入，旧文件已备份
@@ -4699,8 +4725,11 @@ fn apply_minimax_inserts_catalog_line_and_writes_catalog() {
         .unwrap();
     // 应用经 toml_edit 往返（MCP 段携带路径）：live 无 MCP 时内容不变、仅补行尾换行
     let live = codex_config::parse_document("model = \"other\"\n").unwrap();
-    let expected =
-        codex_config::merge_mcp_section(&String::from_utf8_lossy(&rendered), &live).into_bytes();
+    let expected = format!(
+        "{}\n\n[features]\nrespect_system_proxy = true\n",
+        String::from_utf8_lossy(&rendered)
+    );
+    let expected = codex_config::merge_mcp_section(&expected, &live).into_bytes();
     assert_eq!(config, expected);
     assert!(String::from_utf8_lossy(&config)
         .contains("model_catalog_json = \"~/.codex/model-catalogs/custom-catalog.json\""));
@@ -4738,7 +4767,7 @@ fn apply_chatgpt_writes_official_default_and_preserves_unrecognized_auth() {
 
     assert_eq!(
         std::fs::read(context.paths.codex_config()).unwrap(),
-        crate::codex_builtin::CHATGPT_CONFIG
+        b"model_reasoning_effort = \"medium\"\n\n[features]\nrespect_system_proxy = true\n"
     );
     assert_eq!(
         std::fs::read(context.paths.codex_home.join("auth.json")).unwrap(),

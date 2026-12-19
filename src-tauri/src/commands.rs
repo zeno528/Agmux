@@ -772,8 +772,7 @@ pub fn codex_get_builtin_catalog(
 // minimax 的 model_catalog_json 行由 render_config 插入，返回原文会让预览缺该行、模型目录 tab 不显示。
 #[tauri::command]
 pub fn codex_get_builtin_config(kind: String) -> AppResult<String> {
-    let template = codex_builtin::template(&kind)?;
-    Ok(String::from_utf8_lossy(&template.render_config(None)?).into_owned())
+    codex_builtin::template(&kind)?.new_profile_config()
 }
 
 #[tauri::command]
@@ -1077,7 +1076,7 @@ pub fn codex_update_profile_config(
 pub fn codex_patch_chatgpt_context_config(
     config_text: String,
     enabled: bool,
-    compact_token_limit: i64,
+    compact_token_limit: Option<i64>,
 ) -> AppResult<String> {
     crate::codex::config::patch_context_override(&config_text, enabled, compact_token_limit)
 }
@@ -1085,14 +1084,6 @@ pub fn codex_patch_chatgpt_context_config(
 #[tauri::command]
 pub fn codex_patch_system_proxy_config(config_text: String, enabled: bool) -> AppResult<String> {
     crate::codex::config::patch_system_proxy(&config_text, enabled)
-}
-
-#[tauri::command]
-pub fn codex_patch_context_management_config(
-    config_text: String,
-    enabled: bool,
-) -> AppResult<String> {
-    crate::codex::config::patch_context_management(&config_text, enabled)
 }
 
 // async 让解析跑在 tokio 线程池而非主线程，避免大文档校验阻塞 UI

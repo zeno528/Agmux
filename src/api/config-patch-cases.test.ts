@@ -5,7 +5,6 @@ import { webInvoke } from "./web-mock";
 const commands: Record<string, string> = {
   contextOverride: "codex_patch_chatgpt_context_config",
   systemProxy: "codex_patch_system_proxy_config",
-  contextManagement: "codex_patch_context_management_config",
 };
 
 beforeEach(() => { vi.useFakeTimers(); });

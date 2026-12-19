@@ -62,7 +62,10 @@ model_catalog_json = "~/.codex/models.json"
 name = "custom"
 base_url = ""
 wire_api = "responses"
-experimental_bearer_token = ""`;
+experimental_bearer_token = ""
+
+[features]
+respect_system_proxy = true`;
 
 /** 模型目录按 Codex 官方目录的完整字段集（对照 assets/builtin/zhipu-models.json，
  * 每条 21 个字段）：slug 是模型标识；base_instructions 与 supports_reasoning_summaries

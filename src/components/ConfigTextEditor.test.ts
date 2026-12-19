@@ -60,10 +60,10 @@ describe("ConfigTextEditor runtime", () => {
   });
 
   it("定位新写入字段，跳过注释和变更前的同名字段", () => {
-    const current = '# experimental_mode = true\n[other]\nexperimental_mode = true\n[features.context_management]\nexperimental_mode = false\n';
-    const next = current.replace("experimental_mode = false", "experimental_mode = true");
+    const current = '# respect_system_proxy = true\n[other]\nrespect_system_proxy = true\n[features]\nrespect_system_proxy = false\n';
+    const next = current.replace("respect_system_proxy = false", "respect_system_proxy = true");
     const change = computeTextChange(current, next);
-    expect(findConfigFieldPosition(next, "experimental_mode", change.from)).toBe(next.lastIndexOf("experimental_mode"));
+    expect(findConfigFieldPosition(next, "respect_system_proxy", change.from)).toBe(next.lastIndexOf("respect_system_proxy"));
     expect(findConfigFieldPosition('# respect_system_proxy = true\n', "respect_system_proxy", 0)).toBeNull();
     expect(findConfigFieldPosition('"a.b" = true\naXb = false\n', "a.b", 0)).toBe(0);
   });
