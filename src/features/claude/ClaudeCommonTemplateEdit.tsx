@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ChevronLeft, CodeXml, Eraser, FileBraces, Save } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { saveShortcut } from "../../app/saveShortcut";
 import { api } from "../../api";
 import { useFeedback } from "../../app/Feedback";
 import { LoadingSpinner } from "../../components/LoadingSpinner";
@@ -121,7 +122,7 @@ export default function ClaudeCommonTemplateEdit({ sourceText, onBack }: {
       <div className="apple-edit-toolbar apple-edit-toolbar--footer">
         <button type="button" className="apple-action-button mr-auto" disabled={loading || saving} onClick={extract}>{t("commonTemplate.extract")}</button>
         <button type="button" className="apple-action-button" disabled={saving} onClick={onBack}>{tProfiles("dialog.cancel")}</button>
-        <button type="button" className="apple-action-button app-button--primary" disabled={loading || saving || diagnostics.count > 0} onClick={() => void save()}>
+        <button aria-keyshortcuts={saveShortcut} type="button" className="apple-action-button app-button--primary" disabled={loading || saving || diagnostics.count > 0} onClick={() => void save()}>
           <Save className="h-4 w-4" strokeWidth={2} />
           {saving ? tProfiles("edit.saving") : tProfiles("dialog.save")}
         </button>

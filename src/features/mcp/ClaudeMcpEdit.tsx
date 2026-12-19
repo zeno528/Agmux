@@ -1,6 +1,7 @@
 import { ChevronLeft, CodeXml, Save } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { saveShortcut } from "../../app/saveShortcut";
 import { api } from "../../api";
 import { useFeedback } from "../../app/Feedback";
 import ConfigTextEditor, { type ConfigTextEditorHandle } from "../../components/ConfigTextEditor";
@@ -108,13 +109,7 @@ export default function ClaudeMcpEdit({ server, initialSource, create = false, o
   };
 
   return (
-    <section className="apple-edit-page mx-auto flex w-full max-w-none flex-col" onKeyDown={(event) => {
-      if (loading) return;
-      if (event.key === "Enter" && !event.nativeEvent.isComposing && !(event.target instanceof Element && event.target.closest("textarea, .apple-editor-shell"))) {
-        event.preventDefault();
-        void save();
-      }
-    }}>
+    <section className="apple-edit-page mx-auto flex w-full max-w-none flex-col">
       <div className="apple-page-bar apple-page-bar--roomy apple-edit-toolbar apple-edit-toolbar--header justify-between">
         <button type="button" className="apple-page-header apple-back-button" aria-label={t("edit.back")} onClick={onBack}>
           <ChevronLeft className="h-4 w-4 shrink-0 text-accent" strokeWidth={2} aria-hidden="true" />
@@ -157,7 +152,7 @@ export default function ClaudeMcpEdit({ server, initialSource, create = false, o
       <div className="apple-edit-toolbar apple-edit-toolbar--footer">
         <DiagnosticsChip diagnostics={diagnostics} onFocusFirst={() => editorRef.current?.focusFirstDiagnostic()} />
         <button type="button" className="apple-action-button" onClick={onBack}>{t("edit.cancel")}</button>
-        <button type="button" className="apple-action-button app-button--primary" disabled={loading || saving} onClick={() => void save()}><Save className="h-4 w-4" strokeWidth={2} />{saving ? t("edit.saving") : t("edit.save")}</button>
+        <button aria-keyshortcuts={saveShortcut} type="button" className="apple-action-button app-button--primary" disabled={loading || saving} onClick={() => void save()}><Save className="h-4 w-4" strokeWidth={2} />{saving ? t("edit.saving") : t("edit.save")}</button>
       </div>
     </section>
   );

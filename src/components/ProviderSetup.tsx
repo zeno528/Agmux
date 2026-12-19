@@ -14,7 +14,7 @@ export function ProviderEditorViewSwitch({ config, disabled, onChange }: {
   onChange: (config: boolean) => void;
 }) {
   const { t } = useTranslation("profiles");
-  return <div className="ml-auto shrink-0" onKeyDown={(event) => { if (event.key === "Enter") event.stopPropagation(); }}>
+  return <div className="ml-auto shrink-0">
     <AppSegmentedControl selectedIndex={config ? 1 : 0} label={t("edit.editorView")} className="h-[var(--toolbar-control-height)] w-44">
       <button type="button" className="flex items-center justify-center gap-1.5 text-sm" aria-pressed={!config} disabled={disabled} onClick={() => onChange(false)}><Settings size={14} aria-hidden="true" />{t("edit.formView")}</button>
       <button type="button" className="flex items-center justify-center gap-1.5 text-sm" aria-pressed={config} disabled={disabled} onClick={() => onChange(true)}><CodeXml size={14} aria-hidden="true" />{t("edit.configView")}</button>
@@ -88,7 +88,7 @@ export function ProviderPresetControls({ preset, baseUrl, disabled, onChangeProv
     { label: t("edit.versionLabel"), description: t(multiplePlans ? "edit.billingDescription" : "edit.versionDescription"), versions, billing: multiplePlans },
     ...(multiplePlans && samePlan.length > 1 ? [{ label: t("edit.regionLabel"), description: t("edit.versionDescription"), versions: samePlan, billing: false }] : []),
   ];
-  return <div className="apple-panel-section" onKeyDown={(event) => { if (event.key === "Enter") event.stopPropagation(); }}>
+  return <div className="apple-panel-section">
     <div className="flex items-center gap-3">
       <ProfileIconTile name={preset.name} icon={preset.icon} />
       <span className="title-sm min-w-0 flex-1 truncate">{presetConnectionName(preset)}</span>

@@ -1,6 +1,7 @@
 import { ChevronLeft, CodeXml, Download, ExternalLink, FileBraces, Save, Settings, Webhook } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { saveShortcut } from "../../app/saveShortcut";
 import { api } from "../../api";
 import { confirmSaveWithoutKey, missingProviderFields, connectionErrorMessage, connectionExceptionMessage, connectionFailureMessage } from "../profiles/connectionText";
 import { useFeedback } from "../../app/Feedback";
@@ -606,12 +607,7 @@ function CodexProfileEditor({
   if (pickingIcon) return <ProfileIconEdit icon={selectedIcon} onBack={() => setPickingIcon(false)} onSave={(icon) => void saveIcon(icon)} />;
 
   return (
-    <section className="apple-edit-page mx-auto flex w-full max-w-none flex-col" onKeyDown={(event) => {
-      if (event.key === "Enter" && !event.nativeEvent.isComposing && !(event.target instanceof Element && event.target.closest(".apple-editor-shell"))) {
-        event.preventDefault();
-        void save();
-      }
-    }}>
+    <section className="apple-edit-page mx-auto flex w-full max-w-none flex-col">
       <div className="apple-page-bar apple-page-bar--roomy apple-edit-toolbar apple-edit-toolbar--header">
         <button type="button" className="apple-page-header apple-back-button" aria-label={t("edit.back")} onClick={create ? onChangeProvider : onBack}><ChevronLeft className="h-4 w-4 shrink-0 text-accent" strokeWidth={2} aria-hidden="true" /><span className="apple-title">{create ? t("toolbar.addProvider") : t("edit.editTitle")}</span></button>
         <ProviderEditorViewSwitch config={configView} disabled={saving || (create ? !presetFragment : !detail)} onChange={setConfigView} />
@@ -738,7 +734,7 @@ function CodexProfileEditor({
           </div>}
         </div>
       </div>
-      <div className="apple-edit-toolbar apple-edit-toolbar--footer"><DiagnosticsChip diagnostics={editorDiagnostics} onFocusFirst={() => { setConfigView(true); requestAnimationFrame(() => editorRef.current?.focusFirstDiagnostic()); }} /><button type="button" className="apple-action-button" onClick={onBack}>{t("dialog.cancel")}</button><button type="button" className="apple-action-button app-button--primary" disabled={saving || !canSave} onClick={() => void save()}><Save className="h-4 w-4" strokeWidth={2} />{saving ? t("edit.saving") : t("dialog.save")}</button></div>
+      <div className="apple-edit-toolbar apple-edit-toolbar--footer"><DiagnosticsChip diagnostics={editorDiagnostics} onFocusFirst={() => { setConfigView(true); requestAnimationFrame(() => editorRef.current?.focusFirstDiagnostic()); }} /><button type="button" className="apple-action-button" onClick={onBack}>{t("dialog.cancel")}</button><button aria-keyshortcuts={saveShortcut} type="button" className="apple-action-button app-button--primary" disabled={saving || !canSave} onClick={() => void save()}><Save className="h-4 w-4" strokeWidth={2} />{saving ? t("edit.saving") : t("dialog.save")}</button></div>
     </section>
   );
 }

@@ -1,6 +1,7 @@
 import { ChevronLeft, CodeXml, Save } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { saveShortcut } from "../../app/saveShortcut";
 import { api } from "../../api";
 import { useFeedback } from "../../app/Feedback";
 import ConfigTextEditor, { type ConfigTextEditorHandle } from "../../components/ConfigTextEditor";
@@ -109,13 +110,7 @@ export default function McpEdit({ server, initialSource, create = false, onBack 
   };
 
   return (
-    <section className="apple-edit-page mx-auto flex w-full max-w-none flex-col" onKeyDown={(event) => {
-      if (loading) return;
-      if (event.key === "Enter" && !event.nativeEvent.isComposing && !(event.target instanceof Element && event.target.closest("textarea, .apple-editor-shell"))) {
-        event.preventDefault();
-        void save();
-      }
-    }}>
+    <section className="apple-edit-page mx-auto flex w-full max-w-none flex-col">
       <div className="apple-page-bar apple-page-bar--roomy apple-edit-toolbar apple-edit-toolbar--header justify-between">
         <button type="button" className="apple-page-header apple-back-button" aria-label={t("edit.back")} onClick={() => onBack()}>
           <ChevronLeft className="h-4 w-4 shrink-0 text-accent" strokeWidth={2} />
@@ -165,7 +160,7 @@ export default function McpEdit({ server, initialSource, create = false, onBack 
       <div className="apple-edit-toolbar apple-edit-toolbar--footer">
         {diagnostics.count > 0 ? <button type="button" className="mr-auto flex min-w-0 items-center gap-1.5 rounded-lg border border-[var(--danger)]/20 bg-(--danger)/10 px-2.5 py-1 text-xs chip-danger" title={t("edit.jumpToError")} aria-live="polite" onClick={() => editorRef.current?.focusFirstDiagnostic()}><span className="h-1.5 w-1.5 shrink-0 rounded-full bg-(--danger)" aria-hidden="true" /><span className="truncate">{t("edit.errorCount", { count: diagnostics.count })}{diagnostics.firstLine !== null ? t("edit.errorLine", { line: diagnostics.firstLine }) : ""}</span></button> : null}
         <button type="button" className="apple-action-button" onClick={() => onBack()}>{t("edit.cancel")}</button>
-        <button type="button" className="apple-action-button app-button--primary" disabled={loading || saving} onClick={() => void save()}><Save className="h-4 w-4" strokeWidth={2} />{saving ? t("edit.saving") : t("edit.save")}</button>
+        <button aria-keyshortcuts={saveShortcut} type="button" className="apple-action-button app-button--primary" disabled={loading || saving} onClick={() => void save()}><Save className="h-4 w-4" strokeWidth={2} />{saving ? t("edit.saving") : t("edit.save")}</button>
       </div>
     </section>
   );

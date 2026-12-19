@@ -1,6 +1,7 @@
 import { Network } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { saveShortcut } from "../../app/saveShortcut";
 import { isTauri } from "../../api";
 import { useFeedback } from "../../app/Feedback";
 import { useProxyStatus } from "../../app/useProxyStatus";
@@ -114,7 +115,7 @@ export function ProxySettings({ settings, saving, onSave }: {
             <div className="apple-disclosure__body">
               <div className="border-t border-[var(--panel-divider)] py-4">
                 <label className="field-label mb-2 block" htmlFor="settings-proxy-address">{t("proxy.address")}</label>
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-3" data-save-scope>
                   <input
                     id="settings-proxy-address"
                     ref={input}
@@ -130,6 +131,7 @@ export function ProxySettings({ settings, saving, onSave }: {
                     onChange={(event) => setAddress(event.target.value)}
                   />
                   <button
+                    aria-keyshortcuts={saveShortcut}
                     type="button"
                     className="apple-action-button app-button--primary shrink-0"
                     disabled={saving || !addressOpen || !address.trim() || addressSaved}

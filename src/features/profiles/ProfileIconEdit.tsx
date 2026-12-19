@@ -1,6 +1,7 @@
 import { ChevronLeft, Save } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { saveShortcut } from "../../app/saveShortcut";
 import { ProfileIconTile } from "../../components/ProfileIconTile";
 import { providerIcons } from "../../icons";
 
@@ -59,7 +60,7 @@ export default function ProfileIconEdit({ icon, onBack, onSave }: ProfileIconEdi
       </div>
       <div className="apple-edit-toolbar apple-edit-toolbar--footer">
         <button type="button" className="apple-action-button" onClick={onBack}>{t("dialog.cancel")}</button>
-        <button type="button" className="apple-action-button app-button--primary" onClick={() => onSave(selected)}>
+        <button aria-keyshortcuts={saveShortcut} type="button" className="apple-action-button app-button--primary" onClick={() => onSave(selected)}>
           <Save className="h-4 w-4" strokeWidth={2} aria-hidden="true" /> {t("dialog.save")}
         </button>
       </div>

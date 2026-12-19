@@ -1,6 +1,7 @@
 import { ChevronLeft, Save } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { saveShortcut } from "../../app/saveShortcut";
 import { api } from "../../api";
 import { useFeedback } from "../../app/Feedback";
 import { AppSwitch } from "../../components/AppSwitch";
@@ -177,15 +178,7 @@ function ClaudeDesktopEditor({ profile, create = false, initialDetail = null, on
   if (pickingIcon) return <ProfileIconEdit icon={icon} onBack={() => setPickingIcon(false)} onSave={(next) => { setSelectedIcon(next); setPickingIcon(false); }} />;
 
   return (
-    <section
-      className="apple-edit-page mx-auto flex w-full max-w-none flex-col"
-      onKeyDown={(event) => {
-        if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-          event.preventDefault();
-          void save();
-        }
-      }}
-    >
+    <section className="apple-edit-page mx-auto flex w-full max-w-none flex-col">
       <div className="apple-page-bar apple-page-bar--roomy apple-edit-toolbar apple-edit-toolbar--header">
         <button type="button" className="apple-page-header apple-back-button" aria-label={tProfiles("edit.back")} onClick={create && onChangeProvider ? onChangeProvider : () => onBack()}>
           <ChevronLeft className="h-4 w-4 shrink-0 text-accent" strokeWidth={2} aria-hidden="true" />
@@ -258,7 +251,7 @@ function ClaudeDesktopEditor({ profile, create = false, initialDetail = null, on
       </div>
       <div className="apple-edit-toolbar apple-edit-toolbar--footer">
         <button type="button" className="apple-action-button" onClick={() => onBack()}>{tProfiles("dialog.cancel")}</button>
-        <button type="button" className="apple-action-button app-button--primary" disabled={saving || !name.trim()} onClick={() => void save()}>
+        <button aria-keyshortcuts={saveShortcut} type="button" className="apple-action-button app-button--primary" disabled={saving || !name.trim()} onClick={() => void save()}>
           <Save className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
           {tProfiles("dialog.save")}
         </button>

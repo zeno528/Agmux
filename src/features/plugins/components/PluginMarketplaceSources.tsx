@@ -1,6 +1,7 @@
 import { Plus } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { saveShortcut } from "../../../app/saveShortcut";
 import { useFeedback } from "../../../app/Feedback";
 import { LoadingSpinner } from "../../../components/LoadingSpinner";
 import SourceLink from "./SourceLink";
@@ -52,9 +53,9 @@ export default function PluginMarketplaceSources({ marketplaces, loaded, busy, o
   };
   return (
     <fieldset className="min-w-0 space-y-4" disabled={busy || Boolean(adding)}>
-      <form className="flex items-center gap-2" onSubmit={(event) => { event.preventDefault(); return add(source); }}>
+      <form data-save-scope className="flex items-center gap-2" onSubmit={(event) => { event.preventDefault(); return add(source); }}>
         <input className="app-input min-w-0 flex-1" aria-label={t("add.marketSourceTitle")} placeholder={t("add.marketPlaceholder")} value={source} onChange={(event) => setSource(event.target.value)} />
-        <button type="submit" className="apple-action-button apple-action-button--small app-button--primary" disabled={!source.trim()}>
+        <button aria-keyshortcuts={saveShortcut} type="submit" className="apple-action-button apple-action-button--small app-button--primary" disabled={!source.trim()}>
           {adding && adding === source.trim() ? <LoadingSpinner /> : <Plus size={16} strokeWidth={2} />}
           {t("sources.add")}
         </button>

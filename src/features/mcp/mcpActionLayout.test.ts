@@ -7,6 +7,8 @@ import { setupI18n } from "../../i18n";
 import McpView, { compareMcpServers, McpClientView, McpServerRow, McpTargetSwitch } from "./McpView";
 import { FeedbackProvider } from "../../app/Feedback";
 import { setMcpDiffBadge, setMcpServersCache } from "../../app/managementDataCache";
+import McpEdit from "./McpEdit";
+import ClaudeMcpEdit from "./ClaudeMcpEdit";
 import McpConnectionForm from "./McpConnectionForm";
 
 const viewSource = readFileSync(new URL("./McpView.tsx", import.meta.url), "utf8");
@@ -202,10 +204,14 @@ describe("MCP 操作入口", () => {
     }
   });
 
-  it("源码编辑不触发保存，普通输入保留回车保存", () => {
-    for (const source of [editSource, claudeEditSource]) {
-      expect(source).toContain('event.key === "Enter" && !event.nativeEvent.isComposing && !(event.target instanceof Element && event.target.closest("textarea, .apple-editor-shell"))');
-      expect(source).not.toContain('event.ctrlKey && event.key === "Enter"');
+  it("两端 MCP 编辑的保存按钮都声明保存快捷键，加载中保持禁用", () => {
+    setupI18n("zh-CN");
+    const props = { server: null, create: true, initialSource: undefined, onBack: () => {} };
+    for (const editor of [createElement(McpEdit, props), createElement(ClaudeMcpEdit, { ...props, onSaved: () => {} })]) {
+      const html = renderToStaticMarkup(createElement(FeedbackProvider, null, editor));
+      const button = html.match(/<button[^>]*aria-keyshortcuts="Control\+Enter"[^>]*>.*?<\/button>/)?.[0];
+      expect(button).toContain("保存");
+      expect(button).toContain('disabled=""');
     }
   });
 

@@ -101,7 +101,7 @@ describe("供应商创建的两步流程", () => {
     });
   });
 
-  it("标题栏视图切换沿用分段控件，键盘 Enter 不触发背景保存", () => {
+  it("标题栏视图切换沿用分段控件", () => {
     const onChange = vi.fn();
     const tree = ProviderEditorViewSwitch({ config: false, disabled: false, onChange });
     const control = elements(tree).find((node) => node.type === AppSegmentedControl)!;
@@ -110,9 +110,6 @@ describe("供应商创建的两步流程", () => {
     expect(buttons.map((button) => button.props["aria-pressed"])).toEqual([true, false]);
     click(buttons[1]);
     expect(onChange).toHaveBeenCalledWith(true);
-    const stopPropagation = vi.fn();
-    (tree.props.onKeyDown as (event: unknown) => void)({ key: "Enter", stopPropagation });
-    expect(stopPropagation).toHaveBeenCalledOnce();
   });
 
   it.each([
@@ -528,14 +525,11 @@ describe("供应商套餐入口与区域", () => {
     expect(custom).toContain("当前使用自定义地址");
   });
 
-  it("单一接入方式不展示切换条，保存期间禁用更换与切换，Enter 不保存背景表单", () => {
+  it("单一接入方式不展示切换条，保存期间禁用更换与切换", () => {
     const preset = codexPresets.find((item) => item.kind === "deepseek")!;
     const tree = ProviderPresetControls({ preset, baseUrl: preset.base_url, disabled: true, onChangeProvider: vi.fn(), onSelect: vi.fn() });
     expect(elements(tree).some((node) => node.type === AppSegmentedControl)).toBe(false);
     expect(elements(tree).find((node) => node.type === "button")?.props.disabled).toBe(true);
-    const stopPropagation = vi.fn();
-    tree.props.onKeyDown({ key: "Enter", stopPropagation });
-    expect(stopPropagation).toHaveBeenCalledOnce();
   });
 
   it("分组保留原 kind、端点和客户端边界", () => {

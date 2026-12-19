@@ -1,6 +1,7 @@
 import { Activity, ChevronLeft, CircleAlert, CircleCheck, Settings2, Undo2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { saveShortcut } from "../../app/saveShortcut";
 import { api } from "../../api";
 import { useFeedback } from "../../app/Feedback";
 import { AppDialog } from "../../components/AppDialog";
@@ -82,7 +83,7 @@ function GatewaySettings({ port, onSaved }: { port: number; onSaved: (changedLiv
     initialFocusRef={input}
     footer={<>
       <button type="button" className="apple-action-button" disabled={saving} onClick={() => setDraft(null)}>{t("dialog.cancel", { ns: "profiles" })}</button>
-      <button type="submit" form="desktop-gateway-settings" className="apple-action-button app-button--primary" disabled={!canSave}>{t("diagnostics.savePort")}</button>
+      <button aria-keyshortcuts={saveShortcut} type="submit" form="desktop-gateway-settings" className="apple-action-button app-button--primary" disabled={!canSave}>{t("diagnostics.savePort")}</button>
     </>}
   >
     <form id="desktop-gateway-settings" className="grid gap-2" onSubmit={(event) => { event.preventDefault(); void save(); }}>

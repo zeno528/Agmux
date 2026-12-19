@@ -1,5 +1,6 @@
 import { useRef } from "react";
 import { useTranslation } from "react-i18next";
+import { saveShortcut } from "../../app/saveShortcut";
 import { AppDialog } from "../../components/AppDialog";
 
 /** Codex 与 Claude Code 共用的配置收录弹窗。 */
@@ -21,7 +22,7 @@ export default function ProfileNameDialog({ open, name, busy, onName, onClose, o
       initialFocusRef={nameInput}
       footer={<>
         <button type="button" className="apple-action-button" onClick={onClose}>{t("dialog.cancel")}</button>
-        <button type="button" className="apple-action-button app-button--primary" disabled={busy || !name.trim()} onClick={onSubmit}>{t("dialog.save")}</button>
+        <button aria-keyshortcuts={saveShortcut} type="button" className="apple-action-button app-button--primary" disabled={busy || !name.trim()} onClick={onSubmit}>{t("dialog.save")}</button>
       </>}
     >
       <div className="space-y-4">
@@ -29,7 +30,6 @@ export default function ProfileNameDialog({ open, name, busy, onName, onClose, o
         <input
           ref={nameInput} className="app-input" maxLength={50} placeholder={t("dialog.namePlaceholder")}
           value={name} onChange={(event) => onName(event.target.value)}
-          onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) onSubmit(); }}
         />
       </div>
     </AppDialog>

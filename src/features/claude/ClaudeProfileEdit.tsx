@@ -1,6 +1,7 @@
 import { ChevronLeft, CodeXml, ExternalLink, FileBraces, LayoutTemplate, Save, Webhook } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { saveShortcut } from "../../app/saveShortcut";
 import { api } from "../../api";
 import { useFeedback } from "../../app/Feedback";
 import { AppSelect } from "../../components/AppSelect";
@@ -378,12 +379,6 @@ function ClaudeProfileEditor({
     <section
       className={`apple-edit-page mx-auto flex w-full max-w-none flex-col ${editingTemplate ? "hidden!" : ""}`}
       inert={editingTemplate}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" && !event.nativeEvent.isComposing && !(event.target instanceof Element && event.target.closest(".apple-editor-shell"))) {
-          event.preventDefault();
-          void save();
-        }
-      }}
     >
       <div className="apple-page-bar apple-page-bar--roomy apple-edit-toolbar apple-edit-toolbar--header">
         <button type="button" className="apple-page-header apple-back-button" aria-label={tProfiles("edit.back")} onClick={create ? onChangeProvider : onBack}>
@@ -530,7 +525,6 @@ function ClaudeProfileEditor({
                   <div
                     className="inline-flex h-7 items-center gap-2 px-2.5 field-label muted"
                     title={t("advanced.effortTitle")}
-                    onKeyDown={(event) => { if (event.key === "Enter") event.stopPropagation(); }}
                   >
                     <span className="whitespace-nowrap font-medium">{t("advanced.effortLabel")}</span>
                     <div className="editor-ghost--format bg-transparent! w-20 shrink-0 rounded-md">
@@ -551,7 +545,7 @@ function ClaudeProfileEditor({
                     </div>
                   </div>
                 </div>
-                <div className="shrink-0" onKeyDown={(event) => { if (event.key === "Enter") event.stopPropagation(); }}>
+                <div className="shrink-0">
                   <AppSelect
                     value={null}
                     options={[
@@ -612,7 +606,7 @@ function ClaudeProfileEditor({
           </button>
         ) : null}
         <button type="button" className="apple-action-button" onClick={onBack}>{tProfiles("dialog.cancel")}</button>
-        <button type="button" className="apple-action-button app-button--primary" disabled={saving || fillingTemplate || !name.trim()} onClick={() => void save()}>
+        <button aria-keyshortcuts={saveShortcut} type="button" className="apple-action-button app-button--primary" disabled={saving || fillingTemplate || !name.trim()} onClick={() => void save()}>
           <Save className="h-4 w-4" strokeWidth={2} />
           {saving ? tProfiles("edit.saving") : tProfiles("dialog.save")}
         </button>

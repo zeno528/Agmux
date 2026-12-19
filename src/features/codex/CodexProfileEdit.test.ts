@@ -29,6 +29,7 @@ it.each([{ models: [] }, { models: ["fetched-model"] }])("仅有缓存时可用�
       profile, initialDetail: detail, authStatus: state.auth_status, authStatusReady: true,
       onBack: () => {}, onChanged: () => {}, onManageChatgptAccounts: () => {},
     }));
+    expect(markup.match(/<button[^>]*aria-keyshortcuts="Control\+Enter"[^>]*>.*?<\/button>/)?.[0]).toContain("保存");
     const select = markup.match(/<button\b[^>]*aria-label="(?:请先获取可用模型|选择模型)"[^>]*>[\s\S]*?<\/button>/)?.[0];
     expect(select).toBeDefined();
     expect(select!.includes("manual-model")).toBe(models.length > 0);
@@ -186,13 +187,6 @@ describe("编辑器文件头布局", () => {
   it("清空草稿保存时把空目录原文交给后端归一，而不是被 || null 吞成不动", () => {
     expect(source).toContain("liveCatalogPath && catalogDirty ? catalogText : null");
     expect(source).not.toContain("liveCatalogPath && catalogDirty ? catalogText || null : null");
-  });
-});
-
-describe("编辑页回车保存", () => {
-  it("只在编辑器外响应回车，且不再要求 Ctrl", () => {
-    expect(source).toContain('event.key === "Enter" && !event.nativeEvent.isComposing && !(event.target instanceof Element && event.target.closest(".apple-editor-shell"))');
-    expect(source).not.toContain('event.ctrlKey && event.key === "Enter"');
   });
 });
 
