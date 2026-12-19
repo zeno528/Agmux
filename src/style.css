@@ -1437,6 +1437,11 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   height: var(--brand-logo-size);
 }
 
+.apple-sidebar-brand img,
+.app-logo {
+  filter: contrast(1.08) drop-shadow(0 1px 1px rgb(0 0 0 / 0.18));
+}
+
 .apple-sidebar--collapsed .apple-sidebar-brand {
   padding-right: var(--sidebar-nav-padding);
 }
