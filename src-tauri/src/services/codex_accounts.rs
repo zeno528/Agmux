@@ -1,6 +1,7 @@
 use super::{
     app_err, atomic_write, backup_file, normalize_auth_override, now_ms, parse_external_auth_json,
-    read_optional_text, AppContext, AppResult, AuthSource, CodexProfileKind, ManagedAccount,
+    read_optional_text, AppContext, AppResult, AuthSource, CodexProfileKind, CodexProfilePayload,
+    ManagedAccount,
 };
 use crate::auth::codex_oauth::{CodexOAuthManager, ExternalCodexAuth};
 
@@ -50,6 +51,31 @@ impl AppContext {
                 "无法读取 Codex 桌面端认证文件，请检查文件权限或占用"
             )),
         }
+    }
+
+    /// 首次认领或显式清空后允许接管当前登录；已有快照只吸收可证明属于同一
+    /// workspace、同一用户且更新的凭证。缺失/损坏的 live 保留最后有效快照。
+    pub(super) fn refresh_desktop_auth_snapshot(
+        &self,
+        payload: &mut CodexProfilePayload,
+    ) -> AppResult<()> {
+        if payload.auth_auto_sync == Some(false) && payload.raw_auth.is_some() {
+            return Ok(());
+        }
+        let Some(text) = self.desktop_auth_snapshot()? else {
+            return Ok(());
+        };
+        let use_live = payload.raw_auth.as_deref().is_none_or(|previous| {
+            parse_external_auth_json(previous).is_some_and(|saved| {
+                parse_external_auth_json(&text).is_some_and(|live| live.is_newer_than(&saved))
+            })
+        });
+        if use_live {
+            let previous = payload.raw_auth.replace(text);
+            payload.auth_auto_sync = Some(true);
+            payload.invalidate_models_for_auth_change(previous.as_deref());
+        }
+        Ok(())
     }
 
     /// Desktop 账号清单：真源是数据库中 Desktop 来源官方配置保存的认证快照，

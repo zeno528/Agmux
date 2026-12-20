@@ -38,11 +38,10 @@ export function effortDrag(stop: number, anchor: number, position: number, lastS
   return { stop: next, pull: next === stop ? stretch * (0.55 - 0.3 * Math.abs(stretch)) : 0 };
 }
 
-export function ReasoningEffortSlider({ value, levels, onChange, onCommit, onReset, children, leading, fast = false, disabled = false }: {
+export function ReasoningEffortSlider({ value, levels, onChange, onReset, children, leading, fast = false, disabled = false }: {
   value: string;
   levels: readonly string[];
   onChange: (value: string) => void;
-  onCommit?: (value: string) => void;
   onReset?: () => void;
   children?: ReactNode;
   leading?: ReactNode;
@@ -89,7 +88,7 @@ export function ReasoningEffortSlider({ value, levels, onChange, onCommit, onRes
         </div>
         <button type="button" className="apple-icon-button" disabled={disabled || (!value && !onReset)}
           title={t("modelSelection.resetEffort")} aria-label={t("modelSelection.resetEffort")}
-          onClick={() => { if (onReset) onReset(); else { onChange(""); onCommit?.(""); } }}><RotateCcw size={16} aria-hidden="true" /></button>
+          onClick={() => { if (onReset) onReset(); else onChange(""); }}><RotateCcw size={16} aria-hidden="true" /></button>
       </div>
       <div className="reasoning-effort-slider__track"
         onPointerDown={(event) => {
@@ -130,10 +129,6 @@ export function ReasoningEffortSlider({ value, levels, onChange, onCommit, onRes
           active.anchor = position;
           onChange(levels[stop]);
         }}
-        onPointerUp={(event) => {
-          const active = drag.current;
-          if (!disabled && active?.pointerId === event.pointerId) onCommit?.(levels[active.stop]);
-        }}
         onLostPointerCapture={(event) => {
           drag.current = null;
           const track = event.currentTarget;
@@ -155,7 +150,7 @@ export function ReasoningEffortSlider({ value, levels, onChange, onCommit, onRes
               aria-label={`${t("modelSelection.effort")}: ${level}`} title={level} aria-pressed={value === level}
               data-filled={stop <= index}
               style={{ "--effort-progress": stop / Math.max(1, levels.length - 1) } as CSSProperties}
-              onClick={() => { onChange(level); onCommit?.(level); }}><span aria-hidden="true" /></button>
+              onClick={() => onChange(level)}><span aria-hidden="true" /></button>
           ))}
         </div>
         <span className="reasoning-effort-slider__thumb-rail" aria-hidden="true"><span className="reasoning-effort-slider__thumb" /></span>
@@ -171,9 +166,8 @@ export function ReasoningEffortSlider({ value, levels, onChange, onCommit, onRes
           if (!disabled && levels.length && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
             const next = levels[Number(event.currentTarget.value)];
             onChange(next);
-            onCommit?.(next);
           }
-        }} onBlur={() => { if (!disabled && index >= 0) onCommit?.(value); }} />
+        }} />
       </div>
     </div>
   );

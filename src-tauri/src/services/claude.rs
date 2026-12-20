@@ -901,10 +901,7 @@ impl AppContext {
         let Some(id) = self.database.active_claude_profile()? else {
             return Ok(sync::SyncOutcome::bare(sync::SyncKind::NoActiveProfile));
         };
-        // 刚拿到激活 id 却读不出这一行，与"没有激活配置"在本轮不可区分：没有可同步的对象。
-        let Ok(stored) = self.database.claude_profile(&id) else {
-            return Ok(sync::SyncOutcome::bare(sync::SyncKind::NoActiveProfile));
-        };
+        let stored = self.database.claude_profile(&id)?;
         // 文件不存在是首次运行等正常态；存在却读不了（权限/占用）才是故障，两者不该同一条日志。
         let raw = match std::fs::read_to_string(self.claude_settings_path()) {
             Ok(raw) => raw,
@@ -2343,6 +2340,59 @@ mod tests {
             .unwrap();
         assert!(!record.codex_installed && !record.codex_enabled);
         assert!(record.toml.is_empty());
+    }
+
+    #[test]
+    fn switching_claude_preserves_live_when_harvest_fails() {
+        let (_home, context) = test_context();
+        let a = context
+            .claude_save(None, draft("A", Some("https://a.example.test"), None, None))
+            .unwrap();
+        let b = context
+            .claude_save(None, draft("B", Some("https://b.example.test"), None, None))
+            .unwrap();
+        context.claude_apply(&a.id).unwrap();
+        let live = r#"{"env":{"ANTHROPIC_BASE_URL":"https://drift.example.test"}}"#;
+        std::fs::write(context.claude_settings_path(), live).unwrap();
+        let connection = rusqlite::Connection::open(&context.paths.database).unwrap();
+        connection.execute_batch(
+            "CREATE TRIGGER reject_harvest BEFORE UPDATE ON claude_profiles WHEN OLD.name='A' BEGIN SELECT RAISE(FAIL, 'fixture harvest failure'); END;"
+        ).unwrap();
+        assert!(context.claude_apply(&b.id).is_err());
+        assert_eq!(
+            context.database.active_claude_profile().unwrap(),
+            Some(a.id.clone())
+        );
+        assert_eq!(
+            std::fs::read_to_string(context.claude_settings_path()).unwrap(),
+            live
+        );
+        assert_eq!(
+            context
+                .database
+                .claude_profile(&a.id)
+                .unwrap()
+                .base_url
+                .as_deref(),
+            Some("https://a.example.test")
+        );
+        connection
+            .execute_batch("DROP TRIGGER reject_harvest")
+            .unwrap();
+        context.claude_apply(&b.id).unwrap();
+        assert_eq!(
+            context
+                .database
+                .claude_profile(&a.id)
+                .unwrap()
+                .base_url
+                .as_deref(),
+            Some("https://drift.example.test")
+        );
+        assert_eq!(
+            context.database.active_claude_profile().unwrap(),
+            Some(b.id)
+        );
     }
 
     #[test]

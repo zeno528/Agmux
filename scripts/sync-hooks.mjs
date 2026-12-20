@@ -8,23 +8,11 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const read = (path) => existsSync(path) ? readFileSync(path, "utf8") : "";
-const legacy = 'cd "$(git rev-parse --show-toplevel)" && node scripts/hook-checks.mjs';
 
 for (const file of [".codex/hooks.json", ".claude/settings.json"]) {
   const path = join(root, file);
   const config = JSON.parse(read(path) || "{}");
   const original = JSON.stringify(config);
-  const groups = config.hooks?.PostToolUse;
-  if (groups?.some((group) => group.hooks?.some((hook) => hook.command === legacy))) {
-    config.hooks.PostToolUse = groups.flatMap((group) => {
-      if (!group.hooks) return [group];
-      const hooks = group.hooks.filter((handler) => handler.command !== legacy);
-      if (hooks.length === group.hooks.length) return [group];
-      return hooks.length ? [{ ...group, hooks }] : [];
-    });
-    if (!config.hooks.PostToolUse.length) delete config.hooks.PostToolUse;
-    if (!Object.keys(config.hooks).length) delete config.hooks;
-  }
   if (file === ".claude/settings.json") {
     const { permissions } = JSON.parse(read(join(root, ".codex/claude-settings.json")));
     config.permissions ??= {};

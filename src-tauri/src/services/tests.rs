@@ -51,6 +51,19 @@ fn chatgpt_auth(account_id: &str, access_token: &str) -> String {
     )
 }
 
+fn issued_chatgpt_auth(workspace: &str, user: &str, issued_at: i64) -> String {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+    let identity = URL_SAFE_NO_PAD
+        .encode(serde_json::json!({"chatgpt_account_id": workspace, "sub": user}).to_string());
+    let access = URL_SAFE_NO_PAD.encode(serde_json::json!({"iat": issued_at}).to_string());
+    serde_json::json!({"auth_mode":"chatgpt", "tokens":{
+        "id_token":format!("e30.{identity}.sig"),
+        "access_token":format!("e30.{access}.sig"),
+        "refresh_token":format!("fixture-{user}-{issued_at}")
+    }})
+    .to_string()
+}
+
 #[tokio::test]
 async fn model_cache_reads_never_fetch_and_are_isolated_by_account_source() {
     let (_home, context) = chatgpt_test_context();
@@ -337,7 +350,7 @@ fn desktop_model_cache_survives_token_refresh_but_not_identity_changes() {
         let auth_path = context.paths.codex_home.join("auth.json");
         let profile = context.codex_capture_profile("缓存身份").unwrap();
         context.codex_apply_profile(&profile.id).unwrap();
-        std::fs::write(&auth_path, chatgpt_auth("first", "old-token")).unwrap();
+        std::fs::write(&auth_path, issued_chatgpt_auth("first", "user-a", 100)).unwrap();
         context.get_state().unwrap();
         context
             .codex_set_profile_fetched_models(
@@ -363,16 +376,27 @@ fn desktop_model_cache_survives_token_refresh_but_not_identity_changes() {
                 context.get_state().unwrap();
             }
         };
-        update_auth(&chatgpt_auth("first", "new-token"));
+        let refreshed = issued_chatgpt_auth("first", "user-a", 200);
+        update_auth(&refreshed);
         let detail = context.codex_get_profile(&profile.id).unwrap();
+        assert_eq!(detail.raw_auth.as_deref(), Some(refreshed.as_str()));
         assert_eq!(detail.fetched_models, ["fixture"]);
         assert_eq!(detail.fetched_model_efforts["fixture"], ["high"]);
         assert_eq!(detail.fetched_model_defaults["fixture"], "high");
-        update_auth(&chatgpt_auth("second", "second-token"));
+        let other = issued_chatgpt_auth("second", "user-b", 300);
+        update_auth(&other);
         let detail = context.codex_get_profile(&profile.id).unwrap();
-        assert!(detail.fetched_models.is_empty());
-        assert!(detail.fetched_model_efforts.is_empty());
-        assert!(detail.fetched_model_defaults.is_empty());
+        if manual {
+            assert_eq!(detail.raw_auth, Some(other));
+            assert!(detail.fetched_models.is_empty());
+            assert!(detail.fetched_model_efforts.is_empty());
+            assert!(detail.fetched_model_defaults.is_empty());
+        } else {
+            assert_eq!(detail.raw_auth, Some(refreshed));
+            assert_eq!(detail.fetched_models, ["fixture"]);
+            assert_eq!(detail.fetched_model_efforts["fixture"], ["high"]);
+            assert_eq!(detail.fetched_model_defaults["fixture"], "high");
+        }
     }
 }
 
@@ -478,6 +502,42 @@ experimental_bearer_token = "old"
 }
 
 #[test]
+fn codex_switch_stops_when_harvesting_previous_profile_fails() {
+    let (_home, context) = chatgpt_test_context();
+    let source = context.codex_capture_profile("Active").unwrap();
+    let target = context.codex_capture_profile("Target").unwrap();
+    context.codex_apply_profile(&source.id).unwrap();
+    let original = context.database.codex_profile(&source.id).unwrap().payload;
+    let live = "model = \"external-model\"\n";
+    std::fs::write(context.paths.codex_config(), live).unwrap();
+    let connection = Connection::open(&context.paths.database).unwrap();
+    connection.execute_batch(
+        "CREATE TRIGGER reject_harvest BEFORE UPDATE ON profiles WHEN OLD.name='Active' BEGIN SELECT RAISE(FAIL, 'fixture harvest failure'); END;"
+    ).unwrap();
+    assert!(context.codex_apply_profile(&target.id).is_err());
+    assert_eq!(
+        context.active_profile_state().unwrap(),
+        Some(source.id.clone())
+    );
+    assert_eq!(context.read_live_config().unwrap(), live);
+    assert_eq!(
+        context.database.codex_profile(&source.id).unwrap().payload,
+        original
+    );
+    assert_eq!(
+        context.sync_failures.lock().unwrap()[0].reason,
+        "write_failed"
+    );
+    connection
+        .execute_batch("DROP TRIGGER reject_harvest")
+        .unwrap();
+    context.codex_apply_profile(&target.id).unwrap();
+    let saved = context.database.codex_profile(&source.id).unwrap().payload;
+    assert!(saved.raw_config.unwrap().contains("external-model"));
+    assert_eq!(context.active_profile_state().unwrap(), Some(target.id));
+}
+
+#[test]
 fn failed_codex_apply_restores_files_and_keeps_active_snapshot() {
     for builtin in [false, true] {
         for (table, operation) in [("app_state", "UPDATE"), ("switch_events", "INSERT")] {
@@ -575,6 +635,84 @@ fn failed_codex_apply_restores_files_and_keeps_active_snapshot() {
             );
         }
     }
+}
+
+#[test]
+fn switching_codex_profiles_preserves_live_desktop_preferences() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = crate::paths::from_home(home.path()).unwrap();
+    paths.ensure().unwrap();
+    std::fs::create_dir_all(&paths.codex_home).unwrap();
+    let context = AppContext::new(paths).unwrap();
+    let write = |text: &str| std::fs::write(context.paths.codex_config(), text).unwrap();
+
+    write("model = \"a\"\n[desktop]\nenabled-reasoning-efforts = [\"high\"]\nshow-context-window-usage = false\n");
+    let a = context.codex_capture_profile("A").unwrap();
+    write("model = \"b\"\n[desktop]\nenabled-reasoning-efforts = [\"low\"]\nautoArchiveAfterDays = 1\n");
+    let b = context.codex_capture_profile("B").unwrap();
+    context.codex_apply_profile(&a.id).unwrap();
+
+    // Codex 桌面端在 A 使用期间更新偏好，新增的未来字段无需 Agmux 适配。
+    write(
+        "model = \"a\"\n[desktop]\nenabled-reasoning-efforts = [\"high\"]\nshow-context-window-usage = true\nautoArchiveAfterDays = 7\nfuturePreference = true\n",
+    );
+    for (profile, model, effort) in [(&b, "b", "low"), (&a, "a", "high")] {
+        context.codex_apply_profile(&profile.id).unwrap();
+        let live = context.live_document().unwrap();
+        assert_eq!(live["model"].as_str(), Some(model));
+        let desktop = live["desktop"].as_table().unwrap();
+        assert_eq!(desktop["show-context-window-usage"].as_bool(), Some(true));
+        assert_eq!(desktop["autoArchiveAfterDays"].as_integer(), Some(7));
+        assert_eq!(desktop["futurePreference"].as_bool(), Some(true));
+        assert_eq!(
+            desktop["enabled-reasoning-efforts"]
+                .as_array()
+                .unwrap()
+                .get(0)
+                .unwrap()
+                .as_str(),
+            Some(effort)
+        );
+    }
+    // Codex 删除共享设置后，旧的供应商快照不能复活这些字段。
+    write("model = \"a\"\n[desktop]\nenabled-reasoning-efforts = [\"high\"]\n");
+    context.codex_apply_profile(&b.id).unwrap();
+    let live = context.live_document().unwrap();
+    let desktop = live["desktop"].as_table().unwrap();
+    assert_eq!(desktop.len(), 1);
+    assert!(desktop.contains_key("enabled-reasoning-efforts"));
+}
+
+#[test]
+fn restoring_codex_profile_uses_backup_desktop_preferences() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = crate::paths::from_home(home.path()).unwrap();
+    paths.ensure().unwrap();
+    std::fs::create_dir_all(&paths.codex_home).unwrap();
+    let context = AppContext::new(paths).unwrap();
+    let write = |text: &str| std::fs::write(context.paths.codex_config(), text).unwrap();
+
+    write("model = \"a\"\n[desktop]\nautoArchiveAfterDays = 7\nshow-context-window-usage = true\n");
+    let a = context.codex_capture_profile("A").unwrap();
+    context.codex_apply_profile(&a.id).unwrap();
+    let backup = context.export_database().unwrap();
+
+    write(
+        "model = \"b\"\n[desktop]\nautoArchiveAfterDays = 1\nshow-context-window-usage = false\n",
+    );
+    context
+        .restore_database(backup.file_name().unwrap().to_str().unwrap())
+        .unwrap();
+    let live = context.live_document().unwrap();
+    assert_eq!(live["model"].as_str(), Some("a"));
+    assert_eq!(
+        live["desktop"]["autoArchiveAfterDays"].as_integer(),
+        Some(7)
+    );
+    assert_eq!(
+        live["desktop"]["show-context-window-usage"].as_bool(),
+        Some(true)
+    );
 }
 
 #[test]
@@ -868,7 +1006,7 @@ fn desktop_profile_syncs_and_restores_auth_snapshot() {
     );
 
     // 创建后才登录，首次激活也应承接已有认证。
-    let initial_live = chatgpt_auth("desktop-account", "initial-live");
+    let initial_live = issued_chatgpt_auth("desktop-account", "desktop-user", 100);
     std::fs::write(context.paths.codex_home.join("auth.json"), &initial_live).unwrap();
     context.codex_apply_profile(&profile.id).unwrap();
     assert_eq!(
@@ -881,7 +1019,7 @@ fn desktop_profile_syncs_and_restores_auth_snapshot() {
     );
 
     // 官方认证完成后，聚焦/刷新把新文件回写当前 Desktop 配置。
-    let refreshed_live = chatgpt_auth("desktop-account", "refreshed-live");
+    let refreshed_live = issued_chatgpt_auth("desktop-account", "desktop-user", 200);
     std::fs::write(context.paths.codex_home.join("auth.json"), &refreshed_live).unwrap();
     context.get_state().unwrap();
     assert_eq!(
@@ -902,8 +1040,18 @@ fn desktop_profile_syncs_and_restores_auth_snapshot() {
         Some("desktop-account")
     );
 
-    // 再次激活恢复数据库快照。
+    // 临时缺失的 live 凭证不能让聚焦回写丢掉最后有效快照，再次激活可恢复它。
     std::fs::remove_file(context.paths.codex_home.join("auth.json")).unwrap();
+    context.get_state().unwrap();
+    assert_eq!(
+        context
+            .database
+            .codex_profile(&profile.id)
+            .unwrap()
+            .payload
+            .raw_auth,
+        Some(refreshed_live.clone())
+    );
     context.codex_apply_profile(&profile.id).unwrap();
     assert_eq!(
         std::fs::read_to_string(context.paths.codex_home.join("auth.json")).unwrap(),
@@ -951,19 +1099,8 @@ fn desktop_profile_creation_captures_existing_login_without_writing_live() {
 
 #[test]
 fn desktop_profile_keeps_newer_credentials_and_isolates_other_profiles() {
-    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-    let auth = |user: &str, issued_at: i64| {
-        let identity = URL_SAFE_NO_PAD.encode(format!(
-            r#"{{"chatgpt_account_id":"fixture-workspace","sub":"{user}"}}"#
-        ));
-        let access = URL_SAFE_NO_PAD.encode(format!(r#"{{"iat":{issued_at}}}"#));
-        serde_json::json!({"auth_mode":"chatgpt", "tokens":{
-            "id_token":format!("e30.{identity}.sig"),
-            "access_token":format!("e30.{access}.sig"),
-            "refresh_token":format!("fixture-{user}-{issued_at}")
-        }})
-        .to_string()
-    };
+    let auth =
+        |user: &str, issued_at: i64| issued_chatgpt_auth("fixture-workspace", user, issued_at);
     let (_home, context) = chatgpt_test_context();
     let path = context.paths.codex_home.join("auth.json");
     let old = auth("user-a", 100);
@@ -991,25 +1128,41 @@ fn desktop_profile_keeps_newer_credentials_and_isolates_other_profiles() {
     context.codex_apply_profile(&first.id).unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), new);
 
-    // 同账号旧文件不能覆盖新快照；换用户只更新当前激活项。
+    // 同账号旧文件及同 workspace 的其他用户都不能覆盖当前激活快照。
     std::fs::write(&path, &old).unwrap();
     context.get_state().unwrap();
     assert_eq!(
         context.codex_get_profile(&first.id).unwrap().raw_auth,
-        Some(new)
+        Some(new.clone())
     );
     let other = auth("user-b", 300);
     std::fs::write(&path, &other).unwrap();
     context.get_state().unwrap();
     assert_eq!(
         context.codex_get_profile(&first.id).unwrap().raw_auth,
-        Some(other.clone())
+        Some(new.clone())
+    );
+    // 其他 workspace 即使用户相同，也不能被当前配置认领。
+    std::fs::write(
+        &path,
+        issued_chatgpt_auth("another-workspace", "user-a", 400),
+    )
+    .unwrap();
+    context.get_state().unwrap();
+    assert_eq!(
+        context
+            .database
+            .codex_profile(&first.id)
+            .unwrap()
+            .payload
+            .raw_auth,
+        Some(new.clone())
     );
     context.codex_apply_profile(&second.id).unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
     assert_eq!(
         context.codex_get_profile(&first.id).unwrap().raw_auth,
-        Some(other)
+        Some(new)
     );
 }
 
@@ -3243,7 +3396,12 @@ fn mcp_adopt_external_readd_clears_diff_and_reenables() {
     assert_eq!(preview.entries[0].kind, McpSyncEntryKind::Changed);
 
     // 采纳后差异清空，codex 开关翻开（live 里有条目 = on 的事实源）
-    context.set_mcp_mirror_entry("a", Some(external)).unwrap();
+    context
+        .set_mcp_mirror_entries(&[McpDiffEntryAction {
+            name: "a".into(),
+            fragment: Some(external.into()),
+        }])
+        .unwrap();
     let preview = context.codex_mcp_sync_preview().unwrap();
     assert!(
         preview.entries.is_empty(),
@@ -3290,7 +3448,7 @@ fn mcp_managed_entry_hidden_and_untouchable() {
     ));
     context
         .database
-        .replace_mcp_server_fragments(&fragments, "2")
+        .replace_mcp_server_fragments_with(&fragments, "2", |_| Ok(()))
         .unwrap();
 
     // 差异对比对两侧的托管条目都视而不见：无差异
@@ -3871,7 +4029,10 @@ fn mcp_diff_verbs_are_surgical_to_one_entry() {
         .find(|entry| entry.name == "a")
         .unwrap();
     context
-        .set_mcp_mirror_entry("a", Some(entry_a.live_toml.as_deref().unwrap()))
+        .set_mcp_mirror_entries(&[McpDiffEntryAction {
+            name: "a".into(),
+            fragment: entry_a.live_toml.clone(),
+        }])
         .unwrap();
     let preview = context.codex_mcp_sync_preview().unwrap();
     assert_eq!(preview.entries.len(), 1, "{:?}", preview.entries);
@@ -3882,7 +4043,12 @@ fn mcp_diff_verbs_are_surgical_to_one_entry() {
 
     // 只撤销 b：live 的 b 恢复为数据库旧值，镜像不动
     let db_b = preview.entries[0].db_toml.as_deref().unwrap();
-    context.revert_mcp_live_entry("b", Some(db_b)).unwrap();
+    context
+        .revert_mcp_live_entries(&[McpDiffEntryAction {
+            name: "b".into(),
+            fragment: Some(db_b.into()),
+        }])
+        .unwrap();
     let preview = context.codex_mcp_sync_preview().unwrap();
     assert!(preview.entries.is_empty(), "{:?}", preview.entries);
     let live_text = std::fs::read_to_string(context.paths.codex_config()).unwrap();
@@ -3897,7 +4063,12 @@ fn mcp_diff_verbs_are_surgical_to_one_entry() {
     .unwrap();
     let preview = context.codex_mcp_sync_preview().unwrap();
     assert_eq!(preview.entries.len(), 2, "{:?}", preview.entries);
-    context.revert_mcp_live_entry("c", None).unwrap();
+    context
+        .revert_mcp_live_entries(&[McpDiffEntryAction {
+            name: "c".into(),
+            fragment: None,
+        }])
+        .unwrap();
     let preview = context.codex_mcp_sync_preview().unwrap();
     assert_eq!(preview.entries.len(), 1, "{:?}", preview.entries);
     assert_eq!(preview.entries[0].kind, McpSyncEntryKind::DbOnly);
@@ -3905,7 +4076,12 @@ fn mcp_diff_verbs_are_surgical_to_one_entry() {
     assert!(!live_text.contains("mcp_servers.c"), "{live_text}");
 
     // db_only 的同步 = 仅删镜像条目，live 不动
-    context.set_mcp_mirror_entry("b", None).unwrap();
+    context
+        .set_mcp_mirror_entries(&[McpDiffEntryAction {
+            name: "b".into(),
+            fragment: None,
+        }])
+        .unwrap();
     let preview = context.codex_mcp_sync_preview().unwrap();
     assert!(preview.entries.is_empty(), "{:?}", preview.entries);
     let live_text = std::fs::read_to_string(context.paths.codex_config()).unwrap();
@@ -4111,7 +4287,10 @@ fn mcp_preview_enabled_changes_do_not_hide_connection_changes() {
         expected.enabled = Some(false);
         assert_eq!(entry.db_spec.as_ref(), Some(&expected));
         context
-            .revert_mcp_live_entry("a", entry.db_toml.as_deref())
+            .revert_mcp_live_entries(&[McpDiffEntryAction {
+                name: "a".into(),
+                fragment: entry.db_toml.clone(),
+            }])
             .unwrap();
         assert_eq!(context.codex_list_mcp_servers().unwrap()[0], expected);
         assert!(context.codex_mcp_sync_preview().unwrap().entries.is_empty());
@@ -4257,12 +4436,13 @@ fn mcp_preview_ignores_legacy_empty_mcp_root_header() {
     let (context, _home) = mcp_test_context("[mcp_servers.a]\nurl = \"https://a/mcp\"\n");
     context
         .database
-        .replace_mcp_server_fragments(
+        .replace_mcp_server_fragments_with(
             &[(
                 "a".into(),
                 "[mcp_servers]\n\n[mcp_servers.a]\nurl = \"https://a/mcp\"\n".into(),
             )],
             "1",
+            |_| Ok(()),
         )
         .unwrap();
 

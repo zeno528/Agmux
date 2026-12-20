@@ -723,12 +723,6 @@ impl AppContext {
         Ok(detail(stored))
     }
 
-    pub fn claude_desktop_set_icon(&self, id: &str, icon: Option<String>) -> AppResult<()> {
-        let icon = super::validated_icon(icon.as_deref())?;
-        self.database
-            .set_claude_desktop_profile_icon(id, icon.as_deref(), &now_ms().to_string())
-    }
-
     pub fn claude_desktop_reorder(&self, ids: &[String]) -> AppResult<()> {
         self.database
             .reorder_claude_desktop_profiles(ids, &now_ms().to_string())
@@ -1297,9 +1291,7 @@ impl AppContext {
         let Some(id) = self.database.active_claude_desktop_profile()? else {
             return Ok(sync::SyncOutcome::bare(sync::SyncKind::NoActiveProfile));
         };
-        let Ok(stored) = self.database.claude_desktop_profile(&id) else {
-            return Ok(sync::SyncOutcome::bare(sync::SyncKind::NoActiveProfile));
-        };
+        let stored = self.database.claude_desktop_profile(&id)?;
         let paths = self.desktop3p();
         let meta = match read_meta(&paths.meta()) {
             Ok(meta) => meta,
@@ -2803,6 +2795,58 @@ mod tests {
                 .claude_desktop_profile(&second.id)
                 .unwrap()
                 .config_uuid
+        );
+    }
+
+    #[test]
+    fn switching_claude_desktop_preserves_live_when_harvest_fails() {
+        let (_home, context) = test_context();
+        let a = applied_profile(&context);
+        let mut input = deepseek_input();
+        input.name = "Second".into();
+        let b = context.claude_desktop_save(None, input).unwrap();
+        let paths = context.desktop3p();
+        let path = paths.profile(&a.config_uuid);
+        let mut live: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        live["inferenceGatewayApiKey"] = json!("fixture-updated");
+        let live = serde_json::to_vec(&live).unwrap();
+        std::fs::write(&path, &live).unwrap();
+        let original_meta = std::fs::read(paths.meta()).unwrap();
+        let connection = rusqlite::Connection::open(&context.paths.database).unwrap();
+        connection.execute_batch(
+            "CREATE TRIGGER reject_harvest BEFORE UPDATE ON claude_desktop_profiles WHEN OLD.name='DeepSeek' BEGIN SELECT RAISE(FAIL, 'fixture harvest failure'); END;"
+        ).unwrap();
+        assert!(context.claude_desktop_apply(&b.id).is_err());
+        assert_eq!(
+            context.database.active_claude_desktop_profile().unwrap(),
+            Some(a.id.clone())
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), live);
+        assert_eq!(std::fs::read(paths.meta()).unwrap(), original_meta);
+        assert_eq!(
+            context
+                .database
+                .claude_desktop_profile(&a.id)
+                .unwrap()
+                .api_key,
+            a.api_key
+        );
+        connection
+            .execute_batch("DROP TRIGGER reject_harvest")
+            .unwrap();
+        context.claude_desktop_apply(&b.id).unwrap();
+        assert_eq!(
+            context
+                .database
+                .claude_desktop_profile(&a.id)
+                .unwrap()
+                .api_key
+                .as_deref(),
+            Some("fixture-updated")
+        );
+        assert_eq!(
+            context.database.active_claude_desktop_profile().unwrap(),
+            Some(b.id)
         );
     }
 

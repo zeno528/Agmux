@@ -175,7 +175,7 @@ export default {
     selectModel: "选择模型",
     fetchModelsFirst: "请先获取可用模型",
     authMethodLabel: "登录方式",
-    desktopAuthHint: "自动读取桌面端已有登录，认证随此供应商保存",
+    desktopAuthHint: "首次读取桌面端已有登录，之后仅自动更新同一账号的凭证",
     desktopAuthWaiting: "等待桌面端登录",
     desktopAuthMissing: "尚未检测到桌面端登录，请先在 Codex 中登录",
     addChatgptAccount: "+ 添加或管理ChatGPT 账号",

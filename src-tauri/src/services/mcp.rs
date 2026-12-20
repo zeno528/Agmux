@@ -208,10 +208,14 @@ impl AppContext {
             let live_fragments = codex_config::mcp_server_fragments_from_document(&live);
             let mut document = toml_edit::DocumentMut::new();
             codex_config::replace_mcp_section_from_fragments(&mut document, &live_fragments);
+            codex_config::replace_desktop_preferences(&mut document, &live);
             return Ok(document);
         }
         let mut document = toml_edit::DocumentMut::new();
         codex_config::replace_mcp_section_from_fragments(&mut document, &fragments);
+        if let Some(live) = self.live_document() {
+            codex_config::replace_desktop_preferences(&mut document, &live);
+        }
         Ok(document)
     }
 
@@ -902,15 +906,6 @@ impl AppContext {
         Ok(())
     }
 
-    /// 差异处理"同步"原语（单条）：见 set_mcp_mirror_entries。
-    pub fn set_mcp_mirror_entry(&self, name: &str, fragment: Option<&str>) -> AppResult<()> {
-        self.set_mcp_mirror_entries(&[McpDiffEntryAction {
-            name: name.to_string(),
-            fragment: fragment.map(str::to_string),
-        }])
-        .map(|_| ())
-    }
-
     /// 差异处理"同步"原语：把若干条目一次写进数据库镜像——fragment=Some 用 live 片段覆盖该条，
     /// fragment=None 删除该条（"外部已删除"的同步）。整批校验通过才落一次盘，任一条非法整批不写。
     /// 不改任何 live 文件或 Claude 快照。不能用 codex_save_mcp_server / codex_delete_mcp_server
@@ -965,15 +960,6 @@ impl AppContext {
             actions.len()
         );
         Ok(actions.len())
-    }
-
-    /// 差异处理"撤销"原语（单条）：见 revert_mcp_live_entries。
-    pub fn revert_mcp_live_entry(&self, name: &str, fragment: Option<&str>) -> AppResult<()> {
-        self.revert_mcp_live_entries(&[McpDiffEntryAction {
-            name: name.to_string(),
-            fragment: fragment.map(str::to_string),
-        }])
-        .map(|_| ())
     }
 
     /// 差异处理"撤销"原语：把若干条目一次写回 live config.toml——fragment=Some 恢复为数据库内容，
@@ -1119,7 +1105,7 @@ mod uninstall_tests {
                     // 全量镜像刷新、备份恢复都保留卸载状态。
                     let fragments = database.mcp_server_fragments().unwrap();
                     database
-                        .replace_mcp_server_fragments(&fragments, "2")
+                        .replace_mcp_server_fragments_with(&fragments, "2", |_| Ok(()))
                         .unwrap();
                     let backup = home.path().join("backup.db");
                     database.export_database(&backup).unwrap();

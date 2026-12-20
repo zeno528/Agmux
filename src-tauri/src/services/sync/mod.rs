@@ -436,15 +436,7 @@ impl ClientSync for ClaudeDesktopSyncBody {
         if !should_sync {
             return Ok(SyncOutcome::bare(SyncKind::TargetMismatch));
         }
-        match ctx.sync_active_claude_desktop() {
-            Err(error) if matches!(trigger, SyncTrigger::BeforeProcessStart { .. }) => {
-                tauri_plugin_log::log::warn!(
-                    "[sync.claude-desktop] trigger=before_process_start outcome=failure failure_kind=internal error={error:?} msg=\"拉起前回写失败，不拦重启\""
-                );
-                Ok(SyncOutcome::bare(SyncKind::TargetMismatch))
-            }
-            result => result,
-        }
+        ctx.sync_active_claude_desktop()
     }
 }
 
@@ -481,7 +473,7 @@ impl AppContext {
 }
 
 impl SyncRegistry {
-    /// 收割：主动路径出错即返回，被动路径记录失败后继续检查其余客户端。
+    /// 收割：主动覆盖等路径出错即返回；被动刷新和纯重启记录失败后继续。
     /// 按注册顺序执行。主动回写由调用方持有操作锁，被动刷新经 harvest_passive 尝试持锁。
     pub fn harvest(
         &self,
@@ -500,7 +492,10 @@ impl SyncRegistry {
             ctx.record_sync_result(body.id(), &result);
             let outcome = match result {
                 Ok(outcome) => outcome,
-                Err(error) if trigger.is_passive() => {
+                Err(error)
+                    if trigger.is_passive()
+                        || matches!(trigger, SyncTrigger::BeforeProcessStart { .. }) =>
+                {
                     tauri_plugin_log::log::warn!(
                         "[sync.harvest] client={:?} outcome=failure failure_kind=internal error={error:?} msg=\"读取或保存数据库配置失败\"",
                         body.id().label()
@@ -537,6 +532,20 @@ impl SyncRegistry {
             } else {
                 tauri_plugin_log::log::debug!("{line} msg={:?}", kind.message());
             }
+            // 主动覆盖前，真实读写失败必须阻止切换。模型来源冲突已保留有归属的快照，
+            // 并吸收其余字段，属于有意拒绝错误来源，不能因此禁止 Claude Code 切换。
+            if matches!(trigger, SyncTrigger::BeforeLiveOverwrite { .. })
+                && matches!(
+                    kind,
+                    SyncKind::LiveUnreadable | SyncKind::LiveParseError | SyncKind::WriteFailed
+                )
+            {
+                return Err(crate::error::AppError(format!(
+                    "{}：{}，已取消配置切换",
+                    body.id().label(),
+                    kind.message()
+                )));
+            }
         }
         let elapsed_ms = started.elapsed().as_millis();
         if elapsed_ms > 50 {
@@ -549,8 +558,8 @@ impl SyncRegistry {
         Ok(())
     }
 
-    /// 被动收割（get_state 路径）：操作锁被切换/应用/重启占用就跳过本轮，
-    /// 下一轮激活自愈；不阻塞 UI 刷新，不放大首屏延迟。失败不冒泡成 get_state 失败。
+    /// 首屏尝试持锁，冲突时将本轮回写延后；后续聚焦/刷新在后台等待操作完成。
+    /// 失败不冒泡成 get_state 失败。
     pub fn harvest_passive(
         &self,
         ctx: &AppContext,
@@ -558,10 +567,14 @@ impl SyncRegistry {
     ) -> Option<toml_edit::DocumentMut> {
         let trigger = &SyncTrigger::StateRefresh;
         // 先尝试持锁再读文件，避免恢复前读取的旧文档在恢复完成后写入新库。
-        let guard = ctx.operation.try_lock();
-        let live = ctx.live_document();
+        let guard = if cold_start {
+            ctx.operation.try_lock()
+        } else {
+            ctx.operation.lock().map_err(std::sync::TryLockError::from)
+        };
         match guard {
             Ok(_guard) => {
+                let live = ctx.live_document();
                 let material = SyncMaterial {
                     codex_document: live.as_ref(),
                     cold_start,
@@ -574,15 +587,27 @@ impl SyncRegistry {
                         brief
                     );
                 }
+                live
             }
-            Err(_) => {
+            Err(std::sync::TryLockError::WouldBlock) => {
                 tauri_plugin_log::log::debug!(
-                    "[sync.harvest] trigger={} outcome=skipped reason=lock_busy msg=\"操作锁占用中，本轮跳过\"",
+                    "[sync.harvest] trigger={} outcome=skipped reason=lock_busy msg=\"首屏操作锁占用中，延后回写\"",
                     trigger.token()
                 );
+                let ctx = ctx.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    registry().harvest_passive(&ctx, false);
+                });
+                None
+            }
+            Err(std::sync::TryLockError::Poisoned(_)) => {
+                tauri_plugin_log::log::warn!(
+                    "[sync.harvest] trigger={} outcome=failure failure_kind=internal msg=\"操作锁已损坏\"",
+                    trigger.token()
+                );
+                None
             }
         }
-        live
     }
 }
 
@@ -610,6 +635,67 @@ mod tests {
         std::fs::write(paths.codex_config(), "model = \"glm-5.3\"\n").unwrap();
         let context = AppContext::new(paths.clone()).unwrap();
         (home, context)
+    }
+
+    #[test]
+    fn focused_refresh_waits_for_operation_and_harvests_latest_live() {
+        let (_home, context) = test_context();
+        let profile = context.codex_capture_profile("A").unwrap();
+        context.codex_apply_profile(&profile.id).unwrap();
+        let guard = context.operation_guard().unwrap();
+        std::thread::scope(|scope| {
+            let (started, pending) = std::sync::mpsc::channel();
+            let (done, completed) = std::sync::mpsc::channel();
+            let ctx = &context;
+            scope.spawn(move || {
+                started.send(()).unwrap();
+                let result = registry().harvest_passive(ctx, false);
+                done.send(result.is_some()).unwrap();
+            });
+            pending.recv().unwrap();
+            let early = completed.recv_timeout(std::time::Duration::from_millis(50));
+            std::fs::write(
+                context.paths.codex_config(),
+                "model = \"new-after-operation\"\n",
+            )
+            .unwrap();
+            drop(guard);
+            assert!(matches!(
+                early,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            ));
+            assert!(completed
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap());
+        });
+        let stored = context.database.codex_profile(&profile.id).unwrap();
+        assert!(stored
+            .payload
+            .raw_config
+            .unwrap()
+            .contains("new-after-operation"));
+    }
+
+    #[test]
+    fn cold_refresh_defers_harvest_until_operation_completes() {
+        let (_home, context) = test_context();
+        let profile = context.codex_capture_profile("A").unwrap();
+        context.codex_apply_profile(&profile.id).unwrap();
+        let guard = context.operation_guard().unwrap();
+        assert!(registry().harvest_passive(&context, true).is_none());
+        std::fs::write(context.paths.codex_config(), "model = \"deferred-live\"\n").unwrap();
+        drop(guard);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let stored = context.database.codex_profile(&profile.id).unwrap();
+            if stored.payload.raw_config.unwrap().contains("deferred-live") {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "延后的回写未完成");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        // 等待这一轮完整回写退出，避免临时目录在其他客户端检查期间被清理。
+        let _guard = context.operation_guard().unwrap();
     }
 
     #[test]

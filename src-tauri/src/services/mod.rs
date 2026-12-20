@@ -273,7 +273,7 @@ impl AppContext {
     pub(crate) fn read_state(&self, cold_start: bool) -> AppResult<AppState> {
         // 被动回写统一走时机层（StateRefresh 覆盖启动预发/窗口激活/页内刷新）；
         // 已解析的 live 文档直接复用，不在启动路径二次读盘；
-        // 操作锁被切换/应用占用时本轮跳过，下一轮激活自愈
+        // 首屏不等待操作锁，后续刷新由后台线程等待，聚焦时不会漏掉回写。
         let live = sync::registry().harvest_passive(self, cold_start);
         let settings = self.settings()?;
         let profiles = self.database.codex_profiles()?;

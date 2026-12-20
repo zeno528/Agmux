@@ -123,8 +123,14 @@ async fn test_account_connection(
 }
 
 #[tauri::command]
-pub fn get_state(cold_start: Option<bool>, state: State<'_, AppContext>) -> AppResult<AppState> {
-    state.read_state(cold_start.unwrap_or(false))
+pub async fn get_state(
+    cold_start: Option<bool>,
+    state: State<'_, AppContext>,
+) -> AppResult<AppState> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || state.read_state(cold_start.unwrap_or(false)))
+        .await
+        .map_err(|error| app_err!("读取应用状态失败: {error}"))?
 }
 
 /// 前端启动里程碑上报；窗口显示后异步恢复桌面端网关，不阻塞首帧。

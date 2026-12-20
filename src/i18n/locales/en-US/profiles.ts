@@ -175,7 +175,7 @@ export default {
     selectModel: "Select a model",
     fetchModelsFirst: "Fetch available models first",
     authMethodLabel: "Sign-in method",
-    desktopAuthHint: "Use the existing desktop sign-in and save its credentials with this provider",
+    desktopAuthHint: "Use the existing desktop sign-in and automatically refresh credentials only for the same account",
     desktopAuthWaiting: "Waiting for desktop sign-in",
     desktopAuthMissing: "No desktop sign-in detected. Sign in to Codex first",
     addChatgptAccount: "+ Add or manage ChatGPT accounts",

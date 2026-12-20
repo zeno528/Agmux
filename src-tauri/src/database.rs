@@ -336,7 +336,13 @@ impl Database {
         Ok(profiles)
     }
 
-    pub fn codex_reorder_profiles(&self, ids: &[String], timestamp: &str) -> AppResult<()> {
+    /// 表名只来自本文件的三个调用点，不接收外部输入。
+    fn reorder_profiles_table(
+        &self,
+        table: &str,
+        ids: &[String],
+        timestamp: &str,
+    ) -> AppResult<()> {
         let mut connection = self.lock()?;
         let transaction = connection
             .transaction()
@@ -344,15 +350,18 @@ impl Database {
         for (index, id) in ids.iter().enumerate() {
             transaction
                 .execute(
-                    "UPDATE profiles SET sort_order = ?2, updated_at = ?3 WHERE id = ?1",
+                    &format!("UPDATE {table} SET sort_order = ?2, updated_at = ?3 WHERE id = ?1"),
                     params![id, index as i64, timestamp],
                 )
                 .map_err(|error| app_err!("保存排序失败: {error}"))?;
         }
         transaction
             .commit()
-            .map_err(|error| app_err!("保存排序失败: {error}"))?;
-        Ok(())
+            .map_err(|error| app_err!("提交排序事务失败: {error}"))
+    }
+
+    pub fn codex_reorder_profiles(&self, ids: &[String], timestamp: &str) -> AppResult<()> {
+        self.reorder_profiles_table("profiles", ids, timestamp)
     }
 
     pub fn codex_profile(&self, id: &str) -> AppResult<StoredCodexProfile> {
@@ -640,6 +649,7 @@ impl Database {
     }
 
     /// 读取 MCP 服务器片段（名称, TOML 片段）按 sort_order；表空返回空列表。
+    #[cfg(test)]
     pub fn mcp_server_fragments(&self) -> AppResult<Vec<(String, String)>> {
         Ok(self
             .mcp_server_records()?
@@ -686,6 +696,7 @@ impl Database {
         self.update_mcp_enabled("codex_enabled", name, enabled)
     }
 
+    #[cfg(test)]
     pub fn set_claude_mcp_enabled(&self, name: &str, enabled: bool) -> AppResult<()> {
         self.update_mcp_enabled("claude_enabled", name, enabled)
     }
@@ -751,14 +762,6 @@ impl Database {
 
     /// 全量替换 Codex 活跃片段集：管理规模小，整表重写最简单。
     /// 已知行的另一端快照和状态原样保留，新增 Codex 条目不安装到 Claude。
-    pub fn replace_mcp_server_fragments(
-        &self,
-        fragments: &[(String, String)],
-        timestamp: &str,
-    ) -> AppResult<()> {
-        self.replace_mcp_server_fragments_with(fragments, timestamp, |_| Ok(()))
-    }
-
     pub fn replace_mcp_server_fragments_with(
         &self,
         fragments: &[(String, String)],
@@ -849,6 +852,7 @@ impl Database {
             .map(|state| state.unwrap_or((None, None)))
     }
 
+    #[cfg(test)]
     pub fn set_active_codex_profile(&self, id: Option<&str>) -> AppResult<()> {
         upsert_app_state(&*self.lock()?, "active_profile_id", id, "无法保存应用状态")
     }
@@ -930,6 +934,7 @@ impl Database {
         )
     }
 
+    #[cfg(test)]
     pub fn set_active_claude_profile(&self, id: Option<&str>) -> AppResult<()> {
         upsert_app_state(
             &*self.lock()?,
@@ -1108,21 +1113,7 @@ impl Database {
 
     /// 卡片拖拽排序持久化（对齐 Codex codex_reorder_profiles：事务内逐行写 sort_order）。
     pub fn reorder_claude_profiles(&self, ids: &[String], timestamp: &str) -> AppResult<()> {
-        let mut connection = self.lock()?;
-        let transaction = connection
-            .transaction()
-            .map_err(|error| app_err!("无法开始排序事务: {error}"))?;
-        for (index, id) in ids.iter().enumerate() {
-            transaction
-                .execute(
-                    "UPDATE claude_profiles SET sort_order = ?2, updated_at = ?3 WHERE id = ?1",
-                    params![id, index as i64, timestamp],
-                )
-                .map_err(|error| app_err!("保存排序失败: {error}"))?;
-        }
-        transaction
-            .commit()
-            .map_err(|error| app_err!("提交排序事务失败: {error}"))
+        self.reorder_profiles_table("claude_profiles", ids, timestamp)
     }
 
     pub fn set_claude_profile_icon(
@@ -1422,35 +1413,7 @@ impl Database {
         ids: &[String],
         timestamp: &str,
     ) -> AppResult<()> {
-        let mut connection = self.lock()?;
-        let transaction = connection
-            .transaction()
-            .map_err(|error| app_err!("无法开始排序事务: {error}"))?;
-        for (index, id) in ids.iter().enumerate() {
-            transaction
-                .execute(
-                    "UPDATE claude_desktop_profiles SET sort_order = ?2, updated_at = ?3 WHERE id = ?1",
-                    params![id, index as i64, timestamp],
-                )
-                .map_err(|error| app_err!("保存排序失败: {error}"))?;
-        }
-        transaction
-            .commit()
-            .map_err(|error| app_err!("提交排序事务失败: {error}"))
-    }
-
-    pub fn set_claude_desktop_profile_icon(
-        &self,
-        id: &str,
-        icon: Option<&str>,
-        timestamp: &str,
-    ) -> AppResult<()> {
-        self.exec_required(
-            "UPDATE claude_desktop_profiles SET icon=?2, updated_at=?3 WHERE id=?1",
-            params![id, icon, timestamp],
-            "无法更新 Claude Desktop 供应商配置图标",
-            "Claude Desktop 供应商配置不存在",
-        )
+        self.reorder_profiles_table("claude_desktop_profiles", ids, timestamp)
     }
 
     /// Agmux 拥有的全部 configLibrary 文件名（写 _meta.json 时判定哪些条目是自己的）。
@@ -2596,7 +2559,8 @@ mod tests {
                 "[mcp_servers.tavily]\nurl = \"https://x/mcp\"\n".to_string(),
             ),
         ];
-        db.replace_mcp_server_fragments(&fragments, "1").unwrap();
+        db.replace_mcp_server_fragments_with(&fragments, "1", |_| Ok(()))
+            .unwrap();
         assert_eq!(db.mcp_server_fragments().unwrap(), fragments);
 
         // 全量替换：旧条目清空，顺序按传入顺序
@@ -2604,7 +2568,8 @@ mod tests {
             "fresh".to_string(),
             "[mcp_servers.fresh]\nurl = \"https://y\"\n".to_string(),
         )];
-        db.replace_mcp_server_fragments(&replaced, "2").unwrap();
+        db.replace_mcp_server_fragments_with(&replaced, "2", |_| Ok(()))
+            .unwrap();
         assert_eq!(db.mcp_server_fragments().unwrap(), replaced);
     }
 

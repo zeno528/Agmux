@@ -2265,31 +2265,6 @@ button.plugin-card-name:hover {
   background: var(--hover-bg);
 }
 
-.apple-toolbar-group {
-  align-items: center;
-  display: inline-flex;
-  gap: 0.25rem;
-  padding: 0.125rem;
-  border: 1px solid var(--panel-border);
-  background: color-mix(in srgb, var(--profile-chip-bg) 45%, transparent);
-}
-
-.apple-toolbar-group {
-  border-radius: 999px;
-}
-
-.apple-toolbar-group > .apple-action-button {
-  height: var(--icon-button-size);
-}
-
-.apple-toolbar-group > .apple-icon-button {
-  border-radius: 999px;
-}
-
-.apple-toolbar-group > :is(.apple-action-button, .apple-icon-button):is(:hover, :focus-visible):not(:disabled) {
-  background: var(--hover-bg);
-}
-
 /* Skill 管理表格：固定客户端开关和删除操作的列宽。 */
 .skills-table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
 .skills-table-client { width: calc(var(--icon-button-size) + var(--gap-actions)); }

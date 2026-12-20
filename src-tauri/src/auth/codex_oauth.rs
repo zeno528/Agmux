@@ -899,9 +899,8 @@ impl CodexOAuthManager {
     /// 把 Codex 运行中刷新过的同账号 auth.json 同步回 OAuth 账号。
     /// 只接受已在 Agmux 管理中的账号，避免把桌面登录误导入为新账号。
     /// 归属判定用 (workspace, 用户 sub) 双匹配：同 workspace 多账号时绝不串号。
-    /// 新旧判定：live access_token 的 JWT iat 必须比账号的 authenticated_at
-    /// （最后一次登录/凭证落库时刻）更新才回写——否则给激活中的账号重新授权时，
-    /// workspace 归属相同的旧 live 残留会把刚登录的新凭证整个覆盖回去。
+    /// 新旧判定：live access_token 的 JWT iat 必须晚于最后登录及已存凭证，
+    /// 防止旧 live 残留覆盖重新授权或此前吸收的新凭证。
     pub async fn sync_external_auth_json(&self, text: &str) -> Result<bool, CodexOAuthError> {
         let Some(auth) = parse_external_auth_json(text) else {
             return Ok(false);
@@ -953,8 +952,15 @@ impl CodexOAuthManager {
                 return Ok(false);
             };
             // 新旧闸门：live 不比账号凭证新（含 access_token 不可解析的异常文件）一律拒绝回写
-            let is_newer =
-                matches!(live_issued_at, Some(live_iat) if live_iat > account.authenticated_at);
+            let saved_issued_at = account
+                .auth_json
+                .as_deref()
+                .and_then(parse_external_auth_json)
+                .and_then(|saved| parse_jwt_claims(&saved.access_token)?.iat);
+            let latest = saved_issued_at
+                .unwrap_or(account.authenticated_at)
+                .max(account.authenticated_at);
+            let is_newer = matches!(live_issued_at, Some(live_iat) if live_iat > latest);
             if !is_newer {
                 if self.live_sync_should_log(
                     &self.last_stale_live_sync_workspace,
@@ -967,53 +973,38 @@ impl CodexOAuthManager {
                 }
                 return Ok(false);
             }
-            let mut changed = false;
-            if account.refresh_token != refresh_token {
-                account.refresh_token = refresh_token;
-                changed = true;
+            let mut updated = account.clone();
+            updated.refresh_token = refresh_token;
+            if let Some(id_token) = auth.id_token {
+                updated.id_token = Some(id_token);
             }
-            if let Some(id_token) = auth.id_token.clone() {
-                if account.id_token.as_deref() != Some(id_token.as_str()) {
-                    account.id_token = Some(id_token);
-                    changed = true;
-                }
-            }
-            if let Some(email) = auth.email.clone() {
-                if account.email.as_deref() != Some(email.as_str()) {
-                    account.email = Some(email);
-                    changed = true;
-                }
+            if let Some(email) = auth.email {
+                updated.email = Some(email);
             }
             // 无身份记录的旧行吸收 live 凭证证明的用户身份（自愈）
-            if account.user_identity.is_none() {
-                account.user_identity = auth.user_identity.clone();
+            if updated.user_identity.is_none() {
+                updated.user_identity = auth.user_identity;
             }
             // 套餐跟随 live 凭证刷新（桌面端可能升级/降级了订阅）
-            if let Some(plan) = auth.plan_type.as_deref() {
-                if account.plan_type.as_deref() != Some(plan) {
-                    account.plan_type = Some(plan.to_string());
-                    changed = true;
-                }
+            if let Some(plan) = auth.plan_type {
+                updated.plan_type = Some(plan);
             }
-            if account.auth_json.as_deref() != Some(text) {
-                account.auth_json = Some(text.to_string());
-                changed = true;
-            }
-            changed.then(|| account.clone())
-        };
-        let Some(account) = updated else {
-            return Ok(false);
+            updated.auth_json = Some(text.to_string());
+            let subject = account_subject(&row_id, updated.email.as_deref());
+            self.save_account(&updated).map_err(|error| {
+                tauri_plugin_log::log::warn!(
+                    "[auth.live_sync] {subject} outcome=failure failure_kind=io_error error={error:?} msg=\"同步外部 auth.json 落库失败\""
+                );
+                error
+            })?;
+            // 落库成功后才发布内存快照，失败后同一 live 仍可重试。
+            *account = updated.clone();
+            updated
         };
         // 外部 auth.json 没有可靠的 expires_in，不能把它伪装成内存有效 token；
         // 下一次生成 auth.json 时必须按数据库里的 refresh_token 重新验证。
         self.access_tokens.write().await.remove(&row_id);
-        let subject = account_subject(&row_id, account.email.as_deref());
-        self.save_account(&account).map_err(|error| {
-            tauri_plugin_log::log::warn!(
-                "[auth.live_sync] {subject} outcome=failure failure_kind=io_error error={error:?} msg=\"同步外部 auth.json 落库失败\""
-            );
-            error
-        })?;
+        let subject = account_subject(&row_id, updated.email.as_deref());
         tauri_plugin_log::log::info!(
             "[auth.live_sync] {subject} outcome=success msg=\"已把外部刷新的 live auth.json 同步回账号\""
         );
@@ -2139,6 +2130,60 @@ mod tests {
         let unknown = auth.replace("acc-1", "unknown");
         assert!(!manager.sync_external_auth_json(&unknown).await.unwrap());
         assert_eq!(manager.get_status().await.accounts.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn failed_external_auth_save_can_retry_and_older_live_cannot_replace_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let database = setup(dir.path());
+        let manager = CodexOAuthManager::new(database.clone());
+        let account = manager
+            .add_account_internal(test_credentials(
+                "acc-1",
+                "original-refresh",
+                Some("a@example.com"),
+                Some(test_id_token("user-a", "acc-1")),
+            ))
+            .await
+            .unwrap();
+        let issued_at = now_secs();
+        let auth = |offset, refresh| {
+            serde_json::json!({
+                "auth_mode": "chatgpt",
+                "tokens": {
+                    "id_token": test_id_token("user-a", "acc-1"),
+                    "account_id": "acc-1",
+                    "access_token": test_access_token_with_iat(issued_at + offset),
+                    "refresh_token": refresh
+                }
+            })
+            .to_string()
+        };
+        let newer = auth(60, "new-refresh");
+        let older = auth(30, "old-refresh");
+        let paths = crate::paths::from_home(dir.path()).unwrap();
+        let connection = rusqlite::Connection::open(paths.database).unwrap();
+        connection.execute_batch(
+            "CREATE TRIGGER reject_sync BEFORE UPDATE ON accounts BEGIN SELECT RAISE(FAIL, 'fixture save failure'); END;"
+        ).unwrap();
+        assert!(manager.sync_external_auth_json(&newer).await.is_err());
+        assert!(manager.cached_auth_json(&account.id).await.is_none());
+        assert_eq!(
+            database.accounts().unwrap()[0].refresh_token,
+            "original-refresh"
+        );
+        connection
+            .execute_batch("DROP TRIGGER reject_sync")
+            .unwrap();
+        assert!(manager.sync_external_auth_json(&newer).await.unwrap());
+        assert!(!manager.sync_external_auth_json(&older).await.unwrap());
+        assert_eq!(
+            manager.cached_auth_json(&account.id).await.as_deref(),
+            Some(newer.as_str())
+        );
+        assert_eq!(database.accounts().unwrap()[0].refresh_token, "new-refresh");
+        let restarted = CodexOAuthManager::new(database);
+        assert!(!restarted.sync_external_auth_json(&older).await.unwrap());
     }
 
     #[tokio::test]

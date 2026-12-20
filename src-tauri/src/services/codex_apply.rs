@@ -93,23 +93,8 @@ impl AppContext {
         if auth_source == Some(AuthSource::Oauth) && profile.account_id.is_none() {
             return Err(app_err!("OAuth 配置必须绑定一个订阅账号").into());
         }
-        if auth_source == Some(AuthSource::Desktop) && payload.auth_auto_sync != Some(false) {
-            if let Some(text) = self.desktop_auth_snapshot()? {
-                let previous = payload
-                    .raw_auth
-                    .as_deref()
-                    .and_then(parse_external_auth_json);
-                let use_live = payload.raw_auth.is_none()
-                    || previous.is_some_and(|snapshot| {
-                        parse_external_auth_json(&text)
-                            .is_some_and(|live| live.is_newer_than(&snapshot))
-                    });
-                if use_live {
-                    let previous_auth = payload.raw_auth.replace(text);
-                    payload.auth_auto_sync = Some(true);
-                    payload.invalidate_models_for_auth_change(previous_auth.as_deref());
-                }
-            }
+        if auth_source == Some(AuthSource::Desktop) {
+            self.refresh_desktop_auth_snapshot(&mut payload)?;
         }
         let mut paths = vec![config_path.clone()];
         paths.extend(self.profile_catalog_path(&payload)?);
@@ -247,14 +232,17 @@ impl AppContext {
             }
             paths.push(path);
         }
-        let document = if has_mcp {
+        let mut document = if has_mcp {
             toml_edit::DocumentMut::new()
         } else {
             codex_config::parse_document(&self.read_live_config()?)
                 .map_err(|_| app_err!("无法保留现有 MCP 配置"))?
         };
         if let Some(raw) = &payload.raw_config {
-            codex_config::parse_document(raw).map_err(|_| app_err!("备份中的 Codex 配置无效"))?;
+            let snapshot = codex_config::parse_document(raw)
+                .map_err(|_| app_err!("备份中的 Codex 配置无效"))?;
+            // 恢复以备份快照为准，不能把恢复前的桌面偏好混进备份。
+            codex_config::replace_desktop_preferences(&mut document, &snapshot);
         }
         crate::fsutil::with_file_rollback(&paths, || {
             self.write_profile_config(payload, document)?;
@@ -457,10 +445,8 @@ impl AppContext {
             return Ok(sync::SyncOutcome::bare(sync::SyncKind::NoActiveProfile));
         };
         // 按 id 点查，不要全表拉出来再 find：每行 payload 都带着完整 config.toml 文本，
-        // 供应商一多这就是同步路径上最贵的一步。读不到等同于"没有可同步的对象"。
-        let Ok(profile) = self.database.codex_profile(&active_id) else {
-            return Ok(sync::SyncOutcome::bare(sync::SyncKind::NoActiveProfile));
-        };
+        // 供应商一多这就是同步路径上最贵的一步。已知激活 id 的读取失败必须可见。
+        let profile = self.database.codex_profile(&active_id)?;
         let Ok(mut live) = codex_config::capture_from_document(document) else {
             // 文档已解析但抽取不出配置形状：仍属"live 内容无效"守卫，必须带名定位
             return Ok(sync::SyncOutcome::of(
@@ -486,38 +472,10 @@ impl AppContext {
             .and_then(|file| read_optional_text(&file))
             .or_else(|| profile.payload.raw_catalog.clone());
         match auth_source {
-            Some(AuthSource::Desktop)
-                if profile.payload.auth_auto_sync != Some(false)
-                    || profile.payload.raw_auth.is_none() =>
-            {
-                let live_auth = read_optional_text(&self.paths.codex_home.join("auth.json"));
-                if let Some(text) = live_auth {
-                    // Codex 正在刷新或外部文件损坏时，不能把不可用内容覆盖掉最后一次有效快照。
-                    let parsed = parse_external_auth_json(&text);
-                    let snapshot = profile
-                        .payload
-                        .raw_auth
-                        .as_deref()
-                        .and_then(parse_external_auth_json);
-                    if parsed.as_ref().is_some_and(|auth| {
-                        snapshot
-                            .as_ref()
-                            .is_none_or(|saved| !saved.is_newer_than(auth))
-                    }) {
-                        live.raw_auth = normalize_auth_override(Some(&text));
-                        live.auth_auto_sync = Some(true);
-                    } else {
-                        live.raw_auth = profile.payload.raw_auth.clone();
-                        live.auth_auto_sync = profile.payload.auth_auto_sync;
-                    }
-                } else {
-                    live.raw_auth = None;
-                    live.auth_auto_sync = Some(true);
-                }
-            }
             Some(AuthSource::Desktop) => {
-                live.raw_auth = normalize_auth_override(profile.payload.raw_auth.as_deref());
-                live.auth_auto_sync = Some(false);
+                live.raw_auth = profile.payload.raw_auth.clone();
+                live.auth_auto_sync = profile.payload.auth_auto_sync;
+                self.refresh_desktop_auth_snapshot(&mut live)?;
             }
             Some(AuthSource::Oauth) => {
                 live.raw_auth = None;
@@ -527,9 +485,6 @@ impl AppContext {
                 live.raw_auth = normalize_auth_override(profile.payload.raw_auth.as_deref());
                 live.auth_auto_sync = profile.payload.auth_auto_sync;
             }
-        }
-        if auth_source == Some(AuthSource::Desktop) {
-            live.invalidate_models_for_auth_change(profile.payload.raw_auth.as_deref());
         }
         // 快照跟随当前 live 完整文本，保证供应商是完整状态（所见即所得，不掩码密钥）
         live.raw_config = Some(codex_config::without_managed_mcp_servers(

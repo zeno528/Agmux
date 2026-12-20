@@ -1,5 +1,5 @@
 import { CircleQuestionMark } from "lucide-react";
-import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 /** 提示卡位置与缩放原点的解算结果。 */
@@ -13,7 +13,6 @@ interface AppTooltipProps {
   icon?: ReactNode;
   placement?: "top" | "bottom";
   compact?: boolean;
-  alignRightTo?: RefObject<HTMLElement | null>;
 }
 
 export function tooltipPosition(trigger: Pick<DOMRect, "left" | "top" | "bottom">, panel: { width: number; height: number }, viewport: { width: number; height: number }, placement: "top" | "bottom" = "bottom") {
@@ -52,7 +51,7 @@ export function waitForTooltipExit(animations: (EventTarget & { transitionProper
 }
 
 /** 与 MCP 差异说明同款的悬停卡片；Portal 避免被卡片的 overflow: hidden 裁切。 */
-export function AppTooltip({ label, children, icon, placement, compact = false, alignRightTo }: AppTooltipProps) {
+export function AppTooltip({ label, children, icon, placement, compact = false }: AppTooltipProps) {
   const id = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -74,8 +73,6 @@ export function AppTooltip({ label, children, icon, placement, compact = false, 
       const trigger = triggerRef.current?.getBoundingClientRect();
       const panel = panelRef.current;
       if (!trigger || !panel) return;
-      const rightEdge = alignRightTo?.current?.getBoundingClientRect().right;
-      panel.style.maxWidth = rightEdge === undefined ? "" : `min(${compact ? "16rem" : "100vw - 1rem"}, ${rightEdge - 8}px)`;
       const box = { width: panel.offsetWidth, height: panel.offsetHeight };
       const pos = tooltipPosition(trigger, box, { width: window.innerWidth, height: window.innerHeight }, placement);
       // 原点必须按"解算后的落位"算，不能读 panel.offsetLeft/offsetTop：
@@ -83,8 +80,8 @@ export function AppTooltip({ label, children, icon, placement, compact = false, 
       // 读自身偏移只会拿到未定位的值，横向原点因此算反、从错误的一侧展开。
       setPosition({
         top: pos.top,
-        ...(rightEdge === undefined ? { left: pos.left } : { right: window.innerWidth - rightEdge }),
-        "--app-popover-origin": `${rightEdge === undefined ? tooltipOriginX(trigger, pos.left, box.width) : "100%"} ${tooltipOriginY(trigger, pos.top)}`,
+        left: pos.left,
+        "--app-popover-origin": `${tooltipOriginX(trigger, pos.left, box.width)} ${tooltipOriginY(trigger, pos.top)}`,
       });
     };
     place();
@@ -94,7 +91,7 @@ export function AppTooltip({ label, children, icon, placement, compact = false, 
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
     };
-  }, [open, placement, compact, alignRightTo]);
+  }, [open, placement, compact]);
 
   return <>
     <button

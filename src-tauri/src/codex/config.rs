@@ -477,13 +477,56 @@ pub fn replace_plugin_sections(target: &mut DocumentMut, source: &DocumentMut) {
     }
 }
 
-/// 应用供应商时使用：把 live 的 MCP 和插件运行时段合并进即将写回的原文；
+/// 桌面端偏好默认属于本机用户。模型能力及账号专属设置跟随目标配置；
+/// 新增普通桌面设置无需登记，只有新增的供应商或账号专属设置才需在此声明。
+fn is_profile_desktop_setting(key: &str) -> bool {
+    matches!(
+        key,
+        "enabled-reasoning-efforts"
+            | "show-ultra-in-model-picker-slider"
+            | "default-service-tier"
+            | "daybreak-enabled"
+            | "chatgpt-daybreak-enabled"
+            | "code-review-git-hosting-provider"
+            | "code-review-gitlab-connector-id"
+            | "code-review-github-connection"
+    ) || key.ends_with("-by-account")
+        || key.ends_with("-by-account-id")
+        || key.ends_with("-by-user-id")
+        || key.ends_with("-by-workspace-id")
+}
+
+/// 用 live 的桌面偏好替换目标快照中的偏好，同时保留目标的专属字段。
+/// live 中已删除的偏好也从目标移除，以免切换时恢复旧值。
+pub fn replace_desktop_preferences(target: &mut DocumentMut, source: &DocumentMut) {
+    let mut desktop = target
+        .get("desktop")
+        .cloned()
+        .and_then(|item| item.into_table().ok())
+        .unwrap_or_default();
+    desktop.retain(|key, _| is_profile_desktop_setting(key));
+    if let Some(preferences) = source.get("desktop").and_then(Item::as_table_like) {
+        for (key, value) in preferences.iter() {
+            if !is_profile_desktop_setting(key) {
+                desktop.insert(key, value.clone());
+            }
+        }
+    }
+    if desktop.is_empty() {
+        target.remove("desktop");
+    } else {
+        target.insert("desktop", Item::Table(desktop));
+    }
+}
+
+/// 应用供应商时使用：把 live 的 MCP、插件运行时段和桌面偏好合并进即将写回的原文；
 /// 原文解析失败时原样返回（保持旧的整文件回退行为）。
 pub fn merge_mcp_section(raw: &str, live: &DocumentMut) -> String {
     match parse_document(raw) {
         Ok(mut incoming) => {
             replace_mcp_section(&mut incoming, live);
             replace_plugin_sections(&mut incoming, live);
+            replace_desktop_preferences(&mut incoming, live);
             normalize_global_section_order(&incoming.to_string())
         }
         Err(_) => raw.to_string(),
@@ -1406,6 +1449,55 @@ A = "1"
         assert!(!text.contains("marketplaces.stale"), "{text}");
         assert!(!text.contains("stale@stale"), "{text}");
         assert!(!text.contains("old = true"), "{text}");
+    }
+
+    #[test]
+    fn desktop_preferences_follow_live_but_profile_settings_follow_target() {
+        let live = parse_document(
+            "[desktop]\nautoArchiveAfterDays = 7\nshow-context-window-usage = true\nfuturePreference = { enabled = true }\nenabled-reasoning-efforts = [\"high\"]\ndefault-service-tier = \"fast\"\ndaybreak-enabled = true\nprofile-pets-by-account = { a = \"pet\" }\n",
+        )
+        .unwrap();
+        let target = "[desktop]\nautoArchiveAfterDays = 1\nusePointerCursors = true\nenabled-reasoning-efforts = [\"low\"]\ndefault-service-tier = \"standard\"\ndaybreak-enabled = false\nprofile-pets-by-account = { b = \"pet\" }\n";
+        let merged = parse_document(&merge_mcp_section(target, &live)).unwrap();
+        let desktop = merged["desktop"].as_table().unwrap();
+        assert_eq!(desktop["autoArchiveAfterDays"].as_integer(), Some(7));
+        assert_eq!(desktop["show-context-window-usage"].as_bool(), Some(true));
+        assert_eq!(desktop["futurePreference"]["enabled"].as_bool(), Some(true));
+        assert!(!desktop.contains_key("usePointerCursors"));
+        assert_eq!(
+            desktop["enabled-reasoning-efforts"]
+                .as_array()
+                .unwrap()
+                .get(0)
+                .unwrap()
+                .as_str(),
+            Some("low")
+        );
+        assert_eq!(desktop["default-service-tier"].as_str(), Some("standard"));
+        assert_eq!(desktop["daybreak-enabled"].as_bool(), Some(false));
+        assert_eq!(
+            desktop["profile-pets-by-account"]["b"].as_str(),
+            Some("pet")
+        );
+        assert!(desktop["profile-pets-by-account"]
+            .as_inline_table()
+            .unwrap()
+            .get("a")
+            .is_none());
+
+        let merged = parse_document(&merge_mcp_section("model = \"b\"\n", &live)).unwrap();
+        let desktop = merged["desktop"].as_table().unwrap();
+        assert_eq!(desktop["autoArchiveAfterDays"].as_integer(), Some(7));
+        assert!(!desktop.contains_key("enabled-reasoning-efforts"));
+
+        let live = parse_document("desktop = { autoArchiveAfterDays = 7 }").unwrap();
+        let target = "desktop = { enabled-reasoning-efforts = [\"low\"] }";
+        let merged = parse_document(&merge_mcp_section(target, &live)).unwrap();
+        assert_eq!(
+            merged["desktop"]["autoArchiveAfterDays"].as_integer(),
+            Some(7)
+        );
+        assert!(merged["desktop"]["enabled-reasoning-efforts"].is_array());
     }
 
     #[test]
