@@ -23,8 +23,8 @@ use crate::database::StoredClaudeProfile;
 use crate::error::{app_err, AppResult, ProfileApplyError};
 use crate::fsutil::{atomic_write, backup_file};
 use crate::models::{
-    ClaudeModelPreference, ClaudeProfileDetail, ClaudeProfileInput, ClaudeProfileSummary,
-    McpServerSpec,
+    ClaudeModelChanges, ClaudeModelPreference, ClaudeProfileDetail, ClaudeProfileInput,
+    ClaudeProfileSummary, McpServerSpec,
 };
 use crate::paths::now_ms;
 
@@ -102,9 +102,61 @@ fn stored_settings(profile: &StoredClaudeProfile) -> Option<Value> {
     serde_json::from_str(profile.raw_settings.as_deref()?).ok()
 }
 
+const AUTH_ENV_KEYS: &[&str] = &[
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_API_KEY",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "ANTHROPIC_PROFILE",
+    "ANTHROPIC_FEDERATION_RULE_ID",
+    "ANTHROPIC_ORGANIZATION_ID",
+];
+
+fn profile_settings(stored: &StoredClaudeProfile) -> Value {
+    stored_settings(stored).unwrap_or_else(|| serde_json::json!({ "env": managed_env(stored) }))
+}
+
+fn same_claude_identity(expected: &Value, live: &Value, display: bool) -> bool {
+    AUTH_ENV_KEYS.iter().all(|&key| {
+        let (saved, current) = (&expected["env"][key], &live["env"][key]);
+        if display && key == "ANTHROPIC_BASE_URL" {
+            super::same_endpoint(saved.as_str(), current.as_str())
+        } else {
+            saved == current
+        }
+    }) && expected["apiKeyHelper"] == live["apiKeyHelper"]
+}
+
+fn matching_claude_profile<'a>(
+    profiles: &'a [StoredClaudeProfile],
+    live: &Value,
+) -> Option<&'a StoredClaudeProfile> {
+    let mut matches = profiles.iter().filter(|profile| {
+        let expected = profile_settings(profile);
+        if profile.kind.as_deref() != Some("claude-account")
+            && !AUTH_ENV_KEYS.iter().any(|key| {
+                expected["env"][*key]
+                    .as_str()
+                    .is_some_and(|value| !value.is_empty())
+            })
+            && expected["apiKeyHelper"].is_null()
+        {
+            return false;
+        }
+        same_claude_identity(&expected, live, true)
+    });
+    let matched = matches.next()?;
+    matches.next().is_none().then_some(matched)
+}
+
 fn summary(profile: &StoredClaudeProfile) -> ClaudeProfileSummary {
-    let settings = stored_settings(profile)
-        .unwrap_or_else(|| serde_json::json!({ "env": managed_env(profile) }));
+    summary_with_settings(profile, &profile_settings(profile))
+}
+
+fn summary_with_settings(profile: &StoredClaudeProfile, settings: &Value) -> ClaudeProfileSummary {
     let effort = settings["env"]["CLAUDE_CODE_EFFORT_LEVEL"]
         .as_str()
         .filter(|value| !value.is_empty())
@@ -118,7 +170,7 @@ fn summary(profile: &StoredClaudeProfile) -> ClaudeProfileSummary {
             .as_deref()
             .is_some_and(|token| !token.is_empty()),
         model: profile.model.clone(),
-        model_preference: model_preference(&settings),
+        model_preference: model_preference(settings),
         reasoning_effort: effort
             .filter(|value| !value.is_empty() && *value != "auto")
             .map(str::to_string),
@@ -209,18 +261,7 @@ pub(super) fn parse_settings_document(raw: &str) -> AppResult<Value> {
 /// 账号模式仅使用 Claude Code 自己管理的登录；不触碰凭证文件。
 pub(super) fn clear_account_auth_overrides(document: &mut Value) {
     if let Some(env) = document.get_mut("env").and_then(Value::as_object_mut) {
-        for key in [
-            "ANTHROPIC_BASE_URL",
-            "ANTHROPIC_AUTH_TOKEN",
-            "ANTHROPIC_API_KEY",
-            "CLAUDE_CODE_OAUTH_TOKEN",
-            "CLAUDE_CODE_USE_BEDROCK",
-            "CLAUDE_CODE_USE_VERTEX",
-            "CLAUDE_CODE_USE_FOUNDRY",
-            "ANTHROPIC_PROFILE",
-            "ANTHROPIC_FEDERATION_RULE_ID",
-            "ANTHROPIC_ORGANIZATION_ID",
-        ] {
+        for &key in AUTH_ENV_KEYS {
             env.remove(key);
         }
     }
@@ -248,6 +289,37 @@ fn read_raw_settings(raw: &str, input: &mut ClaudeProfileInput) -> AppResult<Val
         .collect();
     input.extra_env = (!extra.is_empty()).then(|| Value::Object(extra).to_string());
     Ok(document)
+}
+
+fn patch_live_model(settings: &mut Value, changes: ClaudeModelChanges) {
+    fn set(parent: &mut Value, key: &str, value: String) {
+        if value.is_empty() {
+            if let Some(object) = parent.as_object_mut() {
+                object.remove(key);
+            }
+        } else {
+            parent[key] = Value::String(value);
+        }
+    }
+    if let Some(model) = changes.model {
+        if settings["env"]["ANTHROPIC_MODEL"]
+            .as_str()
+            .is_some_and(|m| !m.trim().is_empty())
+        {
+            set(&mut settings["env"], "ANTHROPIC_MODEL", model);
+        } else {
+            set(settings, "model", model);
+        }
+    }
+    if let Some(effort) = changes.effort {
+        settings
+            .as_object_mut()
+            .expect("已校验 settings.json")
+            .remove("effortLevel");
+        if !effort.is_empty() || settings.get("env").is_some() {
+            set(&mut settings["env"], "CLAUDE_CODE_EFFORT_LEVEL", effort);
+        }
+    }
 }
 
 fn saved_model(settings: &Value) -> Option<&str> {
@@ -868,12 +940,47 @@ impl AppContext {
         self.delete_mcp_server_for_tool(name, SkillTool::Claude)
     }
 
+    fn read_claude_identity_document(&self) -> Option<Value> {
+        let raw = std::fs::read_to_string(self.claude_settings_path()).ok()?;
+        parse_settings_document(&raw).ok()
+    }
+
+    pub(super) fn live_claude_id(&self) -> AppResult<Option<String>> {
+        let Some(document) = self.read_claude_identity_document() else {
+            return Ok(None);
+        };
+        Ok(
+            matching_claude_profile(&self.database.claude_profiles()?, &document)
+                .map(|profile| profile.id.clone()),
+        )
+    }
+
     pub fn claude_list(&self) -> AppResult<Vec<ClaudeProfileSummary>> {
         let guard = self.operation_guard()?;
         self.record_sync_result(sync::ClientId::Claude, &self.sync_active_claude_settings());
         let profiles = self.database.claude_profiles()?;
+        let live = self.read_claude_identity_document();
+        let matched = live
+            .as_ref()
+            .and_then(|document| matching_claude_profile(&profiles, document));
         drop(guard);
-        Ok(profiles.iter().map(summary).collect())
+        Ok(profiles
+            .iter()
+            .map(|profile| {
+                if let Some(document) = live
+                    .as_ref()
+                    .filter(|_| matched.is_some_and(|matched| matched.id == profile.id))
+                {
+                    let mut result = summary_with_settings(profile, document);
+                    result.model = document["env"]["ANTHROPIC_MODEL"]
+                        .as_str()
+                        .map(str::to_owned);
+                    result
+                } else {
+                    summary(profile)
+                }
+            })
+            .collect())
     }
 
     pub fn claude_common_settings(&self) -> AppResult<Option<String>> {
@@ -946,10 +1053,25 @@ impl AppContext {
                 );
             }
         };
+        let previous = profile_settings(&stored);
+        if !same_claude_identity(&previous, &document, false) {
+            if !same_claude_identity(&previous, &document, true) {
+                self.database.protect_claude_profile(&id)?;
+            }
+            return Ok(sync::SyncOutcome::of(
+                sync::SyncKind::OwnershipMismatch,
+                &stored.name,
+            ));
+        }
+        if self.database.claude_pending(&id)? {
+            return Ok(sync::SyncOutcome::of(
+                sync::SyncKind::OwnershipMismatch,
+                &stored.name,
+            ));
+        }
         let mut conflict = false;
         if stored.raw_settings.as_deref() != Some(raw.as_str()) {
-            let previous = stored_settings(&stored);
-            let model = previous.as_ref().and_then(saved_model);
+            let model = saved_model(&previous);
             if saved_model(&document) != model {
                 if cold_start {
                     return Ok(sync::SyncOutcome::of(
@@ -998,8 +1120,13 @@ impl AppContext {
                 .as_deref()
                 .and_then(|text| serde_json::from_str(text).ok());
             live.raw_settings = Some(canonical);
-            self.database
-                .update_claude_profile(&id, &live, &now_ms().to_string(), |_| Ok(()))?;
+            self.database.update_claude_profile(
+                &id,
+                &live,
+                &now_ms().to_string(),
+                false,
+                |_| Ok(()),
+            )?;
         }
         let kind = if conflict {
             sync::SyncKind::ModelSourceConflict
@@ -1036,6 +1163,7 @@ impl AppContext {
                 raw_settings: Some(text),
                 ..Default::default()
             },
+            None,
         )?;
         // 捕获后把外部改动收敛回激活快照（对齐 Codex capture 语义）
         self.harvest(&sync::SyncTrigger::AfterCapture {
@@ -1044,7 +1172,7 @@ impl AppContext {
         Ok(detail)
     }
 
-    /// 新增或更新；更新的是激活中的配置时，立即重写 live settings.json（对齐 Codex 侧编辑即生效的语义）。
+    /// 新增或更新数据库草稿，应用时才写 live。
     /// kind/admin_url 记录创建时的预设来源（对齐 Codex payload.builtin），编辑页靠 kind 反查端点档。
     pub fn claude_save(
         &self,
@@ -1052,13 +1180,49 @@ impl AppContext {
         input: ClaudeProfileInput,
     ) -> AppResult<ClaudeProfileDetail> {
         let _guard = self.operation_guard()?;
-        self.claude_save_locked(id, input)
+        self.claude_save_locked(id, input, None)
+    }
+
+    pub fn claude_save_model(
+        &self,
+        id: &str,
+        input: ClaudeProfileInput,
+        changes: ClaudeModelChanges,
+    ) -> AppResult<ClaudeProfileDetail> {
+        let _guard = self.operation_guard()?;
+        let live = self.quick_model_settings(id, changes)?;
+        self.claude_save_locked(Some(id), input, live)
+    }
+
+    fn quick_model_settings(
+        &self,
+        id: &str,
+        changes: ClaudeModelChanges,
+    ) -> AppResult<Option<Vec<u8>>> {
+        if self.database.claude_pending(id)? {
+            return Ok(None);
+        }
+        let Some(mut live) = self.read_claude_identity_document() else {
+            if self.database.active_claude_profile()?.as_deref() == Some(id) {
+                return Err(app_err!("无法读取当前 Claude settings.json"));
+            }
+            return Ok(None);
+        };
+        let profiles = self.database.claude_profiles()?;
+        if matching_claude_profile(&profiles, &live).is_none_or(|p| p.id != id) {
+            return Ok(None);
+        }
+        patch_live_model(&mut live, changes);
+        serde_json::to_vec_pretty(&live)
+            .map(Some)
+            .map_err(|error| app_err!("settings.json 序列化失败: {error}"))
     }
 
     fn claude_save_locked(
         &self,
         id: Option<&str>,
         mut input: ClaudeProfileInput,
+        quick_live: Option<Vec<u8>>,
     ) -> AppResult<ClaudeProfileDetail> {
         if input.kind.as_deref() == Some("claude-account") {
             let mut document =
@@ -1090,32 +1254,29 @@ impl AppContext {
         let stored = match id {
             Some(id) => {
                 let is_active = self.database.active_claude_profile()?.as_deref() == Some(id);
-                // 激活中的配置被改写：旧附加 env 的键也要从 live 撤下，避免残留上一版的自定义键
-                let stale_extra_keys = if is_active {
-                    extra_env_keys(
+                let previous = self.database.claude_profile(id)?;
+                let changed = previous.base_url != input.base_url
+                    || previous.auth_token != input.auth_token
+                    || previous.kind != input.kind
+                    || previous.model != input.model
+                    || previous.extra_env != input.extra_env
+                    || previous.raw_settings != input.raw_settings;
+                if let Some(bytes) = quick_live {
+                    crate::fsutil::with_file_rollback(&[self.claude_settings_path()], || {
                         self.database
-                            .claude_profile(id)
-                            .ok()
-                            .and_then(|profile| profile.extra_env)
-                            .as_deref(),
-                    )
+                            .update_claude_profile(id, &input, &timestamp, false, |_| {
+                                self.commit_claude_settings(&bytes)
+                            })
+                    })?
                 } else {
-                    Vec::new()
-                };
-                let paths = if is_active {
-                    vec![self.claude_settings_path()]
-                } else {
-                    Vec::new()
-                };
-                crate::fsutil::with_file_rollback(&paths, || {
-                    self.database
-                        .update_claude_profile(id, &input, &timestamp, |updated| {
-                            if is_active {
-                                self.write_claude_settings(Some(updated), &stale_extra_keys, None)?;
-                            }
-                            Ok(())
-                        })
-                })?
+                    self.database.update_claude_profile(
+                        id,
+                        &input,
+                        &timestamp,
+                        is_active && changed,
+                        |_| Ok(()),
+                    )?
+                }
             }
             None => self.database.insert_claude_profile(&input, &timestamp)?,
         };
@@ -1205,9 +1366,21 @@ impl AppContext {
 
     pub fn claude_delete(&self, id: &str) -> AppResult<()> {
         let _guard = self.operation_guard()?;
-        // 产品规则：使用中的配置不可删除（前端对激活卡片禁用删除按钮，与 Codex 同规则）。
-        // 后端对齐拒绝：删除绝不能变成一次没有确认的 live 改写，托盘竞态只会得到明确报错。
-        if self.database.active_claude_profile()?.as_deref() == Some(id) {
+        let profiles = self.database.claude_profiles()?;
+        let live = self.read_claude_identity_document();
+        let in_use = match live.as_ref() {
+            Some(document) => match matching_claude_profile(&profiles, document) {
+                Some(profile) => profile.id == id,
+                None => {
+                    self.database.active_claude_profile()?.as_deref() == Some(id)
+                        && profiles.iter().any(|p| {
+                            p.id == id && same_claude_identity(&profile_settings(p), document, true)
+                        })
+                }
+            },
+            None => self.database.active_claude_profile()?.as_deref() == Some(id),
+        };
+        if in_use {
             return Err(app_err!(
                 "无法删除使用中的 Claude 供应商配置，请先切换到其他配置"
             ));
@@ -2352,7 +2525,7 @@ mod tests {
             .claude_save(None, draft("B", Some("https://b.example.test"), None, None))
             .unwrap();
         context.claude_apply(&a.id).unwrap();
-        let live = r#"{"env":{"ANTHROPIC_BASE_URL":"https://drift.example.test"}}"#;
+        let live = r#"{"model":"sonnet","env":{"ANTHROPIC_BASE_URL":"https://a.example.test"}}"#;
         std::fs::write(context.claude_settings_path(), live).unwrap();
         let connection = rusqlite::Connection::open(&context.paths.database).unwrap();
         connection.execute_batch(
@@ -2387,7 +2560,7 @@ mod tests {
                 .unwrap()
                 .base_url
                 .as_deref(),
-            Some("https://drift.example.test")
+            Some("https://a.example.test")
         );
         assert_eq!(
             context.database.active_claude_profile().unwrap(),
@@ -2396,7 +2569,7 @@ mod tests {
     }
 
     #[test]
-    fn failed_active_profile_save_delete_and_apply_preserve_database_and_live() {
+    fn draft_survives_corrupt_live_and_failed_apply() {
         let (_home, context) = test_context();
         let a = context
             .claude_save(None, draft("A", Some("https://a.example.test"), None, None))
@@ -2406,13 +2579,16 @@ mod tests {
             .unwrap();
         context.claude_apply(&a.id).unwrap();
         std::fs::write(context.claude_settings_path(), "invalid {").unwrap();
-        assert!(context
+        context
             .claude_save(
                 Some(&a.id),
-                draft("changed", Some("https://changed.example.test"), None, None)
+                draft("changed", Some("https://changed.example.test"), None, None),
             )
-            .is_err());
-        assert_eq!(context.database.claude_profile(&a.id).unwrap().name, "A");
+            .unwrap();
+        assert_eq!(
+            context.database.claude_profile(&a.id).unwrap().name,
+            "changed"
+        );
         assert!(context.claude_delete(&a.id).is_err());
         assert!(context.database.claude_profile(&a.id).is_ok());
         assert!(context.claude_apply(&b.id).is_err());
@@ -2811,7 +2987,7 @@ mod tests {
         assert_eq!(saved.base_url.as_deref(), Some("https://other.example"));
         assert_eq!(
             std::fs::read_to_string(home.path().join(".claude/settings.json")).unwrap(),
-            edited
+            raw
         );
         assert!(context
             .claude_save(
@@ -2849,7 +3025,7 @@ mod tests {
             )
             .unwrap();
         context.claude_apply(&stored.id).unwrap();
-        let external = r#"{"model":"opus[1M]","permissions":{"allow":["Read"]},"env":{"ANTHROPIC_BASE_URL":"https://changed.example","ANTHROPIC_AUTH_TOKEN":"tok-a","ANTHROPIC_MODEL":"glm-a","CUSTOM":"keep","ANTHROPIC_DEFAULT_OPUS_MODEL":"fixture"}}"#;
+        let external = r#"{"model":"opus[1M]","permissions":{"allow":["Read"]},"env":{"ANTHROPIC_BASE_URL":"https://a.example","ANTHROPIC_AUTH_TOKEN":"tok-a","ANTHROPIC_MODEL":"glm-a","CUSTOM":"keep","ANTHROPIC_DEFAULT_OPUS_MODEL":"fixture"}}"#;
         std::fs::write(&settings, external).unwrap();
 
         context.read_state(true).unwrap();
@@ -2873,7 +3049,7 @@ mod tests {
         );
         assert!(configured("haiku").is_none());
         let synced = context.claude_get(&stored.id).unwrap();
-        assert_eq!(synced.base_url.as_deref(), Some("https://changed.example"));
+        assert_eq!(synced.base_url.as_deref(), Some("https://a.example"));
         assert_eq!(synced.model.as_deref(), Some("glm-a"));
         assert!(same_json(
             synced.extra_env.as_deref().unwrap(),
@@ -3256,16 +3432,16 @@ API_KEY = "secret"
             )
             .unwrap();
         context.claude_apply(&a.id).unwrap();
-        // 外部改写 live（换中转与 token）：切换到 B 后这些改动必须保进 A 的快照（缺口 C1）
+        // 同一账号外部改模型，切换到 B 前应回写 A。
         std::fs::write(
             context.claude_settings_path(),
-            r#"{"model":"sonnet","env":{"ANTHROPIC_BASE_URL":"https://drift.example","ANTHROPIC_AUTH_TOKEN":"drift-tok"}}"#,
+            r#"{"model":"sonnet","env":{"ANTHROPIC_BASE_URL":"https://a.example","ANTHROPIC_AUTH_TOKEN":"tok-a"}}"#,
         )
         .unwrap();
         context.claude_apply(&b.id).unwrap();
         let stored = context.database.claude_profile(&a.id).unwrap();
-        assert_eq!(stored.base_url.as_deref(), Some("https://drift.example"));
-        assert_eq!(stored.auth_token.as_deref(), Some("drift-tok"));
+        assert_eq!(stored.base_url.as_deref(), Some("https://a.example"));
+        assert_eq!(stored.auth_token.as_deref(), Some("tok-a"));
         context.claude_apply(&a.id).unwrap();
         assert_eq!(read_settings(&_home)["model"], "sonnet");
 
@@ -3280,7 +3456,11 @@ API_KEY = "secret"
             record
         };
         let b_terminal = started_writer(&b.id);
-        let save_model = |raw| std::fs::write(context.claude_settings_path(), raw).unwrap();
+        let save_model = |raw: &str| {
+            let mut document = read_settings(&_home);
+            document["model"] = serde_json::from_str::<Value>(raw).unwrap()["model"].clone();
+            std::fs::write(context.claude_settings_path(), document.to_string()).unwrap();
+        };
         let reason = || {
             context
                 .get_state()
@@ -3289,17 +3469,12 @@ API_KEY = "secret"
                 .pop()
                 .map(|failure| failure.reason)
         };
-        save_model(
-            r#"{"model":"unknown-B","env":{"ANTHROPIC_BASE_URL":"https://new-a.example","ANTHROPIC_AUTH_TOKEN":"new-a-token"}}"#,
-        );
+        save_model(r#"{"model":"unknown-B"}"#);
         assert_eq!(reason(), Some("model_source_conflict"));
         let a_terminal = started_writer(&a.id);
         context.claude_apply(&b.id).unwrap();
         let a_snapshot = context.database.claude_profile(&a.id).unwrap();
-        assert_eq!(
-            a_snapshot.base_url.as_deref(),
-            Some("https://new-a.example")
-        );
+        assert_eq!(a_snapshot.base_url.as_deref(), Some("https://a.example"));
         assert_eq!(
             stored_settings(&a_snapshot).as_ref().and_then(saved_model),
             Some("sonnet")
@@ -3332,6 +3507,94 @@ API_KEY = "secret"
     }
 
     #[test]
+    fn external_switch_is_silent_and_cannot_replace_saved_settings() {
+        let (home, context) = test_context();
+        let a = context
+            .claude_save(
+                None,
+                draft("MiniMax", Some("https://a.example"), Some("a"), None),
+            )
+            .unwrap();
+        let b = context
+            .claude_save(
+                None,
+                draft("Other", Some("https://other.example"), Some("other"), None),
+            )
+            .unwrap();
+        context.claude_apply(&a.id).unwrap();
+        let path = context.claude_settings_path();
+        std::fs::write(&path, "invalid {").unwrap();
+        assert!(!context.get_state().unwrap().sync_failures.is_empty());
+        for foreign in [
+            r#"{"env":{"ANTHROPIC_BASE_URL":"https://b.example","ANTHROPIC_AUTH_TOKEN":"a"}}"#,
+            r#"{"env":{"ANTHROPIC_BASE_URL":"https://a.example","ANTHROPIC_AUTH_TOKEN":"b"}}"#,
+            r#"{"env":{"ANTHROPIC_BASE_URL":"https://a.example","ANTHROPIC_API_KEY":"a"}}"#,
+            r#"{"env":{"ANTHROPIC_BASE_URL":"https://b.example","ANTHROPIC_AUTH_TOKEN":"b"}}"#,
+        ] {
+            std::fs::write(&path, foreign).unwrap();
+            for cold in [true, false] {
+                let state = context.read_state(cold).unwrap();
+                assert!(state.sync_failures.is_empty());
+                assert_eq!(state.active_claude_profile_id.as_deref(), None);
+            }
+            let detail = context.claude_get(&a.id).unwrap();
+            assert_eq!(detail.base_url, a.base_url);
+            assert_eq!(detail.auth_token, a.auth_token);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), foreign);
+        }
+        let external = r#"{"model":"opus","effortLevel":"high","env":{"ANTHROPIC_BASE_URL":"https://other.example/","ANTHROPIC_AUTH_TOKEN":"other","ANTHROPIC_MODEL":"external"}}"#;
+        std::fs::write(&path, external).unwrap();
+        assert_eq!(
+            context
+                .get_state()
+                .unwrap()
+                .active_claude_profile_id
+                .as_ref(),
+            Some(&b.id)
+        );
+        assert_eq!(
+            context.tray_profiles().unwrap()[1].1.active.as_ref(),
+            Some(&b.id)
+        );
+        let summary = context
+            .claude_list()
+            .unwrap()
+            .into_iter()
+            .find(|profile| profile.id == b.id)
+            .unwrap();
+        assert_eq!(summary.model.as_deref(), Some("external"));
+        assert_eq!(summary.model_preference.unwrap().model, "opus");
+        assert_eq!(summary.reasoning_effort.as_deref(), Some("high"));
+        assert_eq!(context.claude_get(&b.id).unwrap().model, b.model);
+        assert!(context.claude_delete(&b.id).is_err());
+        assert_eq!(
+            context.database.active_claude_profile().unwrap().as_deref(),
+            Some(a.id.as_str())
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), external);
+        let duplicate = context.claude_duplicate(&b.id).unwrap();
+        assert!(context.live_claude_id().unwrap().is_none());
+        context.claude_delete(&duplicate.id).unwrap();
+        let returned = r#"{"model":"foreign","env":{"ANTHROPIC_BASE_URL":"https://a.example","ANTHROPIC_AUTH_TOKEN":"a"}}"#;
+        std::fs::write(&path, returned).unwrap();
+        assert_eq!(
+            context.live_claude_id().unwrap().as_deref(),
+            Some(a.id.as_str())
+        );
+        assert_eq!(
+            context.claude_get(&a.id).unwrap().raw_settings,
+            a.raw_settings
+        );
+        assert_eq!(
+            context.claude_duplicate(&a.id).unwrap().auth_token,
+            a.auth_token
+        );
+        context.claude_apply(&b.id).unwrap();
+        assert_eq!(context.claude_get(&a.id).unwrap().auth_token, a.auth_token);
+        assert_eq!(read_settings(&home)["env"]["ANTHROPIC_AUTH_TOKEN"], "other");
+    }
+
+    #[test]
     fn duplicate_takes_latest_live_snapshot_for_active_profile() {
         let (_home, context) = test_context();
         let a = context
@@ -3344,16 +3607,114 @@ API_KEY = "secret"
         // 外部改写 live 后复制使用中的配置：副本必须取到最新状态（缺口 C3）
         std::fs::write(
             context.claude_settings_path(),
-            r#"{"env":{"ANTHROPIC_BASE_URL":"https://drift.example","ANTHROPIC_AUTH_TOKEN":"drift-tok"}}"#,
+            r#"{"env":{"ANTHROPIC_BASE_URL":"https://a.example","ANTHROPIC_AUTH_TOKEN":"tok-a","ANTHROPIC_MODEL":"latest"}}"#,
         )
         .unwrap();
         let copy = context.claude_duplicate(&a.id).unwrap();
-        assert_eq!(copy.base_url.as_deref(), Some("https://drift.example"));
-        assert_eq!(copy.auth_token.as_deref(), Some("drift-tok"));
+        assert_eq!(copy.model.as_deref(), Some("latest"));
+        assert_eq!(copy.base_url.as_deref(), Some("https://a.example"));
+        assert_eq!(copy.auth_token.as_deref(), Some("tok-a"));
     }
 
     #[test]
-    fn save_rewrites_live_when_profile_is_active() {
+    fn external_card_quick_edit_keeps_live_and_saved_settings_separate() {
+        let (home, ctx) = test_context();
+        let a = ctx
+            .claude_save(None, draft("A", None, Some("a"), None))
+            .unwrap();
+        let input = |effort: &str| ClaudeProfileInput {
+            name: "B".into(),
+            raw_settings: Some(
+                serde_json::json!({
+                    "env": {"ANTHROPIC_AUTH_TOKEN":"b","CLAUDE_CODE_EFFORT_LEVEL":effort},
+                    "model":"saved", "hooks":{"Stop":[]}
+                })
+                .to_string(),
+            ),
+            ..Default::default()
+        };
+        let b = ctx.claude_save(None, input("low")).unwrap();
+        ctx.claude_apply(&a.id).unwrap();
+        let path = ctx.claude_settings_path();
+        let external = serde_json::json!({
+            "model":"opus","effortLevel":"medium","env":{"ANTHROPIC_AUTH_TOKEN":"b"},
+            "permissions":{"allow":["Read"]},"attribution":{"commit":""}
+        });
+        std::fs::write(&path, external.to_string()).unwrap();
+        assert_eq!(
+            ctx.get_state().unwrap().active_claude_profile_id.as_ref(),
+            Some(&b.id)
+        );
+        ctx.claude_save_model(
+            &b.id,
+            input("high"),
+            ClaudeModelChanges {
+                model: None,
+                effort: Some("high".into()),
+            },
+        )
+        .unwrap();
+        let mut expected = external;
+        expected.as_object_mut().unwrap().remove("effortLevel");
+        expected["env"]["CLAUDE_CODE_EFFORT_LEVEL"] = serde_json::json!("high");
+        assert_eq!(read_settings(&home), expected);
+        let saved = profile_settings(&ctx.database.claude_profile(&b.id).unwrap());
+        assert_eq!(saved["model"], "saved");
+        assert!(saved.get("hooks").is_some());
+        assert!(saved.get("permissions").is_none());
+        ctx.claude_delete(&a.id).unwrap();
+        assert_eq!(ctx.database.active_claude_profile().unwrap(), None);
+        assert!(!ctx.database.claude_pending(&a.id).unwrap());
+        assert!(ctx.claude_delete(&b.id).is_err());
+        assert_eq!(read_settings(&home), expected);
+    }
+
+    #[test]
+    fn quick_model_write_requires_owned_live_and_no_pending_draft() {
+        let (home, context) = test_context();
+        let input = |model: &str| draft("A", Some("https://a.example"), Some("a"), Some(model));
+        let a = context.claude_save(None, input("start")).unwrap();
+        context.claude_apply(&a.id).unwrap();
+        let quick = |model: &str| {
+            context
+                .claude_save_model(
+                    &a.id,
+                    input(model),
+                    ClaudeModelChanges {
+                        model: Some(model.into()),
+                        effort: None,
+                    },
+                )
+                .unwrap();
+        };
+        quick("quick");
+        assert_eq!(read_settings(&home)["env"]["ANTHROPIC_MODEL"], "quick");
+        context.claude_save(Some(&a.id), input("draft")).unwrap();
+        context.get_state().unwrap();
+        assert_eq!(
+            context.claude_get(&a.id).unwrap().model.as_deref(),
+            Some("draft")
+        );
+        quick("pending");
+        assert_eq!(read_settings(&home)["env"]["ANTHROPIC_MODEL"], "quick");
+        context.claude_apply(&a.id).unwrap();
+        assert_eq!(read_settings(&home)["env"]["ANTHROPIC_MODEL"], "pending");
+        assert!(!context.database.claude_pending(&a.id).unwrap());
+        let foreign = r#"{"env":{"ANTHROPIC_AUTH_TOKEN":"b"}}"#;
+        std::fs::write(context.claude_settings_path(), foreign).unwrap();
+        quick("local");
+        assert_eq!(
+            std::fs::read_to_string(context.claude_settings_path()).unwrap(),
+            foreign
+        );
+        assert_eq!(
+            context.claude_get(&a.id).unwrap().model.as_deref(),
+            Some("local")
+        );
+    }
+
+    #[test]
+    fn save_preserves_live_until_explicit_apply() {
         let (_home, context) = test_context();
         let stored = context
             .database
@@ -3381,8 +3742,17 @@ API_KEY = "secret"
             &std::fs::read_to_string(_home.path().join(".claude/settings.json")).unwrap(),
         )
         .unwrap();
+        assert_eq!(doc["env"]["ANTHROPIC_BASE_URL"], "https://a.example");
+        assert_eq!(doc["env"]["ANTHROPIC_AUTH_TOKEN"], "tok-a");
+        assert!(context.database.claude_pending(&stored.id).unwrap());
+        assert_eq!(
+            context.sync_active_claude_settings().unwrap().kind,
+            sync::SyncKind::OwnershipMismatch
+        );
+        context.claude_apply(&stored.id).unwrap();
+        let doc = read_settings(&_home);
         assert_eq!(doc["env"]["ANTHROPIC_BASE_URL"], "https://b.example");
-        // 编辑语义 = 托管键整体替换：表单里清空 token 保存即从 live 撤下
+        // 应用时撤下已清空的 token
         assert!(doc["env"].get("ANTHROPIC_AUTH_TOKEN").is_none());
     }
 
@@ -3919,7 +4289,7 @@ API_KEY = "secret"
         context.claude_apply(&profile.id).unwrap();
 
         // 正常外部漂移：应当收敛进快照
-        let drifted = r#"{"env":{"ANTHROPIC_BASE_URL":"https://drift.example","ANTHROPIC_AUTH_TOKEN":"drift"}}"#;
+        let drifted = r#"{"model":"sonnet","env":{"ANTHROPIC_BASE_URL":"https://api.example","ANTHROPIC_AUTH_TOKEN":"key"}}"#;
         std::fs::write(context.claude_settings_path(), drifted).unwrap();
         let outcome = context.sync_active_claude_settings().unwrap();
         assert_eq!(outcome.kind, sync::SyncKind::Wrote);
@@ -3976,7 +4346,7 @@ API_KEY = "secret"
         context.claude_apply(&profile.id).unwrap();
 
         // 外部改写 live：get_state 同一条被动路径必须收敛进激活快照
-        let drifted = r#"{"env":{"ANTHROPIC_BASE_URL":"https://drift.example","ANTHROPIC_AUTH_TOKEN":"drift"}}"#;
+        let drifted = r#"{"model":"sonnet","env":{"ANTHROPIC_BASE_URL":"https://api.example","ANTHROPIC_AUTH_TOKEN":"key"}}"#;
         std::fs::write(context.claude_settings_path(), drifted).unwrap();
         crate::services::sync::registry().harvest_passive(&context, false);
         assert!(context.get_state().unwrap().sync_failures.is_empty());
@@ -3985,10 +4355,7 @@ API_KEY = "secret"
             .claude_profile(&profile.id)
             .unwrap()
             .raw_settings;
-        assert!(last_valid
-            .as_deref()
-            .unwrap_or_default()
-            .contains("drift.example"));
+        assert!(last_valid.as_deref().unwrap_or_default().contains("sonnet"));
 
         // live 被改坏：同一路径绝不覆盖最后一次有效快照
         std::fs::write(
@@ -4025,7 +4392,7 @@ API_KEY = "secret"
             .raw_settings
             .as_deref()
             .unwrap_or_default()
-            .contains("drift.example"));
+            .contains("sonnet"));
         assert!(context.get_state().unwrap().sync_failures.is_empty());
     }
 

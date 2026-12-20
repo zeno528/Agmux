@@ -203,6 +203,23 @@ struct ProfileFile {
     inference_models: Vec<Value>,
 }
 
+impl ProfileFile {
+    fn matches_identity(
+        &self,
+        url: Option<&str>,
+        key: Option<&str>,
+        scheme: &str,
+        display: bool,
+    ) -> bool {
+        let endpoint = self.base_url.as_deref();
+        endpoint.is_some_and(|value| !value.trim().is_empty())
+            && (endpoint == url || (display && super::same_endpoint(endpoint, url)))
+            && self.auth_scheme.as_deref().unwrap_or("bearer") == scheme
+            && self.api_key.as_deref() == key
+            && key.is_some_and(|key| !key.trim().is_empty() && !is_desktop_encrypted_key(key))
+    }
+}
+
 fn clean(value: Option<String>) -> Option<String> {
     value
         .map(|text| text.trim().to_string())
@@ -632,15 +649,85 @@ impl AppContext {
         Ok(data)
     }
 
+    /// 编辑尚未应用时以最后应用的快照核对身份。
+    fn live_desktop_profile(
+        &self,
+        profiles: &[StoredClaudeDesktopProfile],
+        active_id: Option<&str>,
+        routing: &ClaudeDesktopRouting,
+    ) -> Option<(String, ProfileFile)> {
+        let paths = self.desktop3p();
+        let uuid = paths.applied_id().ok()??;
+        let mut matches = profiles
+            .iter()
+            .filter(|profile| profile.config_uuid == uuid);
+        let profile = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+        let raw = std::fs::read(paths.profile(&profile.config_uuid)).ok()?;
+        let live: ProfileFile = serde_json::from_slice(&raw).ok()?;
+        let active = active_id == Some(profile.id.as_str());
+        let gateway_url;
+        let snapshot;
+        let (url, key, scheme) = if active && routing.mode != ClaudeDesktopMode::Direct {
+            if routing.port == 0
+                || routing.token.is_empty()
+                || Self::applied_routes(routing).is_err()
+            {
+                return None;
+            }
+            gateway_url = format!("http://127.0.0.1:{}", routing.port);
+            (
+                Some(gateway_url.as_str()),
+                Some(routing.token.as_str()),
+                "bearer",
+            )
+        } else if let Some(raw) = routing.snapshot.as_deref().filter(|_| active) {
+            snapshot = serde_json::from_str::<ProfileFile>(raw).ok()?;
+            (
+                snapshot.base_url.as_deref(),
+                snapshot.api_key.as_deref(),
+                snapshot.auth_scheme.as_deref().unwrap_or("bearer"),
+            )
+        } else {
+            if !routing.token.is_empty() && live.api_key.as_deref() == Some(routing.token.as_str())
+            {
+                return None;
+            }
+            (
+                profile.base_url.as_deref(),
+                profile.api_key.as_deref(),
+                profile.auth_scheme.as_str(),
+            )
+        };
+        if !live.matches_identity(url, key, scheme, true) {
+            return None;
+        }
+        Some((profile.id.clone(), live))
+    }
+
+    pub(super) fn live_desktop_id(&self) -> AppResult<Option<String>> {
+        let profiles = self.database.claude_desktop_profiles()?;
+        if profiles.is_empty() {
+            return Ok(None);
+        }
+        let active = self.database.active_claude_desktop_profile()?;
+        let routing = self.database.claude_desktop_routing()?;
+        Ok(self
+            .live_desktop_profile(&profiles, active.as_deref(), &routing)
+            .map(|(id, _)| id))
+    }
+
     pub fn claude_desktop_list(&self) -> AppResult<Vec<ClaudeDesktopProfileSummary>> {
         let active = self.database.active_claude_desktop_profile()?;
+        let routing = self.database.claude_desktop_routing()?;
         let profiles = self.database.claude_desktop_profiles()?;
         let mut summaries: Vec<_> = profiles.iter().map(summary).collect();
         if let Some(index) = profiles
             .iter()
             .position(|profile| Some(profile.id.as_str()) == active.as_deref())
         {
-            let routing = self.database.claude_desktop_routing()?;
             let profile = &profiles[index];
             let matches = if routing.mode == ClaudeDesktopMode::Direct {
                 let draft = render_profile(profile, None)?;
@@ -661,6 +748,19 @@ impl AppContext {
                     .is_ok_and(|draft| applied.as_ref() == Some(&draft))
             };
             summaries[index].has_unapplied_changes = !matches;
+        }
+        if let Some((id, live)) = self.live_desktop_profile(&profiles, active.as_deref(), &routing)
+        {
+            if let Some(summary) = summaries.iter_mut().find(|summary| summary.id == id) {
+                if routing.mode == ClaudeDesktopMode::Direct
+                    || active.as_deref() != Some(id.as_str())
+                {
+                    summary.model = parse_live_models(&live.inference_models)
+                        .into_iter()
+                        .map(|model| model.name)
+                        .next();
+                }
+            }
         }
         Ok(summaries)
     }
@@ -774,13 +874,19 @@ impl AppContext {
     pub fn claude_desktop_delete(&self, id: &str) -> AppResult<()> {
         let _guard = self.operation_guard()?;
         let routing = self.database.claude_desktop_routing()?;
-        if self.database.active_claude_desktop_profile()?.is_some()
+        let active = self.database.active_claude_desktop_profile()?;
+        if active.is_some()
             && routing.mode == ClaudeDesktopMode::Aggregate
             && routing.members.iter().any(|member| member == id)
         {
             return Err(app_err!("请先从聚合成员中移除并重新应用，再删除供应商"));
         }
-        if self.database.active_claude_desktop_profile()?.as_deref() == Some(id) {
+        // UUID 仍被 Desktop 选中时，即使凭证不可读也不能删除。
+        let stored = self.database.claude_desktop_profile(id)?;
+        let selected = self.desktop3p().applied_id()?;
+        if selected.as_deref() == Some(stored.config_uuid.as_str())
+            || (active.as_deref() == Some(id) && routing.mode != ClaudeDesktopMode::Direct)
+        {
             return Err(app_err!(
                 "无法删除使用中的 Claude Desktop 供应商配置，请先切换到其他配置"
             ));
@@ -1293,29 +1399,26 @@ impl AppContext {
         };
         let stored = self.database.claude_desktop_profile(&id)?;
         let paths = self.desktop3p();
-        let meta = match read_meta(&paths.meta()) {
-            Ok(meta) => meta,
-            Err(error) => {
-                // serde 报错只含行列；外部动态文本按 {:?} 编码并截断
-                let brief: String = error.0.chars().take(120).collect();
-                tauri_plugin_log::log::warn!(
-                    "[sync.claude-desktop.parse] profile={:?} outcome=failure failure_kind=io_error error={brief:?} msg=\"_meta.json 读取失败\"",
-                    stored.name
-                );
+        match paths.applied_id() {
+            Err(_) => {
                 return Ok(sync::SyncOutcome::of(
                     sync::SyncKind::LiveUnreadable,
                     &stored.name,
+                ))
+            }
+            Ok(None) => {
+                return Ok(sync::SyncOutcome::of(
+                    sync::SyncKind::LiveAbsent,
+                    &stored.name,
+                ))
+            }
+            Ok(Some(uuid)) if uuid != stored.config_uuid => {
+                return Ok(sync::SyncOutcome::of(
+                    sync::SyncKind::OwnershipMismatch,
+                    &stored.name,
                 ));
             }
-        };
-        let Some(applied) = meta.and_then(|meta| meta.applied_id) else {
-            return Ok(sync::SyncOutcome::of(
-                sync::SyncKind::LiveAbsent,
-                &stored.name,
-            ));
-        };
-        if applied != stored.config_uuid {
-            return Ok(sync::SyncOutcome::bare(sync::SyncKind::TargetMismatch));
+            Ok(Some(_)) => {}
         }
         let raw = match std::fs::read_to_string(paths.profile(&stored.config_uuid)) {
             Ok(raw) => raw,
@@ -1332,7 +1435,7 @@ impl AppContext {
                 ));
             }
         };
-        let mut live: ProfileFile = match serde_json::from_str(&raw) {
+        let live: ProfileFile = match serde_json::from_str(&raw) {
             Ok(live) => live,
             Err(error) => {
                 tauri_plugin_log::log::warn!(
@@ -1359,49 +1462,36 @@ impl AppContext {
                 &stored.name,
             ));
         }
-        if !routing.token.is_empty() && live.api_key.as_deref() == Some(routing.token.as_str()) {
+        let live_scheme = live.auth_scheme.as_deref().unwrap_or("bearer");
+        if (!routing.token.is_empty() && live.api_key.as_deref() == Some(routing.token.as_str()))
+            || !live.matches_identity(
+                stored.base_url.as_deref(),
+                stored.api_key.as_deref(),
+                &stored.auth_scheme,
+                false,
+            )
+        {
             return Ok(sync::SyncOutcome::of(
-                sync::SyncKind::TargetMismatch,
+                sync::SyncKind::OwnershipMismatch,
                 &stored.name,
             ));
         }
-        if live
-            .api_key
-            .as_deref()
-            .is_none_or(|key| key.trim().is_empty() || is_desktop_encrypted_key(key))
-        {
-            if live.base_url != stored.base_url {
-                tauri_plugin_log::log::warn!("[sync.claude-desktop] outcome=skipped failure_kind=unreadable_credential_target_changed msg=\"桌面端端点已变且凭证不可导入，保留供应商配置\"");
-                return Ok(sync::SyncOutcome::of(
-                    sync::SyncKind::TargetMismatch,
-                    &stored.name,
-                ));
-            }
-            live.api_key = stored.api_key.clone();
-        }
         let mut live_models = parse_live_models(&live.inference_models);
-        if live.base_url == stored.base_url {
-            for (live, expected) in live_models.iter_mut().zip(parse_models(&stored.models)) {
-                if direct_model_id(stored.base_url.as_deref(), &expected).as_deref()
-                    == Some(live.name.as_str())
+        for (live, expected) in live_models.iter_mut().zip(parse_models(&stored.models)) {
+            if direct_model_id(stored.base_url.as_deref(), &expected).as_deref()
+                == Some(live.name.as_str())
+            {
+                if live.name != expected.name
+                    && expected.label_override.is_none()
+                    && live.label_override.as_deref() == Some(expected.name.as_str())
                 {
-                    if live.name != expected.name
-                        && expected.label_override.is_none()
-                        && live.label_override.as_deref() == Some(expected.name.as_str())
-                    {
-                        live.label_override = None;
-                    }
-                    live.name = expected.name;
-                    live.slot = expected.slot;
+                    live.label_override = None;
                 }
+                live.name = expected.name;
+                live.slot = expected.slot;
             }
         }
-        let live_scheme = live.auth_scheme.unwrap_or_else(|| "bearer".into());
-        if live.base_url == stored.base_url
-            && live.api_key == stored.api_key
-            && live_scheme == stored.auth_scheme
-            && live_models == parse_models(&stored.models)
-        {
+        if live_models == parse_models(&stored.models) {
             return Ok(sync::SyncOutcome::of(
                 sync::SyncKind::Unchanged,
                 &stored.name,
@@ -1412,7 +1502,7 @@ impl AppContext {
             kind: stored.kind.clone(),
             base_url: live.base_url,
             api_key: live.api_key,
-            auth_scheme: Some(live_scheme),
+            auth_scheme: Some(live_scheme.to_string()),
             models: Some(live_models),
             admin_url: stored.admin_url.clone(),
             icon: stored.icon.clone(),
@@ -2237,6 +2327,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+            assert_eq!(context.live_desktop_id().unwrap().as_ref(), Some(&first.id));
             let routing = context.database.claude_desktop_routing().unwrap();
             let pending = || {
                 context
@@ -2610,6 +2701,10 @@ mod tests {
                 None,
             )
             .unwrap();
+        assert_eq!(
+            context.live_desktop_id().unwrap().as_ref(),
+            Some(&profile.id)
+        );
         let stored = context
             .database
             .claude_desktop_profile(&profile.id)
@@ -2673,6 +2768,79 @@ mod tests {
             .database
             .claude_desktop_profile(&created.id)
             .unwrap()
+    }
+
+    #[test]
+    fn live_identity_follows_selected_uuid_and_credentials() {
+        let (_home, context) = test_context();
+        let stored = applied_profile(&context);
+        assert_eq!(context.live_desktop_id().unwrap(), Some(stored.id.clone()));
+        let mut draft = deepseek_input();
+        draft.api_key = Some("unapplied-key".into());
+        context
+            .claude_desktop_save(Some(&stored.id), draft)
+            .unwrap();
+        assert_eq!(context.live_desktop_id().unwrap(), Some(stored.id.clone()));
+
+        let mut other_input = deepseek_input();
+        other_input.name = "Other".into();
+        other_input.api_key = Some("other-key".into());
+        let other = context.claude_desktop_save(None, other_input).unwrap();
+        let other = context.database.claude_desktop_profile(&other.id).unwrap();
+        let paths = context.desktop3p();
+        let path = paths.profile(&other.config_uuid);
+        std::fs::write(&path, render_profile(&other, None).unwrap()).unwrap();
+        let mut meta = read_meta(&paths.meta()).unwrap().unwrap();
+        meta.applied_id = Some(other.config_uuid.clone());
+        write_meta(&meta, &paths.meta()).unwrap();
+        assert_eq!(
+            context
+                .get_state()
+                .unwrap()
+                .active_claude_desktop_profile_id
+                .as_ref(),
+            Some(&other.id)
+        );
+        assert_eq!(
+            context.tray_profiles().unwrap()[2].1.active.as_ref(),
+            Some(&other.id)
+        );
+        assert_eq!(
+            context.database.active_claude_desktop_profile().unwrap(),
+            Some(stored.id.clone())
+        );
+        assert!(context.claude_desktop_delete(&other.id).is_err());
+
+        let before = std::fs::read(&path).unwrap();
+        context.claude_desktop_delete(&stored.id).unwrap();
+        assert_eq!(
+            context.database.active_claude_desktop_profile().unwrap(),
+            None
+        );
+        assert!(context
+            .database
+            .claude_desktop_routing()
+            .unwrap()
+            .snapshot
+            .is_none());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(context.live_desktop_id().unwrap().as_ref(), Some(&other.id));
+
+        std::fs::write(&path, "{").unwrap();
+        assert_eq!(context.live_desktop_id().unwrap(), None);
+        std::fs::write(
+            &path,
+            render_profile(&other, None)
+                .unwrap()
+                .replace("other-key", "wrong-key"),
+        )
+        .unwrap();
+        assert_eq!(context.live_desktop_id().unwrap(), None);
+        std::fs::write(&path, render_profile(&other, None).unwrap()).unwrap();
+        paths
+            .set_deployment_mode("1p", &context.paths.config_backup)
+            .unwrap();
+        assert_eq!(context.live_desktop_id().unwrap(), None);
     }
 
     #[test]
@@ -2808,7 +2976,7 @@ mod tests {
         let paths = context.desktop3p();
         let path = paths.profile(&a.config_uuid);
         let mut live: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        live["inferenceGatewayApiKey"] = json!("fixture-updated");
+        live["inferenceModels"][0]["labelOverride"] = json!("fixture-updated");
         let live = serde_json::to_vec(&live).unwrap();
         std::fs::write(&path, &live).unwrap();
         let original_meta = std::fs::read(paths.meta()).unwrap();
@@ -2835,13 +3003,9 @@ mod tests {
             .execute_batch("DROP TRIGGER reject_harvest")
             .unwrap();
         context.claude_desktop_apply(&b.id).unwrap();
+        let updated = context.database.claude_desktop_profile(&a.id).unwrap();
         assert_eq!(
-            context
-                .database
-                .claude_desktop_profile(&a.id)
-                .unwrap()
-                .api_key
-                .as_deref(),
+            parse_models(&updated.models)[0].label_override.as_deref(),
             Some("fixture-updated")
         );
         assert_eq!(
@@ -2888,7 +3052,7 @@ mod tests {
             for _ in 0..2 {
                 assert_eq!(
                     context.sync_active_claude_desktop().unwrap().kind,
-                    sync::SyncKind::Unchanged
+                    sync::SyncKind::OwnershipMismatch
                 );
                 assert_eq!(
                     context.claude_desktop_get(&stored.id).unwrap().api_key,
@@ -2911,12 +3075,41 @@ mod tests {
     }
 
     #[test]
-    fn encrypted_key_keeps_safe_model_edits_but_rejects_a_different_endpoint() {
+    fn same_uuid_identity_changes_block_all_edits_until_reapplied() {
         let (_home, context) = test_context();
         let stored = applied_profile(&context);
         let path = context.desktop3p().profile(&stored.config_uuid);
+        let original: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+
+        for (field, value) in [
+            (
+                "inferenceGatewayApiKey",
+                json!("__sealed__:v1:opaque-desktop-blob"),
+            ),
+            ("inferenceGatewayApiKey", json!("other-key")),
+            (
+                "inferenceGatewayBaseUrl",
+                json!("https://different.example/anthropic"),
+            ),
+            ("inferenceGatewayAuthScheme", json!("x-api-key")),
+        ] {
+            let mut live = original.clone();
+            live[field] = value;
+            live["inferenceModels"][0]["labelOverride"] = json!("Edited display name");
+            std::fs::write(&path, serde_json::to_vec(&live).unwrap()).unwrap();
+            assert_eq!(
+                context.sync_active_claude_desktop().unwrap().kind,
+                sync::SyncKind::OwnershipMismatch
+            );
+            let unchanged = context.database.claude_desktop_profile(&stored.id).unwrap();
+            assert_eq!(unchanged.base_url, stored.base_url);
+            assert_eq!(unchanged.api_key, stored.api_key);
+            assert_eq!(unchanged.auth_scheme, stored.auth_scheme);
+            assert_eq!(unchanged.models, stored.models);
+        }
+
+        context.claude_desktop_apply(&stored.id).unwrap();
         let mut live: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        live["inferenceGatewayApiKey"] = json!("__sealed__:v1:opaque-desktop-blob");
         live["inferenceModels"][0]["labelOverride"] = json!("Edited display name");
         std::fs::write(&path, serde_json::to_vec(&live).unwrap()).unwrap();
         assert_eq!(
@@ -2933,15 +3126,6 @@ mod tests {
             context.sync_active_claude_desktop().unwrap().kind,
             sync::SyncKind::Unchanged
         );
-        live["inferenceGatewayBaseUrl"] = json!("https://different.example/anthropic");
-        std::fs::write(&path, serde_json::to_vec(&live).unwrap()).unwrap();
-        assert_eq!(
-            context.sync_active_claude_desktop().unwrap().kind,
-            sync::SyncKind::TargetMismatch
-        );
-        let unchanged = context.database.claude_desktop_profile(&stored.id).unwrap();
-        assert_eq!(unchanged.base_url, stored.base_url);
-        assert_eq!(unchanged.api_key, stored.api_key);
     }
 
     #[test]
@@ -3000,7 +3184,7 @@ mod tests {
         std::fs::write(path, serde_json::to_vec(&live).unwrap()).unwrap();
         assert_eq!(
             context.sync_active_claude_desktop().unwrap().kind,
-            sync::SyncKind::TargetMismatch
+            sync::SyncKind::OwnershipMismatch
         );
         let unchanged = context.database.claude_desktop_profile(&stored.id).unwrap();
         assert_eq!(unchanged.api_key, stored.api_key);
@@ -3049,10 +3233,48 @@ mod tests {
     }
 
     #[test]
-    fn foreign_applied_id_reports_target_mismatch_without_touching_database() {
+    fn official_mode_ignores_leftover_third_party_metadata() {
+        let (_home, context) = test_context();
+        let stored = applied_profile(&context);
+        let paths = context.desktop3p();
+        let path = paths.profile(&stored.config_uuid);
+        let mut live: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        live["inferenceModels"][0]["labelOverride"] = json!("external");
+        std::fs::write(&path, serde_json::to_vec(&live).unwrap()).unwrap();
+        paths
+            .set_deployment_mode("1p", &context.paths.config_backup)
+            .unwrap();
+        assert_eq!(
+            context
+                .get_state()
+                .unwrap()
+                .active_claude_desktop_profile_id,
+            None
+        );
+        assert_eq!(
+            context
+                .database
+                .claude_desktop_profile(&stored.id)
+                .unwrap()
+                .models,
+            stored.models
+        );
+        paths
+            .set_deployment_mode("3p", &context.paths.config_backup)
+            .unwrap();
+        assert_eq!(
+            context.sync_active_claude_desktop().unwrap().kind,
+            sync::SyncKind::Wrote
+        );
+    }
+
+    #[test]
+    fn foreign_applied_id_clears_stale_failure_without_touching_database() {
         let (_home, context) = test_context();
         let paths = context.desktop3p();
         let stored = applied_profile(&context);
+        std::fs::write(paths.profile(&stored.config_uuid), "{").unwrap();
+        assert!(!context.get_state().unwrap().sync_failures.is_empty());
         // 用户在桌面端 GUI 切到别家配置：appliedId 不再指向我们
         let meta = json!({"appliedId": "foreign-id", "entries": [
             {"id": "foreign-id", "name": "Other"},
@@ -3060,7 +3282,8 @@ mod tests {
         ]});
         std::fs::write(paths.meta(), serde_json::to_vec_pretty(&meta).unwrap()).unwrap();
         let outcome = context.sync_active_claude_desktop().unwrap();
-        assert_eq!(outcome.kind, sync::SyncKind::TargetMismatch);
+        assert_eq!(outcome.kind, sync::SyncKind::OwnershipMismatch);
+        assert!(context.get_state().unwrap().sync_failures.is_empty());
         let unchanged = context.database.claude_desktop_profile(&stored.id).unwrap();
         assert_eq!(
             unchanged.base_url.as_deref(),

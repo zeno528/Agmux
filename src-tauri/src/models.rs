@@ -529,6 +529,13 @@ pub struct ClaudeProfileDetail {
     pub updated_at: String,
 }
 
+/// 仅携带用户在卡片上改动的字段，空字符串表示恢复默认。
+#[derive(Debug, Default, Deserialize)]
+pub struct ClaudeModelChanges {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
 /// claude_save_profile 的载荷：字段即编辑页表单，一一对应。
 #[derive(Debug, Clone, Default)]
 pub struct ClaudeProfileInput {

@@ -1,15 +1,39 @@
 use super::codex_profile_config::{
-    is_builtin_placeholder, parse_provider_detail, profile_config_fragment,
-    write_live_provider_update,
+    is_builtin_placeholder, parse_provider_detail, profile_config_fragment, same_provider_identity,
 };
 use super::sync;
 use super::{
     app_err, atomic_write, backup_file, codex_config, codex_process, codex_profile_summary,
     normalize_auth_override, now_ms, parse_external_auth_json, read_optional_text,
     validated_description, validated_icon, validated_name, AppContext, AppResult, AuthSource,
-    CodexAppStatus, CodexProfileDetail, CodexProfileKind, CodexProfileSummary,
+    CodexAppStatus, CodexProfileDetail, CodexProfileKind, CodexProfilePayload, CodexProfileSummary,
 };
 use crate::codex_builtin;
+
+/// 应用读完整快照，卡片与归属检查读供应商段，两份必须同时更新。
+fn update_connection(
+    payload: &mut CodexProfilePayload,
+    base_url: Option<&str>,
+    api_key: Option<&str>,
+) -> AppResult<bool> {
+    if base_url.is_none() && api_key.is_none() {
+        return Ok(false);
+    }
+    let (Some(provider), Some(body)) = (&payload.provider_id, &payload.provider_body) else {
+        return Err(app_err!("该供应商缺少配置，无法修改 API 端点或 API Key"));
+    };
+    let updated = codex_config::update_provider_body(body, base_url, api_key)?;
+    if &updated == body {
+        return Ok(false);
+    }
+    if let Some(raw) = &payload.raw_config {
+        let mut document = codex_config::parse_document(raw)?;
+        codex_config::update_provider_in_document(&mut document, provider, base_url, api_key)?;
+        payload.raw_config = Some(document.to_string());
+    }
+    payload.provider_body = Some(updated);
+    Ok(true)
+}
 
 /// 配置主体块（日志用）：官方配置带 source，名称按 Debug 格式转义为 logfmt 字符串。
 fn profile_subject(summary: &CodexProfileSummary) -> String {
@@ -127,14 +151,7 @@ impl AppContext {
         if let Some(admin_url) = admin_url.map(str::trim).filter(|value| !value.is_empty()) {
             payload.admin_url = Some(admin_url.to_string());
         }
-        if base_url.is_some() || api_key.is_some() {
-            let body = payload
-                .provider_body
-                .as_deref()
-                .ok_or_else(|| app_err!("内置供应商缺少配置"))?;
-            payload.provider_body =
-                Some(codex_config::update_provider_body(body, base_url, api_key)?);
-        }
+        update_connection(&mut payload, base_url, api_key)?;
         if payload.provider_id.is_none() {
             payload.auth_source = Some(if account_id.is_some() {
                 AuthSource::Oauth
@@ -198,13 +215,6 @@ impl AppContext {
         if let Some(admin_url) = admin_url.map(str::trim).filter(|value| !value.is_empty()) {
             payload.admin_url = Some(admin_url.to_string());
         }
-        if base_url.is_some() || api_key.is_some() {
-            let body = payload.provider_body.as_deref().ok_or_else(|| {
-                app_err!("配置中缺少 model_providers 段落，无法写入 API 端点/API Key")
-            })?;
-            payload.provider_body =
-                Some(codex_config::update_provider_body(body, base_url, api_key)?);
-        }
         // 快照优先并入数据库 MCP 镜像；首次使用时镜像为空才回退 live。
         payload.raw_config = Some(codex_config::without_managed_mcp_servers(
             &codex_config::merge_mcp_section(
@@ -212,6 +222,7 @@ impl AppContext {
                 &self.mcp_document_for_new_profile()?,
             ),
         )?);
+        update_connection(&mut payload, base_url, api_key)?;
         if let Some(text) = catalog_text {
             let text = text.trim();
             if !text.is_empty() {
@@ -263,10 +274,19 @@ impl AppContext {
     }
 
     pub fn codex_delete_profile(&self, id: &str) -> AppResult<()> {
+        let _guard = self.operation_guard()?;
         let stored = self.database.codex_profile(id)?;
-        // 产品规则：使用中的供应商配置不可删除（前端对激活卡片禁用删除按钮，ProfileCardActions）。
-        // 后端对齐拒绝：托盘切换后列表未刷新的竞态也只会得到明确报错，不会静默清掉激活位。
-        if self.is_active_profile(id)? {
+        let document = self.live_document();
+        let in_use = match self.current_codex_id(document.as_ref())? {
+            Some(current) => current == id,
+            None => {
+                self.is_active_profile(id)?
+                    && document.as_ref().is_none_or(|doc| {
+                        same_provider_identity(&stored.payload, doc, true).unwrap_or(true)
+                    })
+            }
+        };
+        if in_use {
             return Err(app_err!("无法删除使用中的供应商配置，请先切换到其他配置"));
         }
         self.database.codex_delete_profile(id)?;
@@ -317,21 +337,20 @@ impl AppContext {
         let _guard = self.operation_guard()?;
         // 使用中的供应商：先把 live 的 config/models.json 改动同步回快照，副本取到最新状态；
         // 非激活配置不参与 live→库同步，不发起也不留日志
-        let active = self.is_active_profile(id)?;
-        if active {
-            let _ = self.harvest(&sync::SyncTrigger::BeforeProfileClone {
-                client: sync::ClientId::Codex,
-                target_id: id.to_string(),
-            });
-        }
+        let owned = self.is_active_profile(id)?
+            && matches!(
+                self.harvest(&sync::SyncTrigger::BeforeProfileClone {
+                    client: sync::ClientId::Codex,
+                    target_id: id.to_string(),
+                }),
+                Ok(Some(sync::SyncKind::Wrote | sync::SyncKind::Unchanged))
+            );
         let mut stored = self.database.codex_profile(id)?;
         stored.payload.raw_auth = normalize_auth_override(stored.payload.raw_auth.as_deref());
         // 使用中的第三方供应商：快照没单独保存 auth 时连当前 live auth.json 一起复制，
         // 保证副本应用后凭据与源一致；官方订阅的 auth 由账号动态生成，不复制。
         // 外部 Codex 官方认证属于全局订阅凭据，不并入第三方配置（避免副本应用时覆盖官方认证）。
-        if active
-            && stored.kind == CodexProfileKind::ThirdParty
-            && stored.payload.raw_auth.is_none()
+        if owned && stored.kind == CodexProfileKind::ThirdParty && stored.payload.raw_auth.is_none()
         {
             stored.payload.raw_auth = read_optional_text(&self.paths.codex_home.join("auth.json"))
                 .filter(|text| parse_external_auth_json(text).is_none());
@@ -385,13 +404,28 @@ impl AppContext {
     fn codex_get_profile_locked(&self, id: &str) -> AppResult<CodexProfileDetail> {
         // 打开激活供应商的编辑页：先把外部改动同步回数据库快照；
         // 非激活配置不参与 live→库同步（结局注定 TargetMismatch），不发起也不留日志
-        let active = self.is_active_profile(id)?;
-        if active {
-            let _ = self.harvest(&sync::SyncTrigger::BeforeProfileRead {
-                client: sync::ClientId::Codex,
-                target_id: id.to_string(),
-            });
-        }
+        let live_config = if self.is_active_profile(id)? {
+            let document = self.live_document();
+            let result = sync::registry().harvest(
+                self,
+                &sync::SyncTrigger::BeforeProfileRead {
+                    client: sync::ClientId::Codex,
+                    target_id: id.to_string(),
+                },
+                sync::SyncMaterial {
+                    codex_document: document.as_ref(),
+                    ..Default::default()
+                },
+            );
+            document.filter(|_| {
+                matches!(
+                    result,
+                    Ok(Some(sync::SyncKind::Wrote | sync::SyncKind::Unchanged))
+                )
+            })
+        } else {
+            None
+        };
         let stored = self.database.codex_profile(id)?;
         let payload = &stored.payload;
         let provider = payload
@@ -405,21 +439,9 @@ impl AppContext {
             .filter(|key| !is_builtin_placeholder(payload, key))
             .map(str::to_string);
 
-        // 使用中：live 文件是唯一事实源；未使用：数据库快照
-        let live_config = active
-            .then(|| read_optional_text(&self.paths.codex_config()))
-            .flatten();
-        let live_catalog = if active {
-            payload
-                .model_values
-                .get("model_catalog_json")
-                .and_then(|raw| self.resolve_codex_path(raw))
-                .and_then(|file| read_optional_text(&file))
-        } else {
-            None
-        };
-        // 使用中：live 文件原样展示；未使用：数据库快照原样展示（所见即所得，不再掩码）
-        let raw_config = live_config.or_else(|| payload.raw_config.clone());
+        let raw_config = live_config
+            .map(|document| document.to_string())
+            .or_else(|| payload.raw_config.clone());
         let config_fragment = match raw_config.as_deref() {
             Some(raw) => match payload.builtin.as_deref() {
                 // 内置供应商：占位符替换为已存密钥，展示应用时的真实配置
@@ -441,12 +463,7 @@ impl AppContext {
                 None => profile_config_fragment(payload),
             },
         };
-        let catalog_content = if active {
-            live_catalog.or_else(|| payload.raw_catalog.clone())
-        } else {
-            payload.raw_catalog.clone()
-        }
-        .or_else(|| {
+        let catalog_content = payload.raw_catalog.clone().or_else(|| {
             payload
                 .builtin
                 .as_deref()
@@ -507,7 +524,7 @@ impl AppContext {
         auth_text: Option<&str>,
     ) -> AppResult<CodexProfileDetail> {
         let _operation = self.operation_guard()?;
-        self.update_profile_config_locked(id, config_text, catalog_text, auth_text)
+        self.update_profile_config_locked(id, config_text, catalog_text, auth_text, None)
     }
 
     /// 卡片只改顶层模型键；用现有 TOML parser 保留注释、表和多行字符串。
@@ -527,27 +544,52 @@ impl AppContext {
             return Ok(detail);
         }
         let mut document = codex_config::parse_document(&detail.config_fragment)?;
-        for (key, value) in [
-            ("model", model),
-            ("model_reasoning_effort", effort),
-            (
-                "service_tier",
-                fast.map(|enabled| if enabled { "fast" } else { "" }),
-            ),
-        ] {
-            if let Some(value) = value {
-                if value.trim().is_empty() {
-                    document.remove(key);
-                } else {
-                    let mut next = toml_edit::Value::from(value.trim());
-                    if let Some(old) = document.get(key).and_then(toml_edit::Item::as_value) {
-                        *next.decor_mut() = old.decor().clone();
+        let mut live = match self.live_document_checked() {
+            Ok(doc) => doc,
+            Err(_) if self.is_active_profile(id)? => {
+                return Err(app_err!("无法读取当前 Codex 配置"))
+            }
+            Err(_) => None,
+        };
+        let current = self.current_codex_id(live.as_ref())?;
+        // 首次登录前没有认证快照，仅允许已明确应用、配置身份相同的官方配置。
+        let initial = current.is_none()
+            && detail.auth_source == Some(AuthSource::Desktop)
+            && detail.raw_auth.is_none()
+            && self.is_active_profile(id)?
+            && match live.as_ref() {
+                Some(doc) => {
+                    same_provider_identity(&self.database.codex_profile(id)?.payload, doc, false)?
+                }
+                None => false,
+            };
+        if self.database.codex_pending(id)? || (!initial && current.as_deref() != Some(id)) {
+            live = None;
+        }
+        // 分别修改两份文档，不能把外部的其他设置带入草稿，也不能用草稿覆盖现场。
+        for document in std::iter::once(&mut document).chain(live.iter_mut()) {
+            for (key, value) in [
+                ("model", model),
+                ("model_reasoning_effort", effort),
+                (
+                    "service_tier",
+                    fast.map(|enabled| if enabled { "fast" } else { "" }),
+                ),
+            ] {
+                if let Some(value) = value {
+                    if value.trim().is_empty() {
+                        document.remove(key);
+                    } else {
+                        let mut next = toml_edit::Value::from(value.trim());
+                        if let Some(old) = document.get(key).and_then(toml_edit::Item::as_value) {
+                            *next.decor_mut() = old.decor().clone();
+                        }
+                        document[key] = toml_edit::Item::Value(next);
                     }
-                    document[key] = toml_edit::Item::Value(next);
                 }
             }
         }
-        self.update_profile_config_locked(id, &document.to_string(), None, None)
+        self.update_profile_config_locked(id, &document.to_string(), None, None, live)
     }
 
     fn update_profile_config_locked(
@@ -556,6 +598,7 @@ impl AppContext {
         config_text: &str,
         catalog_text: Option<&str>,
         auth_text: Option<&str>,
+        quick_live: Option<toml_edit::DocumentMut>,
     ) -> AppResult<CodexProfileDetail> {
         let stored = self.database.codex_profile(id)?;
         let auth_source = stored
@@ -569,7 +612,7 @@ impl AppContext {
                 "OAuth 配置的认证由账号选择管理，不能编辑 Desktop auth.json"
             ));
         }
-        let mut payload = stored.payload;
+        let mut payload = stored.payload.clone();
 
         // 清空 auth 内容 = 移除配置级覆盖，恢复为账号自动凭据
         let auth_override = auth_text
@@ -605,7 +648,12 @@ impl AppContext {
         }
         if auth_text.is_some() {
             let previous_auth = payload.raw_auth.clone();
-            payload.raw_auth = auth_override.clone();
+            // 明确清空与从未保存凭证分开，应用成功后再消费空串。
+            payload.raw_auth = if auth_override.is_none() {
+                Some(String::new())
+            } else {
+                auth_override.clone()
+            };
             if auth_source == Some(AuthSource::Desktop) {
                 payload.invalidate_models_for_auth_change(previous_auth.as_deref());
             }
@@ -619,29 +667,22 @@ impl AppContext {
             payload.raw_auth = None;
             payload.auth_auto_sync = None;
         }
-        self.database
-            .codex_update_profile(id, &stored.name, &payload, &now_ms().to_string())?;
-
-        // 使用中：编辑内容立即写进当前 Codex 文件（是否生效由 Codex 重启决定）
-        if self.is_active_profile(id)? {
-            let config_path = self.paths.codex_config();
-            let updated = self
-                .live_document()
-                .map(|live| codex_config::merge_mcp_section(config_text, &live))
-                .unwrap_or_else(|| codex_config::normalize_global_section_order(config_text));
-            backup_file(&config_path, &self.paths.config_backup, "config")?;
-            atomic_write(&config_path, updated.as_bytes())?;
-            if catalog_cleared {
-                self.restore_builtin_catalog(&payload)?;
-            } else if catalog_text.is_some() {
-                self.write_raw_catalog(&payload)?;
-            }
-            if auth_text.is_some() {
-                match normalize_auth_override(payload.raw_auth.as_deref()) {
-                    Some(raw) => self.write_auth_json(&raw)?,
-                    None => self.remove_raw_auth()?,
-                }
-            }
+        let timestamp = now_ms().to_string();
+        // 空目录是显式恢复内置目录的请求，即使数据库尚未采纳外部修改也要保护。
+        if let Some(live) = quick_live {
+            let path = self.paths.codex_config();
+            crate::fsutil::with_file_rollback(std::slice::from_ref(&path), || {
+                backup_file(&path, &self.paths.config_backup, "config")?;
+                atomic_write(&path, live.to_string().as_bytes())?;
+                self.database
+                    .codex_update_profile(id, &stored.name, &payload, &timestamp)
+            })?;
+        } else if (catalog_cleared || payload != stored.payload) && self.is_active_profile(id)? {
+            self.database
+                .save_codex_draft(id, &stored.name, &payload, &timestamp)?;
+        } else if payload != stored.payload {
+            self.database
+                .codex_update_profile(id, &stored.name, &payload, &timestamp)?;
         }
         let mut fields = vec!["config"];
         if catalog_text.is_some() {
@@ -681,33 +722,11 @@ impl AppContext {
             }
         }
         payload.admin_url = admin_url.map(str::to_string);
-        if payload.provider_id.is_some() {
-            let body = payload
-                .provider_body
-                .as_deref()
-                .ok_or_else(|| app_err!("该供应商缺少配置数据"))?;
-            if base_url.is_some() || api_key.is_some() {
-                payload.provider_body =
-                    Some(codex_config::update_provider_body(body, base_url, api_key)?);
-            }
-        } else if base_url.is_some() || api_key.is_some() {
-            return Err(app_err!("该供应商缺少配置，无法修改 API 端点或 API Key"));
-        }
-        let write_back = (base_url.is_some() || api_key.is_some())
-            && payload.provider_id.is_some()
-            && self.is_active_profile(id)?;
+        let changed = update_connection(&mut payload, base_url, api_key)?;
         let timestamp = now_ms().to_string();
-        let updated = if write_back {
-            crate::fsutil::with_file_rollback(&[self.paths.codex_config()], || {
-                write_live_provider_update(
-                    self,
-                    payload.provider_id.as_deref().expect("已检查 provider_id"),
-                    base_url,
-                    api_key,
-                )?;
-                self.database
-                    .commit_codex_live_update(id, &name, &payload, &timestamp)
-            })?
+        let updated = if changed && self.is_active_profile(id)? {
+            self.database
+                .save_codex_draft(id, &name, &payload, &timestamp)?
         } else {
             self.database
                 .codex_update_profile(id, &name, &payload, &timestamp)?

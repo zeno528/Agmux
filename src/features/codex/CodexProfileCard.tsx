@@ -107,9 +107,9 @@ export default function CodexProfileCard({
             const efforts = useLocal || !official ? local.efforts : fetchedEfforts;
             const defaults = options?.defaults ?? detail.fetched_model_defaults ?? {};
             return {
-              model: readModelValue(`model = ${detail.model_values.model ?? '""'}`) ?? "",
-              effort: readModelValue(`model = ${detail.model_values.model_reasoning_effort ?? '""'}`) ?? "",
-              fast: readModelValue(`model = ${detail.model_values.service_tier ?? '""'}`) === "fast",
+              model: active ? profile.model ?? "" : readModelValue(`model = ${detail.model_values.model ?? '""'}`) ?? "",
+              effort: active ? profile.reasoning_effort ?? "" : readModelValue(`model = ${detail.model_values.model_reasoning_effort ?? '""'}`) ?? "",
+              fast: active ? profile.fast_mode : readModelValue(`model = ${detail.model_values.service_tier ?? '""'}`) === "fast",
               models: useLocal ? local.models : options ? options.models : [...detail.fetched_models, ...Object.keys(efforts)],
               efforts,
               defaults: official ? useLocal ? local.defaults : defaults : undefined,

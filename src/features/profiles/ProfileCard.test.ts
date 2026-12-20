@@ -152,16 +152,16 @@ describe("ProfileCard 官网入口", () => {
     expect(buttons[1]).toContain('title="actions.more"');
   });
 
-  it("使用按钮按状态显示图标并禁用", () => {
+  it("当前项保留对勾并允许重新应用，忙碌时统一禁用", () => {
     const i18n = createInstance();
     void i18n.init({ lng: "en", resources: { en: { profiles: {} } }, initAsync: false });
-    for (const [active, busy] of [[false, false], [true, false], [false, true]]) {
+    for (const [active, busy] of [[false, false], [true, false], [false, true], [true, true]]) {
       const html = renderToStaticMarkup(createElement(I18nextProvider, { i18n }, createElement(ProfileCardActions, {
         active, busy, testing: false, onApply: () => undefined,
       })));
       const button = html.match(/<button\b[^>]*>[\s\S]*?<\/button>/)?.[0] ?? "";
       expect(button).toContain(`aria-pressed="${active}"`);
-      expect(button.includes('disabled=""')).toBe(active || busy);
+      expect(button.includes('disabled=""')).toBe(busy);
       if (!active) expect(button).toContain("disabled:!opacity-100");
       expect(button.includes('<svg')).toBe(active);
       if (active) expect(button).toContain('width="18" height="18"');

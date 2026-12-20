@@ -261,7 +261,11 @@ pub fn setup(
     Ok(())
 }
 
-pub fn refresh(app: &AppHandle, language: Option<String>) -> AppResult<()> {
+pub fn refresh(
+    app: &AppHandle,
+    language: Option<String>,
+    active: Option<[Option<String>; 3]>,
+) -> AppResult<()> {
     let tray = app.state::<TrayState>();
     let _guard = tray.refresh.lock().unwrap();
     let language = {
@@ -271,7 +275,11 @@ pub fn refresh(app: &AppHandle, language: Option<String>) -> AppResult<()> {
         }
         current.clone()
     };
-    let profiles = app.state::<AppContext>().tray_profiles()?;
+    let context = app.state::<AppContext>();
+    let profiles = match active {
+        Some(ids) => context.tray_profiles_with_active(ids)?,
+        None => context.tray_profiles()?,
+    };
     let icon = app
         .tray_by_id("main")
         .ok_or_else(|| app_err!("找不到系统托盘"))?;
@@ -330,7 +338,8 @@ fn switch_profile(app: &AppHandle, client: ClientId, profile_id: String) {
     tauri::async_runtime::spawn(async move {
         let feedback = apply_profile(&app, client, profile_id).await;
         let app_for_menu = app.clone();
-        match tauri::async_runtime::spawn_blocking(move || refresh(&app_for_menu, None)).await {
+        match tauri::async_runtime::spawn_blocking(move || refresh(&app_for_menu, None, None)).await
+        {
             Ok(Ok(())) => {}
             Ok(Err(error)) => log::warn!("切换后更新托盘菜单失败: {error}"),
             Err(error) => log::warn!("切换后更新托盘菜单任务失败: {error}"),

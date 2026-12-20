@@ -1527,11 +1527,15 @@ pub struct ExternalCodexAuth {
 }
 
 impl ExternalCodexAuth {
-    pub(crate) fn is_newer_than(&self, other: &Self) -> bool {
+    pub(crate) fn same_owner(&self, other: &Self) -> bool {
         self.account_id != "codex-external"
             && self.account_id == other.account_id
             && self.user_identity.is_some()
             && self.user_identity == other.user_identity
+    }
+
+    pub(crate) fn is_newer_than(&self, other: &Self) -> bool {
+        self.same_owner(other)
             && matches!(
                 (
                     parse_jwt_claims(&self.access_token).and_then(|claims| claims.iat),

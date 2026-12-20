@@ -65,6 +65,18 @@ impl AppContext {
         let Some(text) = self.desktop_auth_snapshot()? else {
             return Ok(());
         };
+        self.refresh_desktop_auth_snapshot_from_text(payload, text);
+        Ok(())
+    }
+
+    pub(super) fn refresh_desktop_auth_snapshot_from_text(
+        &self,
+        payload: &mut CodexProfilePayload,
+        text: String,
+    ) {
+        if payload.auth_auto_sync == Some(false) && payload.raw_auth.is_some() {
+            return;
+        }
         let use_live = payload.raw_auth.as_deref().is_none_or(|previous| {
             parse_external_auth_json(previous).is_some_and(|saved| {
                 parse_external_auth_json(&text).is_some_and(|live| live.is_newer_than(&saved))
@@ -75,7 +87,6 @@ impl AppContext {
             payload.auth_auto_sync = Some(true);
             payload.invalidate_models_for_auth_change(previous.as_deref());
         }
-        Ok(())
     }
 
     /// Desktop 账号清单：真源是数据库中 Desktop 来源官方配置保存的认证快照，
@@ -202,12 +213,7 @@ impl AppContext {
         let Some(account_id) = account_id else {
             return Err(app_err!("OAuth 配置必须绑定一个订阅账号"));
         };
-        if !self
-            .database
-            .accounts()?
-            .iter()
-            .any(|account| account.id == account_id)
-        {
+        if self.database.account(account_id)?.is_none() {
             return Err(app_err!("订阅账号不存在"));
         }
         self.database
@@ -218,43 +224,14 @@ impl AppContext {
         Ok(())
     }
 
-    /// 切换 OAuth 配置所绑定的账号时，数据库绑定和 live auth 写入必须按激活顺序完成。
-    pub async fn codex_set_profile_account_and_apply_active(
+    /// 与应用串行，避免绑定变更发生在生成凭据与提交激活状态之间。
+    pub async fn save_codex_account_binding(
         &self,
         id: &str,
         account_id: Option<&str>,
-        oauth: &CodexOAuthManager,
     ) -> AppResult<()> {
         let _activation = self.activation.lock().await;
-        self.sync_live_oauth_auth(oauth).await?;
-        let active = self.profile_auth_source(id)? == Some(AuthSource::Oauth)
-            && self.is_active_profile(id)?;
-        let content = if active {
-            let account_id =
-                account_id.ok_or_else(|| app_err!("OAuth 配置必须绑定一个订阅账号"))?;
-            Some(
-                oauth
-                    .codex_auth_json(account_id)
-                    .await
-                    .map_err(|error| app_err!("{error}"))?,
-            )
-        } else {
-            None
-        };
-
         let _operation = self.operation_guard()?;
-        let previous_account = self.bound_account_id(id)?;
-        self.codex_set_profile_account(id, account_id)?;
-        if let Some(content) = content {
-            if let Err(error) = self.write_auth_json(&content) {
-                let _ = self.database.codex_set_profile_account(
-                    id,
-                    previous_account.as_deref(),
-                    &now_ms().to_string(),
-                );
-                return Err(error);
-            }
-        }
-        Ok(())
+        self.codex_set_profile_account(id, account_id)
     }
 }

@@ -185,7 +185,7 @@ export const api = {
   claudeSaveCommonSettings: (text: string | null) => call<void>("claude_save_common_settings", { text }),
   claudeGetProfile: (id: string) => call<ClaudeProfileDetail>("claude_get_profile", { id }),
   claudeCaptureProfile: (name: string) => call<ClaudeProfileDetail>("claude_capture_profile", { name }),
-  claudeSaveProfile: (input: { id?: string; name: string; baseUrl?: string | null; authToken?: string | null; model?: string | null; description?: string | null; fetchedModels?: string[] | null; kind?: string | null; adminUrl?: string | null; extraEnv?: string | null; rawSettings?: string | null; icon?: string | null; showBalance: boolean }) =>
+  claudeSaveProfile: (input: { id?: string; quickModel?: { model?: string; effort?: string }; name: string; baseUrl?: string | null; authToken?: string | null; model?: string | null; description?: string | null; fetchedModels?: string[] | null; kind?: string | null; adminUrl?: string | null; extraEnv?: string | null; rawSettings?: string | null; icon?: string | null; showBalance: boolean }) =>
     call<ClaudeProfileDetail>("claude_save_profile", input),
   claudeFetchModels: (baseUrl: string, authToken: string) => call<string[]>("claude_fetch_models", { baseUrl, authToken }),
   claudeTestConnection: (baseUrl: string, authToken: string) => call<CodexProfileConnectionResult>("claude_test_connection", { baseUrl, authToken }),
@@ -279,7 +279,9 @@ export const api = {
   revertMcpLiveEntries: (actions: McpDiffEntryAction[]) => call<number>("revert_mcp_live_entries", { actions }),
   restartCodex: () => call<void>("restart_codex"),
   setWindowTheme: (dark: boolean) => call<void>("set_window_theme", { dark }),
-  setTrayMenu: (language: string) => call<void>("set_tray_menu", { language }),
+  setTrayMenu: (language: string, state: AppState) => call<void>("set_tray_menu", {
+    language, active: [state.active_codex_profile_id, state.active_claude_profile_id, state.active_claude_desktop_profile_id],
+  }),
   takeMainWindowDestination: () => call<"main" | "settings" | "accounts" | null>("take_main_window_destination"),
   mainWindowReady: (show: boolean) => call<boolean>("main_window_ready", { show }),
   authStartBrowserLogin: () => call<BrowserLoginStart>("auth_start_browser_login"),

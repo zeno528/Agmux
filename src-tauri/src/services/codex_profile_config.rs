@@ -1,6 +1,4 @@
-use super::{
-    app_err, atomic_write, backup_file, codex_config, AppContext, AppResult, CodexProfilePayload,
-};
+use super::{codex_config, AppResult, CodexProfilePayload};
 use crate::codex_builtin;
 
 pub(crate) struct ProviderDetail {
@@ -69,19 +67,75 @@ pub(crate) fn profile_config_fragment(payload: &CodexProfilePayload) -> String {
     fragment
 }
 
-/// 使用中的供应商编辑地址/密钥时，只更新 live 的 provider 段。
-pub(super) fn write_live_provider_update(
-    context: &AppContext,
-    provider_id: &str,
-    base_url: Option<&str>,
-    api_key: Option<&str>,
-) -> AppResult<()> {
-    let config_path = context.paths.codex_config();
-    let original = std::fs::read_to_string(&config_path)
-        .map_err(|error| app_err!("无法读取 {}: {error}", config_path.display()))?;
-    let mut document = codex_config::parse_document(&original)?;
-    codex_config::update_provider_in_document(&mut document, provider_id, base_url, api_key)?;
-    let updated = codex_config::normalize_global_section_order(&document.to_string());
-    backup_file(&config_path, &context.paths.config_backup, "config")?;
-    atomic_write(&config_path, updated.as_bytes())
+/// 模型和其他参数允许随 live 更新；连接身份必须保持一致。
+pub(super) fn same_provider_identity(
+    saved: &CodexProfilePayload,
+    live: &toml_edit::DocumentMut,
+    display: bool,
+) -> AppResult<bool> {
+    let endpoint = |a: Option<&str>, b: Option<&str>| {
+        if display {
+            super::same_endpoint(a, b)
+        } else {
+            a == b
+        }
+    };
+    let id = live.get("model_provider").and_then(toml_edit::Item::as_str);
+    if saved.provider_id.as_deref() != id
+        || (live.contains_key("model_provider") && id.is_none_or(|id| id.trim().is_empty()))
+        || live
+            .get("openai_base_url")
+            .is_some_and(|value| !value.is_str())
+    {
+        return Ok(false);
+    }
+    let raw = saved.raw_config.as_deref();
+    if live.contains_key("openai_base_url")
+        || raw.is_some_and(|text| text.contains("openai_base_url"))
+    {
+        let expected = codex_config::parse_document(raw.unwrap_or_default())?;
+        if !endpoint(
+            expected
+                .get("openai_base_url")
+                .and_then(toml_edit::Item::as_str),
+            live.get("openai_base_url")
+                .and_then(toml_edit::Item::as_str),
+        ) {
+            return Ok(false);
+        }
+    }
+    let Some(id) = id else {
+        return Ok(true);
+    };
+    let current = live
+        .get("model_providers")
+        .and_then(|providers| providers.get(id));
+    let (Some(saved_body), Some(current)) = (saved.provider_body.as_deref(), current) else {
+        return Ok(saved.provider_body.is_none() && current.is_none());
+    };
+    let expected = codex_config::parse_document(saved_body)?;
+    let value = |item: &toml_edit::Item| {
+        item.as_str()
+            .map(str::to_owned)
+            .unwrap_or_else(|| item.to_string().trim().to_owned())
+    };
+    if current.get("base_url").is_some_and(|value| !value.is_str())
+        || !endpoint(
+            expected.get("base_url").and_then(toml_edit::Item::as_str),
+            current.get("base_url").and_then(toml_edit::Item::as_str),
+        )
+    {
+        return Ok(false);
+    }
+    Ok([
+        "experimental_bearer_token",
+        "env_key",
+        "requires_openai_auth",
+        "auth",
+        "aws",
+        "http_headers",
+        "env_http_headers",
+    ]
+    .iter()
+    .all(|key| expected.get(key).map(value) == current.get(key).map(value)))
 }

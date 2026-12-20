@@ -87,7 +87,7 @@ function ClaudeProfileCard({ profile, active, busy, testing, activationEpoch, co
             const detail = await api.claudeGetProfile(profile.id);
             const selection = readClaudeModelSelection(buildSettingsText(detail));
             explicitAtOpen.current = selection.explicit;
-            return selection;
+            return active ? { ...selection, model: explicitModel || (preference?.saved ? preference.model : ""), effort: profile.reasoning_effort ?? "" } : selection;
           }}
           onSave={async (changes) => {
             const detail = await api.claudeGetProfile(profile.id);
@@ -98,7 +98,7 @@ function ClaudeProfileCard({ profile, active, busy, testing, activationEpoch, co
               rawSettings = updated;
             }
             if (changes.effort !== undefined) rawSettings = patchEnvValue(rawSettings, "CLAUDE_CODE_EFFORT_LEVEL", changes.effort || null, "effortLevel");
-            await api.claudeSaveProfile({ id: detail.id, name: detail.name, baseUrl: detail.base_url, authToken: detail.auth_token,
+            await api.claudeSaveProfile({ quickModel: changes, id: detail.id, name: detail.name, baseUrl: detail.base_url, authToken: detail.auth_token,
               model: detail.model, description: detail.description, fetchedModels: detail.fetched_models, kind: detail.kind,
               adminUrl: detail.admin_url, extraEnv: detail.extra_env, rawSettings, icon: detail.icon, showBalance: detail.show_balance });
             await onChanged();

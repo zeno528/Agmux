@@ -205,6 +205,8 @@ fn migrations() -> Migrations<'static> {
              UPDATE claude_desktop_profiles SET mode=NULL, upstream_base_url=NULL,
                upstream_api_key=NULL, gateway_token=NULL",
         ),
+        M::up("ALTER TABLE app_state ADD COLUMN pending_codex_profile_id TEXT;
+               ALTER TABLE app_state ADD COLUMN pending_claude_profile_id TEXT"),
     ])
 }
 
@@ -312,6 +314,35 @@ impl Database {
         Ok(Self {
             connection: Mutex::new(connection),
         })
+    }
+
+    /// 窗口刷新已经判定身份，重建托盘菜单只需按卡片顺序读取名称。
+    pub(crate) fn tray_items(
+        &self,
+        client: crate::services::sync::ClientId,
+    ) -> AppResult<Vec<crate::services::TrayProfile>> {
+        use crate::services::{sync::ClientId, TrayProfile};
+        let table = match client {
+            ClientId::Codex => "profiles",
+            ClientId::Claude => "claude_profiles",
+            ClientId::ClaudeDesktop => "claude_desktop_profiles",
+        };
+        let db = self.lock()?;
+        let mut stmt = db
+            .prepare(&format!(
+                "SELECT id, name FROM {table} ORDER BY sort_order, created_at, id"
+            ))
+            .map_err(|e| app_err!("无法读取托盘菜单: {e}"))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(TrayProfile {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                })
+            })
+            .map_err(|e| app_err!("无法读取托盘菜单: {e}"))?;
+        rows.collect::<Result<_, _>>()
+            .map_err(|e| app_err!("无法读取托盘菜单: {e}"))
     }
 
     /// Codex 供应商表访问方法以 `codex_` 显式归属；SQL 仍读写历史 `profiles` 表与
@@ -429,12 +460,27 @@ impl Database {
         account_id: Option<&str>,
         timestamp: &str,
     ) -> AppResult<()> {
-        self.exec_required(
-            "UPDATE profiles SET account_id=?2, updated_at=?3 WHERE id=?1",
-            params![id, account_id, timestamp],
-            "无法更新供应商配置",
-            "供应商配置不存在",
+        let mut connection = self.lock()?;
+        let tx = connection
+            .transaction()
+            .map_err(|e| app_err!("无法开始账号绑定事务: {e}"))?;
+        tx.execute(
+            "UPDATE app_state SET pending_codex_profile_id=?1 WHERE active_profile_id=?1
+             AND EXISTS(SELECT 1 FROM profiles WHERE id=?1 AND account_id IS NOT ?2)",
+            params![id, account_id],
         )
+        .map_err(|e| app_err!("无法保存待应用状态: {e}"))?;
+        if tx
+            .execute(
+                "UPDATE profiles SET account_id=?2, updated_at=?3 WHERE id=?1",
+                params![id, account_id, timestamp],
+            )
+            .map_err(|e| app_err!("无法更新供应商配置: {e}"))?
+            == 0
+        {
+            return Err(app_err!("供应商配置不存在"));
+        }
+        tx.commit().map_err(|e| app_err!("无法提交账号绑定: {e}"))
     }
 
     pub fn codex_update_profile(
@@ -447,8 +493,48 @@ impl Database {
         Self::update_codex_row(&*self.lock()?, id, name, payload, timestamp)
     }
 
-    /// live 写回成功后，供应商变更和成功事件必须在同一事务中提交。
-    pub(crate) fn commit_codex_live_update(
+    // 一旦观察到外部接管，原快照在下次明确应用前保持只读。
+    pub(crate) fn protect_claude_profile(&self, id: &str) -> AppResult<()> {
+        self.protect_profile("active_claude_profile_id", "pending_claude_profile_id", id)
+    }
+
+    pub(crate) fn protect_codex_profile(&self, id: &str) -> AppResult<()> {
+        self.protect_profile("active_profile_id", "pending_codex_profile_id", id)
+    }
+
+    fn protect_profile(&self, active: &str, pending: &str, id: &str) -> AppResult<()> {
+        self.lock()?
+            .execute(
+                &format!(
+                    "UPDATE app_state SET {pending}=?1 WHERE {active}=?1 AND {pending} IS NULL"
+                ),
+                [id],
+            )
+            .map_err(|error| app_err!("无法保护供应商配置: {error}"))?;
+        Ok(())
+    }
+
+    pub(crate) fn codex_pending(&self, id: &str) -> AppResult<bool> {
+        self.pending_profile("pending_codex_profile_id", id)
+    }
+
+    pub(crate) fn claude_pending(&self, id: &str) -> AppResult<bool> {
+        self.pending_profile("pending_claude_profile_id", id)
+    }
+
+    fn pending_profile(&self, column: &str, id: &str) -> AppResult<bool> {
+        self.lock()?
+            .query_row(
+                &format!(
+                    "SELECT EXISTS(SELECT 1 FROM app_state WHERE singleton=1 AND {column}=?1)"
+                ),
+                [id],
+                |row| row.get(0),
+            )
+            .map_err(|error| app_err!("无法读取待应用状态: {error}"))
+    }
+
+    pub(crate) fn save_codex_draft(
         &self,
         id: &str,
         name: &str,
@@ -460,10 +546,16 @@ impl Database {
             .transaction()
             .map_err(|error| app_err!("无法开始配置更新事务: {error}"))?;
         let updated = Self::update_codex_row(&transaction, id, name, payload, timestamp)?;
+        upsert_app_state(
+            &transaction,
+            "pending_codex_profile_id",
+            Some(id),
+            "无法保存待应用状态",
+        )?;
         transaction
             .execute(
                 "INSERT INTO switch_events(profile_id, action, status, message, created_at)
-                 VALUES(?1, 'update', 'success', 'provider settings written back to live config', ?2)",
+                 VALUES(?1, 'update', 'success', 'provider draft saved', ?2)",
                 params![id, timestamp],
             )
             .map_err(|error| app_err!("无法记录操作日志: {error}"))?;
@@ -514,12 +606,51 @@ impl Database {
     }
 
     pub fn codex_delete_profile(&self, id: &str) -> AppResult<()> {
-        self.exec_required(
-            "DELETE FROM profiles WHERE id=?1",
-            params![id],
-            "无法删除供应商配置",
-            "供应商配置不存在",
+        self.delete_profile_row(
+            "profiles",
+            "active_profile_id",
+            "pending_codex_profile_id",
+            id,
         )
+    }
+
+    fn delete_profile_row(
+        &self,
+        table: &str,
+        active: &str,
+        pending: &str,
+        id: &str,
+    ) -> AppResult<()> {
+        let mut connection = self.lock()?;
+        let tx = connection
+            .transaction()
+            .map_err(|e| app_err!("无法开始配置删除事务: {e}"))?;
+        if tx
+            .execute(&format!("DELETE FROM {table} WHERE id=?1"), [id])
+            .map_err(|e| app_err!("无法删除供应商配置: {e}"))?
+            == 0
+        {
+            return Err(app_err!("供应商配置不存在"));
+        }
+        tx.execute(
+            &format!("UPDATE app_state SET {active}=NULL, {pending}=NULL WHERE {active}=?1"),
+            [id],
+        )
+        .map_err(|e| app_err!("无法清除激活配置: {e}"))?;
+        tx.commit()
+            .map_err(|e| app_err!("无法提交配置删除事务: {e}"))
+    }
+
+    pub(crate) fn account(&self, id: &str) -> AppResult<Option<StoredAccount>> {
+        self.lock()?
+            .query_row(
+                "SELECT id, email, id_token, refresh_token, auth_json, authenticated_at,
+                    chatgpt_account_id, user_identity, plan_type FROM accounts WHERE id=?1",
+                params![id],
+                account_from_row,
+            )
+            .optional()
+            .map_err(|error| app_err!("无法读取订阅账号: {error}"))
     }
 
     pub fn accounts(&self) -> AppResult<Vec<StoredAccount>> {
@@ -883,6 +1014,12 @@ impl Database {
             Some(id),
             "无法保存应用状态",
         )?;
+        upsert_app_state(
+            &transaction,
+            "pending_codex_profile_id",
+            None,
+            "无法清除待应用状态",
+        )?;
         transaction
             .execute(
                 "INSERT INTO switch_events(profile_id, action, status, message, created_at)
@@ -959,6 +1096,12 @@ impl Database {
             "active_claude_profile_id",
             Some(id),
             "无法保存应用状态",
+        )?;
+        upsert_app_state(
+            &transaction,
+            "pending_claude_profile_id",
+            None,
+            "无法清除待应用状态",
         )?;
         transaction
             .execute(
@@ -1050,6 +1193,7 @@ impl Database {
         id: &str,
         input: &ClaudeProfileInput,
         timestamp: &str,
+        pending: bool,
         before_commit: impl FnOnce(&StoredClaudeProfile) -> AppResult<()>,
     ) -> AppResult<StoredClaudeProfile> {
         let mut connection = self.lock()?;
@@ -1086,6 +1230,14 @@ impl Database {
             .optional()
             .map_err(|error| app_err!("无法更新 Claude 供应商配置: {error}"))?
             .ok_or_else(|| app_err!("Claude 供应商配置不存在"))?;
+        if pending {
+            upsert_app_state(
+                &transaction,
+                "pending_claude_profile_id",
+                Some(id),
+                "无法保存待应用状态",
+            )?;
+        }
         before_commit(&updated)?;
         transaction
             .commit()
@@ -1094,21 +1246,12 @@ impl Database {
     }
 
     pub fn delete_claude_profile(&self, id: &str) -> AppResult<()> {
-        let mut connection = self.lock()?;
-        let transaction = connection
-            .transaction()
-            .map_err(|error| app_err!("无法开始配置删除事务: {error}"))?;
-        let changed = transaction
-            .execute("DELETE FROM claude_profiles WHERE id=?1", params![id])
-            .map_err(|error| app_err!("无法删除 Claude 供应商配置: {error}"))?;
-        if changed == 0 {
-            return Err(app_err!("Claude 供应商配置不存在"));
-        }
-        transaction.execute("UPDATE app_state SET active_claude_profile_id=NULL WHERE active_claude_profile_id=?1", params![id])
-            .map_err(|error| app_err!("无法清除激活配置: {error}"))?;
-        transaction
-            .commit()
-            .map_err(|error| app_err!("无法提交配置删除事务: {error}"))
+        self.delete_profile_row(
+            "claude_profiles",
+            "active_claude_profile_id",
+            "pending_claude_profile_id",
+            id,
+        )
     }
 
     /// 卡片拖拽排序持久化（对齐 Codex codex_reorder_profiles：事务内逐行写 sort_order）。
@@ -1377,7 +1520,7 @@ impl Database {
         if changed == 0 {
             return Err(app_err!("Claude Desktop 供应商配置不存在"));
         }
-        transaction.execute("UPDATE app_state SET active_claude_desktop_profile_id=NULL WHERE active_claude_desktop_profile_id=?1", params![id])
+        let removed_active = transaction.execute("UPDATE app_state SET active_claude_desktop_profile_id=NULL WHERE active_claude_desktop_profile_id=?1", params![id])
             .map_err(|error| app_err!("无法清除激活配置: {error}"))?;
         let routing: Option<String> = transaction
             .query_row(
@@ -1391,6 +1534,10 @@ impl Database {
         if let Some(raw) = routing {
             let mut routing: ClaudeDesktopRouting =
                 serde_json::from_str(&raw).map_err(|error| app_err!("路由状态无效: {error}"))?;
+            if removed_active > 0 {
+                routing.snapshot = None;
+                routing.gateway_routes = None;
+            }
             routing.members.retain(|member| member != id);
             if let Some(members) = &mut routing.selected_members {
                 members.retain(|member| member != id);
@@ -1453,6 +1600,7 @@ impl Database {
     }
 
     /// 最近一次成功应用的供应商 id（应用记录被删除时返回 None 由调用方回退匹配）。
+    #[cfg(test)]
     pub fn codex_latest_applied_profile(&self) -> AppResult<Option<String>> {
         let connection = self.lock()?;
         connection
@@ -1565,6 +1713,8 @@ impl Database {
                 "claude_common_settings",
                 "active_claude_desktop_profile_id",
                 "claude_desktop_routing",
+                "pending_codex_profile_id",
+                "pending_claude_profile_id",
             ],
         )?;
         // 备份带 sort_order 则原样复制（保留卡片排序）；旧 schema 备份无此列，落列默认 0（创建顺序）
@@ -2030,7 +2180,15 @@ fn summary(
 }
 
 fn display_text(value: Option<&String>) -> Option<String> {
-    value.map(|raw| raw.trim().trim_matches('"').to_string())
+    value.map(|raw| {
+        let text = raw.trim();
+        for quote in ['"', '\''] {
+            if let Some(inner) = text.strip_prefix(quote).and_then(|s| s.strip_suffix(quote)) {
+                return inner.to_owned();
+            }
+        }
+        text.to_owned()
+    })
 }
 
 pub fn codex_profile_summary(profile: &StoredCodexProfile) -> CodexProfileSummary {
@@ -2317,7 +2475,7 @@ mod tests {
             connection
                 .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
                 .unwrap(),
-            27
+            28
         );
     }
 
@@ -2454,7 +2612,7 @@ mod tests {
         let version: i64 = connection
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 27);
+        assert_eq!(version, 28);
         let show_balance: i64 = connection
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info('claude_profiles') WHERE name = 'show_balance'",

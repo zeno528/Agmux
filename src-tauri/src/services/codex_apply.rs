@@ -1,4 +1,6 @@
-use super::codex_profile_config::{is_builtin_placeholder, provider_api_key};
+use super::codex_profile_config::{
+    is_builtin_placeholder, provider_api_key, same_provider_identity,
+};
 use super::sync;
 use super::{
     app_err, atomic_write, auth_source_label, backup_file, codex_config, normalize_auth_override,
@@ -7,7 +9,9 @@ use super::{
 };
 use crate::auth::codex_oauth::CodexOAuthManager;
 use crate::codex_builtin;
+use crate::database::{StoredAccount, StoredCodexProfile};
 use crate::error::ProfileApplyError;
+use std::collections::HashMap;
 
 impl AppContext {
     pub fn codex_apply_profile(&self, id: &str) -> AppResult<()> {
@@ -93,12 +97,17 @@ impl AppContext {
         if auth_source == Some(AuthSource::Oauth) && profile.account_id.is_none() {
             return Err(app_err!("OAuth 配置必须绑定一个订阅账号").into());
         }
-        if auth_source == Some(AuthSource::Desktop) {
+        // 清空意图随供应商保存，切换到另一条记录不能消费它。
+        let clear_auth = payload.raw_auth.as_deref() == Some("");
+        if clear_auth {
+            payload.raw_auth = None;
+        } else if auth_source == Some(AuthSource::Desktop) {
             self.refresh_desktop_auth_snapshot(&mut payload)?;
         }
         let mut paths = vec![config_path.clone()];
         paths.extend(self.profile_catalog_path(&payload)?);
-        if oauth_auth.is_some()
+        if clear_auth
+            || oauth_auth.is_some()
             || auth_source == Some(AuthSource::Desktop)
             || (auth_source.is_none()
                 && normalize_auth_override(payload.raw_auth.as_deref()).is_some())
@@ -110,6 +119,8 @@ impl AppContext {
             self.write_profile_config(&payload, document)?;
             if let Some(content) = oauth_auth {
                 self.write_auth_json(content)?;
+            } else if clear_auth {
+                self.remove_raw_auth()?;
             } else {
                 self.apply_profile_auth(&payload, profile_kind, profile.account_id.as_deref())?;
             }
@@ -194,6 +205,9 @@ impl AppContext {
         let Some(id) = self.active_profile_state()? else {
             return finish();
         };
+        if self.database.codex_pending(&id)? {
+            return finish();
+        }
         let stored = self.database.codex_profile(&id)?;
         let payload = &stored.payload;
         let source = payload.effective_auth_source(stored.kind, stored.account_id.as_deref());
@@ -348,17 +362,6 @@ impl AppContext {
         Ok(())
     }
 
-    /// 清除自定义目录后立即恢复：内置档回写模板自带的 models.json；普通档保留 live 文件、仅解除托管。
-    pub(super) fn restore_builtin_catalog(&self, payload: &CodexProfilePayload) -> AppResult<()> {
-        let Some(kind) = payload.builtin.as_deref() else {
-            return Ok(());
-        };
-        let Some((target, bytes)) = crate::codex_builtin::template(kind)?.catalog else {
-            return Ok(());
-        };
-        self.write_builtin_catalog(target, bytes)
-    }
-
     /// 应用第三方配置时，同一 ChatGPT 账号的 live 认证优先于旧快照，避免覆盖外部刷新令牌。
     /// "同一账号"按 (workspace, 用户 sub) 双重判定：同 workspace 多账号时不能只比 workspace。
     pub(super) fn restore_profile_auth(&self, payload: &CodexProfilePayload) -> AppResult<()> {
@@ -435,11 +438,144 @@ impl AppContext {
         }
     }
 
+    pub(super) fn codex_accounts_by_id(&self) -> AppResult<HashMap<String, StoredAccount>> {
+        Ok(self
+            .database
+            .accounts()?
+            .into_iter()
+            .map(|a| (a.id.clone(), a))
+            .collect())
+    }
+
+    pub(super) fn current_codex_id(
+        &self,
+        document: Option<&toml_edit::DocumentMut>,
+    ) -> AppResult<Option<String>> {
+        self.live_codex_id(&self.database.codex_profiles()?, document, false, None)
+    }
+
+    pub(super) fn live_codex_id(
+        &self,
+        profiles: &[StoredCodexProfile],
+        document: Option<&toml_edit::DocumentMut>,
+        cold_start: bool,
+        accounts: Option<&HashMap<String, StoredAccount>>,
+    ) -> AppResult<Option<String>> {
+        let Some(document) = document else {
+            return Ok(None);
+        };
+        let mut matched = None;
+        let auth = std::cell::OnceCell::new();
+        let mut loaded = None;
+        for profile in profiles {
+            if !same_provider_identity(&profile.payload, document, true).unwrap_or(false) {
+                continue;
+            }
+            if profile.kind == CodexProfileKind::Official || profile.payload.raw_auth.is_some() {
+                if cold_start {
+                    return Ok(None);
+                }
+                let text = auth
+                    .get_or_init(|| read_optional_text(&self.paths.codex_home.join("auth.json")));
+                if profile.account_id.is_some() && accounts.is_none() && loaded.is_none() {
+                    loaded = Some(self.codex_accounts_by_id()?);
+                }
+                if !self.codex_auth_matches(
+                    profile,
+                    text.as_deref(),
+                    false,
+                    accounts.or(loaded.as_ref()),
+                )? {
+                    continue;
+                }
+            }
+            if matched.is_some() {
+                return Ok(None);
+            }
+            matched = Some(profile.id.clone());
+        }
+        Ok(matched)
+    }
+
+    fn codex_auth_matches(
+        &self,
+        profile: &StoredCodexProfile,
+        current: Option<&str>,
+        allow_initial: bool,
+        accounts: Option<&HashMap<String, StoredAccount>>,
+    ) -> AppResult<bool> {
+        let source = profile
+            .payload
+            .effective_auth_source(profile.kind, profile.account_id.as_deref());
+        match source {
+            Some(AuthSource::Desktop) => {
+                let Some(saved) = profile
+                    .payload
+                    .raw_auth
+                    .as_deref()
+                    .and_then(parse_external_auth_json)
+                else {
+                    // 首次认领尚无认证快照。
+                    return Ok(allow_initial && profile.payload.raw_auth.is_none());
+                };
+                Ok(current
+                    .and_then(parse_external_auth_json)
+                    .is_some_and(|live| {
+                        (live.access_token == saved.access_token
+                            && saved.account_id == live.account_id
+                            && saved.user_identity == live.user_identity)
+                            || saved.same_owner(&live)
+                    }))
+            }
+            Some(AuthSource::Oauth) => {
+                let Some(live) = current.and_then(parse_external_auth_json) else {
+                    return Ok(false);
+                };
+                let Some(id) = profile.account_id.as_deref() else {
+                    return Ok(false);
+                };
+                let single;
+                let account = if let Some(accounts) = accounts {
+                    accounts.get(id)
+                } else {
+                    single = self.database.account(id)?;
+                    single.as_ref()
+                };
+                Ok(account.is_some_and(|account| {
+                    account.chatgpt_account_id.as_deref() == Some(live.account_id.as_str())
+                        && ((account.user_identity.is_some()
+                            && account.user_identity == live.user_identity)
+                            || account
+                                .auth_json
+                                .as_deref()
+                                .and_then(parse_external_auth_json)
+                                .is_some_and(|saved| {
+                                    saved.access_token == live.access_token
+                                        && saved.user_identity == live.user_identity
+                                }))
+                }))
+            }
+            None => {
+                let Some(saved) = normalize_auth_override(profile.payload.raw_auth.as_deref())
+                else {
+                    return Ok(true);
+                };
+                if normalize_auth_override(current).as_deref() == Some(saved.as_str()) {
+                    return Ok(true);
+                }
+                Ok(parse_external_auth_json(&saved)
+                    .zip(current.and_then(parse_external_auth_json))
+                    .is_some_and(|(saved, live)| saved.same_owner(&live)))
+            }
+        }
+    }
+
     /// 把 live 文档同步进当前激活供应商的快照：无激活供应商或内容无差异时不做任何写库。
     /// 供 get_state（刷新/窗口激活）与 codex_get_profile（打开编辑页）按需调用。
     pub(super) fn sync_active_profile_document(
         &self,
         document: &toml_edit::DocumentMut,
+        cold_start: bool,
     ) -> AppResult<sync::SyncOutcome> {
         let Some(active_id) = self.active_profile_state()? else {
             return Ok(sync::SyncOutcome::bare(sync::SyncKind::NoActiveProfile));
@@ -454,9 +590,44 @@ impl AppContext {
                 &profile.name,
             ));
         };
+        // 首帧不为归属校验新增 auth.json 读取，留到后续刷新。
         let auth_source = profile
             .payload
             .effective_auth_source(profile.kind, profile.account_id.as_deref());
+        if cold_start && (auth_source.is_some() || profile.payload.raw_auth.is_some()) {
+            return Ok(sync::SyncOutcome::of(
+                sync::SyncKind::Deferred,
+                &profile.name,
+            ));
+        }
+        let mismatch = || sync::SyncOutcome::of(sync::SyncKind::OwnershipMismatch, &profile.name);
+        if self.database.codex_pending(&active_id)? {
+            return Ok(mismatch());
+        }
+        if !same_provider_identity(&profile.payload, document, false)? {
+            if !same_provider_identity(&profile.payload, document, true)? {
+                self.database.protect_codex_profile(&active_id)?;
+            }
+            return Ok(mismatch());
+        }
+        let desktop_auth = match auth_source {
+            Some(AuthSource::Desktop) => self.desktop_auth_snapshot()?,
+            _ if auth_source.is_some() || profile.payload.raw_auth.is_some() => {
+                read_optional_text(&self.paths.codex_home.join("auth.json"))
+            }
+            _ => None,
+        };
+        if !self.codex_auth_matches(&profile, desktop_auth.as_deref(), true, None)? {
+            // 缺失或损坏的认证不能证明账号发生了切换。
+            if desktop_auth
+                .as_deref()
+                .and_then(parse_external_auth_json)
+                .is_some()
+            {
+                self.database.protect_codex_profile(&active_id)?;
+            }
+            return Ok(mismatch());
+        }
         live.builtin = profile.payload.builtin.clone();
         live.auth_source = auth_source;
         // 供应商元数据不属于 live 文档，同步时保留。
@@ -475,7 +646,9 @@ impl AppContext {
             Some(AuthSource::Desktop) => {
                 live.raw_auth = profile.payload.raw_auth.clone();
                 live.auth_auto_sync = profile.payload.auth_auto_sync;
-                self.refresh_desktop_auth_snapshot(&mut live)?;
+                if let Some(text) = desktop_auth {
+                    self.refresh_desktop_auth_snapshot_from_text(&mut live, text);
+                }
             }
             Some(AuthSource::Oauth) => {
                 live.raw_auth = None;
@@ -521,6 +694,165 @@ impl AppContext {
 #[cfg(test)]
 mod overwrite_tests {
     use super::*;
+
+    #[test]
+    fn external_switch_projects_only_a_unique_live_identity() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = crate::paths::from_home(home.path()).unwrap();
+        paths.ensure().unwrap();
+        std::fs::create_dir_all(&paths.codex_home).unwrap();
+        let path = paths.codex_config();
+        let context = AppContext::new(paths).unwrap();
+        let first = r#"model = "saved"
+model_provider = "custom"
+[model_providers.custom]
+base_url = "https://a.example/v1"
+experimental_bearer_token = "first"
+"#;
+        let second = first
+            .replace("a.example", "b.example")
+            .replace("first", "second");
+        std::fs::write(&path, first).unwrap();
+        let a = context.codex_capture_profile("A").unwrap();
+        std::fs::write(&path, &second).unwrap();
+        let b = context.codex_capture_profile("B").unwrap();
+        context.codex_apply_profile(&a.id).unwrap();
+        let saved_a = context.database.codex_profile(&a.id).unwrap().payload;
+        let saved_b = context.database.codex_profile(&b.id).unwrap().payload;
+        let external = format!(
+            "model_reasoning_effort = 'high'\n{}",
+            second
+                .replace("saved", "live")
+                .replace("b.example/v1", "B.example/v1/")
+        );
+        std::fs::write(&path, &external).unwrap();
+        let state = context.get_state().unwrap();
+        assert_eq!(state.active_codex_profile_id.as_ref(), Some(&b.id));
+        let card = state.codex_profiles.iter().find(|p| p.id == b.id).unwrap();
+        assert_eq!(card.model.as_deref(), Some("live"));
+        assert_eq!(card.reasoning_effort.as_deref(), Some("high"));
+        assert_eq!(
+            context.tray_profiles().unwrap()[0].1.active.as_ref(),
+            Some(&b.id)
+        );
+        assert_eq!(
+            context.active_profile_state().unwrap().as_ref(),
+            Some(&a.id)
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), external);
+        assert!(context
+            .codex_get_profile(&b.id)
+            .unwrap()
+            .config_fragment
+            .contains("saved"));
+        assert_eq!(
+            context.database.codex_profile(&b.id).unwrap().payload,
+            saved_b
+        );
+        std::fs::write(&path, external.replace("second", "unknown")).unwrap();
+        assert_eq!(context.get_state().unwrap().active_codex_profile_id, None);
+        std::fs::write(&path, first.replace("saved", "external")).unwrap();
+        assert_eq!(
+            context
+                .get_state()
+                .unwrap()
+                .active_codex_profile_id
+                .as_ref(),
+            Some(&a.id)
+        );
+        assert_eq!(
+            context.database.codex_profile(&a.id).unwrap().payload,
+            saved_a
+        );
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(context.get_state().unwrap().active_codex_profile_id, None);
+    }
+
+    #[test]
+    fn external_provider_identity_change_does_not_harvest_active_snapshot() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = crate::paths::from_home(home.path()).unwrap();
+        paths.ensure().unwrap();
+        std::fs::create_dir_all(&paths.codex_home).unwrap();
+        let original = r#"model = "original"
+model_provider = "custom"
+[model_providers.custom]
+base_url = "https://a.example/v1"
+experimental_bearer_token = "saved-key"
+"#;
+        std::fs::write(paths.codex_config(), original).unwrap();
+        let context = AppContext::new(paths).unwrap();
+        let active = context.codex_capture_profile("A").unwrap();
+        context.codex_apply_profile(&active.id).unwrap();
+        let saved = context.database.codex_profile(&active.id).unwrap().payload;
+        for external in [
+            original.replace("https://a.example", "https://b.example"),
+            original.replace("saved-key", "foreign-key"),
+            original.replace("custom", "foreign"),
+            format!("openai_base_url = 'https://other.example'\n{original}"),
+            format!("{original}http_headers = {{ Authorization = 'foreign' }}\n"),
+            format!("{original}env_key = \"OTHER_TOKEN\"\n"),
+        ] {
+            let document = codex_config::parse_document(&external).unwrap();
+            context
+                .sync_active_profile_document(&document, false)
+                .unwrap();
+            assert_eq!(
+                context.database.codex_profile(&active.id).unwrap().payload,
+                saved
+            );
+        }
+        let foreign = original
+            .replace("saved-key", "foreign-key")
+            .replace("original", "foreign-model");
+        std::fs::write(context.paths.codex_config(), &foreign).unwrap();
+        std::fs::write(
+            context.paths.codex_home.join("auth.json"),
+            r#"{"OPENAI_API_KEY":"foreign"}"#,
+        )
+        .unwrap();
+        for cold in [true, false] {
+            let state = context.read_state(cold).unwrap();
+            assert_eq!(state.active_codex_profile_id, None);
+            assert_eq!(
+                context.active_profile_state().unwrap().as_ref(),
+                Some(&active.id)
+            );
+            assert_eq!(state.codex_profiles[0].model.as_deref(), Some("original"));
+        }
+        let detail = context.codex_get_profile(&active.id).unwrap();
+        assert!(detail.config_fragment.contains("saved-key"));
+        let copy = context.codex_duplicate_profile(&active.id).unwrap();
+        assert_eq!(
+            context.database.codex_profile(&copy.id).unwrap().payload,
+            saved
+        );
+        assert_eq!(
+            std::fs::read_to_string(context.paths.codex_config()).unwrap(),
+            foreign
+        );
+        context
+            .codex_set_profile_model(&active.id, Some("local-model"), None, None)
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(context.paths.codex_config()).unwrap(),
+            foreign
+        );
+        assert!(context.database.codex_pending(&active.id).unwrap());
+        context.codex_apply_profile(&active.id).unwrap();
+        assert!(std::fs::read_to_string(context.paths.codex_config())
+            .unwrap()
+            .contains("saved-key"));
+        let document =
+            codex_config::parse_document(&original.replace("original", "new-model")).unwrap();
+        context
+            .sync_active_profile_document(&document, false)
+            .unwrap();
+        assert_ne!(
+            context.database.codex_profile(&active.id).unwrap().payload,
+            saved
+        );
+    }
 
     #[test]
     fn confirmed_overwrite_applies_codex_target_without_changing_previous_profile() {

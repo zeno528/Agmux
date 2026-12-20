@@ -227,7 +227,7 @@ impl AppContext {
         let profile = self.database.claude_profile(id)?;
         let dir = checked_cwd(cwd)?;
 
-        let active = self.database.active_claude_profile()?.as_deref() == Some(id);
+        let active = self.live_claude_id()?.as_deref() == Some(id);
         let (arguments, banner) = terminal_launch_spec(active, || {
             self.paths.ensure()?;
             let live = self.paths.claude_home.join("settings.json");

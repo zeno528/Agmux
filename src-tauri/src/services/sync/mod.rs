@@ -113,6 +113,7 @@ pub enum SyncKind {
     Wrote,
     NoActiveProfile,
     TargetMismatch,
+    OwnershipMismatch,
     Unchanged,
     Deferred,
     LiveAbsent,
@@ -129,6 +130,7 @@ impl SyncKind {
             Self::Wrote => "wrote",
             Self::NoActiveProfile => "no_active",
             Self::TargetMismatch => "target_mismatch",
+            Self::OwnershipMismatch => "ownership_mismatch",
             Self::Unchanged => "unchanged",
             Self::Deferred => "deferred",
             Self::LiveAbsent => "live_absent",
@@ -168,8 +170,9 @@ impl SyncKind {
             Self::Wrote => "实时配置已回写数据库",
             Self::NoActiveProfile => "当前无激活配置，跳过回写",
             Self::TargetMismatch => "读取对象不是当前激活配置，跳过回写",
+            Self::OwnershipMismatch => "实时配置归属不符或有待应用修改，保留数据库快照",
             Self::Unchanged => "实时配置与数据库一致",
-            Self::Deferred => "首帧后再确认实时模型偏好的来源",
+            Self::Deferred => "首帧后再确认实时配置来源",
             Self::LiveAbsent => "实时文件不存在，跳过回写",
             Self::LiveUnreadable => "实时文件读取失败",
             Self::LiveParseError => "实时配置解析失败，保留数据库快照",
@@ -237,6 +240,7 @@ pub(super) fn parse_error_position(message: &str) -> Option<[usize; 2]> {
 /// | live 文件不存在（首次运行等正常态） | `of(LiveAbsent, name)` |
 /// | live 存在但读不了（权限、被占用） | `of(LiveUnreadable, name)` |
 /// | live 解析失败（被外部改坏） | `of(LiveParseError, name)` |
+/// | 归属不符或存在待应用修改 | `of(OwnershipMismatch, name)` |
 /// | live 与库内一致 | `of(Unchanged, name)` |
 /// | 内容确实不同且已写库 | `of(Wrote, name)` |
 /// | 写库失败（Codex 侧已由 `record_event` 落事件，这里只补可观测性） | `of(WriteFailed, name)` |
@@ -268,14 +272,11 @@ pub trait ClientSync: Send + Sync {
 /// 宽松读路径：调用方已解析的文档优先，否则自行读取 live。
 /// 严格读（`live_document_checked`）而非 `.ok()` 吞错误：读不了与解析失败分别落到
 /// `LiveUnreadable` / `LiveParseError` 走 Warn，否则 Codex 侧会重演 Claude 这次的"静默不回写"。
-fn sync_loose(
-    ctx: &AppContext,
-    document: Option<&toml_edit::DocumentMut>,
-) -> AppResult<SyncOutcome> {
-    match document {
-        Some(document) => ctx.sync_active_profile_document(document),
+fn sync_loose(ctx: &AppContext, material: SyncMaterial<'_>) -> AppResult<SyncOutcome> {
+    match material.codex_document {
+        Some(document) => ctx.sync_active_profile_document(document, material.cold_start),
         None => match ctx.live_document_checked() {
-            Ok(Some(document)) => ctx.sync_active_profile_document(&document),
+            Ok(Some(document)) => ctx.sync_active_profile_document(&document, material.cold_start),
             Ok(None) => Ok(codex_guarded(SyncKind::LiveAbsent, ctx)),
             Err(LiveReadError::Unreadable) => Ok(codex_guarded(SyncKind::LiveUnreadable, ctx)),
             Err(LiveReadError::Parse(position)) => {
@@ -324,7 +325,7 @@ impl ClientSync for CodexSyncBody {
                 if active_id == *target_id {
                     return Ok(SyncOutcome::bare(SyncKind::TargetMismatch));
                 }
-                sync_loose(ctx, material.codex_document)
+                sync_loose(ctx, material)
             }
             // 打开编辑页/复制：目标就是激活配置时才同步（错误被调用方忽略）
             SyncTrigger::BeforeProfileRead { target_id, .. }
@@ -332,14 +333,16 @@ impl ClientSync for CodexSyncBody {
                 if ctx.active_profile_state()?.as_deref() != Some(target_id.as_str()) {
                     return Ok(SyncOutcome::bare(SyncKind::TargetMismatch));
                 }
-                sync_loose(ctx, material.codex_document)
+                sync_loose(ctx, material)
             }
             // 拉起进程前：严格读 live，读不了/解析失败只记日志不拦——Codex 自己会报错。
             // 这条 Warn 说的是"Codex 起不来"这个产品影响，与 harvest 的回写结局是
             // 两件事，故不合并；且刻意不带 error 正文：toml_edit 的解析报错会内嵌
             // 出错那一行的原文，可能是密钥。
             SyncTrigger::BeforeProcessStart { .. } => match ctx.live_document_checked() {
-                Ok(Some(document)) => ctx.sync_active_profile_document(&document),
+                Ok(Some(document)) => {
+                    ctx.sync_active_profile_document(&document, material.cold_start)
+                }
                 Ok(None) => Ok(codex_guarded(SyncKind::LiveAbsent, ctx)),
                 Err(LiveReadError::Unreadable) => {
                     tauri_plugin_log::log::warn!(
@@ -359,7 +362,7 @@ impl ClientSync for CodexSyncBody {
                 if ctx.active_profile_state()?.is_none() {
                     return Ok(SyncOutcome::bare(SyncKind::NoActiveProfile));
                 }
-                sync_loose(ctx, material.codex_document)
+                sync_loose(ctx, material)
             }
         }
     }
@@ -480,7 +483,8 @@ impl SyncRegistry {
         ctx: &AppContext,
         trigger: &SyncTrigger,
         material: SyncMaterial<'_>,
-    ) -> AppResult<()> {
+    ) -> AppResult<Option<SyncKind>> {
+        let mut outcome_kind = None;
         // 冷启动预算：被动回写落在 get_state 同步路径上，超阈值必须可见
         let started = std::time::Instant::now();
         for body in self
@@ -508,6 +512,9 @@ impl SyncRegistry {
             // 其余常态走 Debug（release 自动消失），外部损坏/真失败各留一条 Warn，
             // 排查不必再靠排除法反推是哪道守卫拦的。profile 无可指时落 "-"。
             let kind = outcome.kind;
+            if !trigger.is_passive() {
+                outcome_kind = Some(kind);
+            }
             let profile = outcome.profile.as_deref().unwrap_or("-");
             // target_id 仅主动时机存在；用前导空格拼段，被动轮询不落该字段。
             let target = trigger
@@ -555,7 +562,7 @@ impl SyncRegistry {
                 elapsed_ms
             );
         }
-        Ok(())
+        Ok(outcome_kind)
     }
 
     /// 首屏尝试持锁，冲突时将本轮回写延后；后续聚焦/刷新在后台等待操作完成。
@@ -728,20 +735,20 @@ mod tests {
 
         // live 不存在是正常态，但结局仍要带出配置名
         std::fs::remove_file(context.paths.codex_config()).unwrap();
-        let outcome = sync_loose(&context, None).unwrap();
+        let outcome = sync_loose(&context, SyncMaterial::default()).unwrap();
         assert_eq!(outcome.kind, SyncKind::LiveAbsent);
         assert_eq!(outcome.profile.as_deref(), Some("A"));
 
         // 读不了（权限/占用）：目录占位稳定复现非 NotFound 的 io 失败
         std::fs::create_dir(context.paths.codex_config()).unwrap();
-        let outcome = sync_loose(&context, None).unwrap();
+        let outcome = sync_loose(&context, SyncMaterial::default()).unwrap();
         assert_eq!(outcome.kind, SyncKind::LiveUnreadable);
         assert_eq!(outcome.profile.as_deref(), Some("A"));
 
         // 解析失败（被外部改坏）
         std::fs::remove_dir(context.paths.codex_config()).unwrap();
         std::fs::write(context.paths.codex_config(), "model = \n").unwrap();
-        let outcome = sync_loose(&context, None).unwrap();
+        let outcome = sync_loose(&context, SyncMaterial::default()).unwrap();
         assert_eq!(outcome.kind, SyncKind::LiveParseError);
         assert_eq!(outcome.profile.as_deref(), Some("A"));
     }

@@ -221,13 +221,14 @@ export default function AppShell() {
   const { t } = useTranslation();
   const { state, stateRef, loadError, authStatusReady, refresh, refreshAuthStatus, updateAuthStatus, updateCodex, updateClaudeDesktopRunning, updateClaudeDesktopMembers, updateSettings, previewTheme } = useAppState();
   useThemeMode(state?.settings.theme ?? (loadError ? "system" : undefined));
-  // 设置保存后即时切换语言；托盘沿用已加载的状态，不增加原生冷启动读取。
+  const activated = useRef(false);
+  // 托盘沿用窗口本轮已核对的身份，避免再次解析三端配置。
   useEffect(() => {
     const language = setupI18n(state?.settings.language);
-    if (isTauri && state) {
-      void api.setTrayMenu(language).catch(() => undefined);
+    if (isTauri && startupReady && state) {
+      void api.setTrayMenu(language, state).catch(() => undefined);
     }
-  }, [state?.settings.language, state?.codex_profiles, state?.active_codex_profile_id, state?.active_claude_profile_id, state?.active_claude_desktop_profile_id]);
+  }, [startupReady, state?.settings.language, state?.codex_profiles, state?.active_codex_profile_id, state?.active_claude_profile_id, state?.active_claude_desktop_profile_id]);
   const { start: startPolling, stop: stopPolling } = useDesktopStatusPolling(stateRef, updateCodex, updateClaudeDesktopRunning);
   const { activationEpoch, activate, deactivate } = useActivationRefresh();
   // 页面进场动画：只监听页内内容切换，一级切页不补播（见 usePageEnterAnimation）。
@@ -316,7 +317,10 @@ export default function AppShell() {
       }
       setStartupReady(true);
       delayedAuth = window.setTimeout(() => {
-        if (!cancelled) void refreshAuthStatus();
+        if (cancelled || activated.current) return;
+        void refreshAuthStatus();
+        // 首帧后再核对各客户端的实时身份，启动时不额外读取凭证文件。
+        if (isTauri) void refresh();
       }, 0);
       startPolling();
     })();
@@ -325,7 +329,7 @@ export default function AppShell() {
       if (delayedAuth !== undefined) window.clearTimeout(delayedAuth);
       stopPolling();
     };
-  }, [showWindow, refreshAuthStatus, startPolling, stopPolling]);
+  }, [showWindow, refresh, refreshAuthStatus, startPolling, stopPolling]);
 
   useEffect(() => {
     let cancelled = false;
@@ -334,6 +338,7 @@ export default function AppShell() {
       // 隐藏到托盘可能收不到 pointerleave，恢复后等鼠标移动再启用悬停样式。
       setWindowControlsHovered(false);
       if (!activate()) return;
+      activated.current = true;
       void refresh();
       void refreshAuthStatus();
       // 与 get_state 同源的顺带一步：读的是同一份 config.toml，只是比的对象换成 MCP 镜像。

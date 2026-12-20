@@ -245,16 +245,17 @@ impl AppContext {
             || {
                 let has_mcp = self.database.restore_from_backup(path)?;
                 let result = self.with_restored_codex_live(has_mcp, || {
-                    let restored_profile = self
-                        .database
-                        .active_claude_profile()?
-                        .as_deref()
-                        .map(|id| self.database.claude_profile(id))
-                        .transpose()?;
-                    self.reconcile_claude_live_after_restore(
-                        previous_profile.as_ref(),
-                        restored_profile.as_ref(),
-                    )?;
+                    let restored_id = self.database.active_claude_profile()?;
+                    // 待应用行只包含草稿，备份没有可安全还原的已应用内容。
+                    match restored_id.as_deref() {
+                        Some(id) if self.database.claude_pending(id)? => {}
+                        id => self.reconcile_claude_live_after_restore(
+                            previous_profile.as_ref(),
+                            id.map(|id| self.database.claude_profile(id))
+                                .transpose()?
+                                .as_ref(),
+                        )?,
+                    }
                     // 备份里的 MCP 镜像写回 live config.toml（旧备份无 MCP 表则保持 live 现状）
                     if has_mcp {
                         self.write_mcp_to_live_from_database(&previous_mcp)?;

@@ -305,25 +305,27 @@ pub fn claude_save_profile(
     raw_settings: Option<String>,
     icon: Option<String>,
     show_balance: bool,
+    quick_model: Option<crate::models::ClaudeModelChanges>,
     state: State<'_, AppContext>,
 ) -> AppResult<ClaudeProfileDetail> {
-    state.claude_save(
-        id.as_deref(),
-        ClaudeProfileInput {
-            name,
-            base_url,
-            auth_token,
-            model,
-            description,
-            fetched_models,
-            kind,
-            admin_url,
-            extra_env,
-            raw_settings,
-            icon,
-            show_balance,
-        },
-    )
+    let input = ClaudeProfileInput {
+        name,
+        base_url,
+        auth_token,
+        model,
+        description,
+        fetched_models,
+        kind,
+        admin_url,
+        extra_env,
+        raw_settings,
+        icon,
+        show_balance,
+    };
+    match (id.as_deref(), quick_model) {
+        (Some(id), Some(changes)) => state.claude_save_model(id, input, changes),
+        _ => state.claude_save(id.as_deref(), input),
+    }
 }
 
 #[tauri::command]
@@ -1007,10 +1009,9 @@ pub async fn codex_set_profile_account(
     id: String,
     account_id: Option<String>,
     state: State<'_, AppContext>,
-    oauth: State<'_, CodexOAuthState>,
 ) -> Result<(), String> {
     state
-        .codex_set_profile_account_and_apply_active(&id, account_id.as_deref(), &oauth.0)
+        .save_codex_account_binding(&id, account_id.as_deref())
         .await
         .map_err(|error| error.to_string())
 }
@@ -1304,10 +1305,16 @@ pub fn parse_mcp_fragment(toml: String) -> AppResult<McpServerSpec> {
 }
 
 #[tauri::command]
-pub async fn set_tray_menu(app: AppHandle, language: String) -> AppResult<()> {
-    tauri::async_runtime::spawn_blocking(move || crate::tray::refresh(&app, Some(language)))
-        .await
-        .map_err(|error| app_err!("更新托盘菜单任务失败: {error}"))?
+pub async fn set_tray_menu(
+    app: AppHandle,
+    language: String,
+    active: [Option<String>; 3],
+) -> AppResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::tray::refresh(&app, Some(language), Some(active))
+    })
+    .await
+    .map_err(|error| app_err!("更新托盘菜单任务失败: {error}"))?
 }
 
 #[tauri::command]

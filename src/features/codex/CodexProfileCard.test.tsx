@@ -62,3 +62,21 @@ it("官方卡片打开和恢复默认都使用自定义目录，无需访问远�
     expect(persist).not.toHaveBeenCalled();
   } finally { await webInvoke("codex_delete_profile", { id: profile.id }); }
 });
+
+it("外部切换后快捷菜单使用 Live 的模型、等级和快速模式，编辑详情仍保留原值", async () => {
+  setupI18n("zh-CN");
+  const profile = await webInvoke<CodexProfileSummary>("codex_add_builtin_profile", { kind: "chatgpt" });
+  try {
+    const detail = await webInvoke<CodexProfileDetail>("codex_get_profile", { id: profile.id });
+    detail.model_values = { model: '"saved"', model_reasoning_effort: '"low"' };
+    vi.spyOn(api, "codexGetProfile").mockResolvedValue(detail);
+    vi.spyOn(api, "codexFetchChatgptModels").mockResolvedValue([]);
+    renderToStaticMarkup(createElement(CodexProfileCard, {
+      profile: { ...profile, model: "live", reasoning_effort: "high", fast_mode: true },
+      active: true, busy: false, activationEpoch: 1, coldStart: false, onApply: () => {}, onEdit: () => {},
+      onRemove: () => {}, onDuplicate: () => {}, onChanged: async () => {},
+    }));
+    expect(await loader.current!()).toMatchObject({ model: "live", effort: "high", fast: true });
+    expect(detail.model_values).toEqual({ model: '"saved"', model_reasoning_effort: '"low"' });
+  } finally { await webInvoke("codex_delete_profile", { id: profile.id }); }
+});

@@ -89,6 +89,24 @@ pub struct AppContext {
     pub(super) desktop_gateway: Arc<Mutex<Option<claude_desktop_gateway::GatewayHandle>>>,
 }
 
+// 只用于展示。回写仍要求端点原值一致。
+fn same_endpoint(a: Option<&str>, b: Option<&str>) -> bool {
+    if a == b {
+        return true;
+    }
+    let parse = |value: Option<&str>| {
+        let mut url = url::Url::parse(value?).ok()?;
+        if !matches!(url.scheme(), "http" | "https") {
+            return None;
+        }
+        if url.path().ends_with('/') && url.path() != "/" {
+            url.path_segments_mut().ok()?.pop_if_empty();
+        }
+        Some(url)
+    };
+    parse(a).zip(parse(b)).is_some_and(|(a, b)| a == b)
+}
+
 impl AppContext {
     pub fn new(paths: AppPaths) -> AppResult<Self> {
         let database = Arc::new(Database::open(&paths)?);
@@ -108,67 +126,31 @@ impl AppContext {
         }
     }
 
-    fn active_codex_profile(
-        &self,
-        profiles: &[crate::database::StoredCodexProfile],
-    ) -> AppResult<Option<String>> {
-        let contains = |id: &String| profiles.iter().any(|profile| &profile.id == id);
-        match self.active_profile_state()?.filter(contains) {
-            Some(id) => Ok(Some(id)),
-            None => Ok(self
-                .database
-                .codex_latest_applied_profile()?
-                .filter(contains)),
-        }
+    pub(crate) fn tray_profiles(&self) -> AppResult<[(sync::ClientId, TrayProfiles); 3]> {
+        self.tray_profiles_with_active([
+            self.current_codex_id(self.live_document().as_ref())?,
+            self.live_claude_id()?,
+            self.live_desktop_id()?,
+        ])
     }
 
-    pub(crate) fn tray_profiles(&self) -> AppResult<[(sync::ClientId, TrayProfiles); 3]> {
-        let codex = self.database.codex_profiles()?;
-        let active_codex = self.active_codex_profile(&codex)?;
+    pub(crate) fn tray_profiles_with_active(
+        &self,
+        [codex, claude, desktop]: [Option<String>; 3],
+    ) -> AppResult<[(sync::ClientId, TrayProfiles); 3]> {
+        let menu = |client, active| -> AppResult<_> {
+            Ok((
+                client,
+                TrayProfiles {
+                    items: self.database.tray_items(client)?,
+                    active,
+                },
+            ))
+        };
         Ok([
-            (
-                sync::ClientId::Codex,
-                TrayProfiles {
-                    items: codex
-                        .into_iter()
-                        .map(|profile| TrayProfile {
-                            id: profile.id,
-                            name: profile.name,
-                        })
-                        .collect(),
-                    active: active_codex,
-                },
-            ),
-            (
-                sync::ClientId::Claude,
-                TrayProfiles {
-                    items: self
-                        .database
-                        .claude_profiles()?
-                        .into_iter()
-                        .map(|profile| TrayProfile {
-                            id: profile.id,
-                            name: profile.name,
-                        })
-                        .collect(),
-                    active: self.database.active_claude_profile()?,
-                },
-            ),
-            (
-                sync::ClientId::ClaudeDesktop,
-                TrayProfiles {
-                    items: self
-                        .database
-                        .claude_desktop_profiles()?
-                        .into_iter()
-                        .map(|profile| TrayProfile {
-                            id: profile.id,
-                            name: profile.name,
-                        })
-                        .collect(),
-                    active: self.database.active_claude_desktop_profile()?,
-                },
-            ),
+            menu(sync::ClientId::Codex, codex)?,
+            menu(sync::ClientId::Claude, claude)?,
+            menu(sync::ClientId::ClaudeDesktop, desktop)?,
         ])
     }
 
@@ -191,7 +173,7 @@ impl AppContext {
     }
 
     /// 发起一次同步回写；默认不带已解析的 live 文档，需要携带文档的调用点自行组 material。
-    fn harvest(&self, trigger: &sync::SyncTrigger) -> AppResult<()> {
+    fn harvest(&self, trigger: &sync::SyncTrigger) -> AppResult<Option<sync::SyncKind>> {
         sync::registry().harvest(self, trigger, sync::SyncMaterial::default())
     }
 
@@ -276,25 +258,17 @@ impl AppContext {
         // 首屏不等待操作锁，后续刷新由后台线程等待，聚焦时不会漏掉回写。
         let live = sync::registry().harvest_passive(self, cold_start);
         let settings = self.settings()?;
-        let profiles = self.database.codex_profiles()?;
-        // 激活状态只来自手动应用（显式状态或应用事件），不做 live 配置推断，
-        // 避免“添加供应商”被误判成“正在使用”。
-        let active_codex_profile_id = self.active_codex_profile(&profiles)?;
-        let live_payload = live
-            .as_ref()
-            .and_then(|document| codex_config::capture_from_document(document).ok());
-        // 配置卡片套餐标识：OAuth 绑定账号取库内套餐，Desktop 取自身数据库认证快照的
-        // 套餐（不读 live auth.json：切换后该文件是别账号的认证，会把徽标带错）；
-        // 账号列表一次查齐避免逐卡片查询
-        let account_plans: std::collections::HashMap<String, String> = self
-            .database
-            .accounts()?
-            .into_iter()
-            .filter_map(|account| {
-                let id = account.id;
-                account.plan_type.map(|plan| (id, plan))
-            })
-            .collect();
+        let mut profiles = self.database.codex_profiles()?;
+        let accounts = self.codex_accounts_by_id()?;
+        let active_codex_profile_id =
+            self.live_codex_id(&profiles, live.as_ref(), cold_start, Some(&accounts))?;
+        // 只覆盖本次返回的运行参数，数据库及编辑器保留各自快照。
+        if let (Some(id), Some(document)) = (&active_codex_profile_id, &live) {
+            if let Some(profile) = profiles.iter_mut().find(|p| &p.id == id) {
+                profile.payload.model_values =
+                    codex_config::capture_from_document(document)?.model_values;
+            }
+        }
         // 应用安装路径固定 + 自动识别，不支持手动覆盖
         let process_ids = codex_process::find_process_ids(None);
         let (display_path, source) = codex_process::codex_display_path(None);
@@ -312,25 +286,7 @@ impl AppContext {
             codex_profiles: profiles
                 .iter()
                 .map(|profile| {
-                    let mut stored = profile.clone();
-                    // 激活中的供应商：标签读取当前配置文件状态；其余供应商读取数据库最新字段
-                    if Some(&stored.id) == active_codex_profile_id.as_ref() {
-                        if let Some(live) = &live_payload {
-                            let mut live = live.clone();
-                            // 供应商元数据不在 live 配置里，覆盖时保留。
-                            live.description = stored.payload.description.clone();
-                            live.admin_url = stored.payload.admin_url.clone();
-                            live.show_balance = stored.payload.show_balance;
-                            live.raw_catalog = stored.payload.raw_catalog.clone();
-                            live.fetched_models = stored.payload.fetched_models.clone();
-                            live.fetched_model_efforts =
-                                stored.payload.fetched_model_efforts.clone();
-                            live.fetched_model_defaults =
-                                stored.payload.fetched_model_defaults.clone();
-                            stored.payload = live;
-                        }
-                    }
-                    let mut summary = codex_profile_summary(&stored);
+                    let mut summary = codex_profile_summary(profile);
                     if summary.auth_source == Some(AuthSource::Desktop) {
                         summary.auth_account_id = profile
                             .payload
@@ -340,7 +296,7 @@ impl AppContext {
                             .map(|auth| auth.account_id);
                     }
                     // 默认模型与编辑页共用账号缓存；显式配置和本地目录仍优先。
-                    let values = &stored.payload.model_values;
+                    let values = &profile.payload.model_values;
                     let missing_model = !values.contains_key("model");
                     let missing_effort = !values.contains_key("model_reasoning_effort");
                     if summary.kind == CodexProfileKind::Official
@@ -382,8 +338,7 @@ impl AppContext {
                         Some(AuthSource::Oauth) => summary
                             .account_id
                             .as_deref()
-                            .and_then(|id| account_plans.get(id).cloned()),
-                        // 取覆盖前 DB 行的快照：active 卡的 payload 已被 live 覆盖，raw_auth 为空
+                            .and_then(|id| accounts.get(id)?.plan_type.clone()),
                         Some(AuthSource::Desktop) => profile
                             .payload
                             .raw_auth
@@ -396,8 +351,16 @@ impl AppContext {
                 })
                 .collect::<Vec<CodexProfileSummary>>(),
             active_codex_profile_id,
-            active_claude_profile_id: self.database.active_claude_profile()?,
-            active_claude_desktop_profile_id: self.database.active_claude_desktop_profile()?,
+            active_claude_profile_id: if cold_start {
+                None
+            } else {
+                self.live_claude_id()?
+            },
+            active_claude_desktop_profile_id: if cold_start {
+                None
+            } else {
+                self.live_desktop_id()?
+            },
             codex: CodexAppStatus {
                 running: !process_ids.is_empty(),
                 display_path,

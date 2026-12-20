@@ -465,7 +465,11 @@ experimental_bearer_token = "secret"
 
     let context = AppContext::new(paths).unwrap();
     let profile = context.codex_capture_profile("GLM High").unwrap();
-    assert_eq!(context.tray_profiles().unwrap()[0].1.active, None);
+    assert_eq!(
+        context.tray_profiles().unwrap()[0].1.active,
+        Some(profile.id.clone())
+    );
+    assert_eq!(context.active_profile_state().unwrap(), None);
     std::fs::write(
         context.paths.codex_config(),
         r#"
@@ -607,7 +611,11 @@ fn failed_codex_apply_restores_files_and_keeps_active_snapshot() {
             assert_eq!(std::fs::read_to_string(&auth_path).unwrap(), original_auth);
             assert_eq!(std::fs::read(&catalog).ok(), original_catalog);
             let state = context.get_state().unwrap();
-            assert_eq!(state.active_codex_profile_id.as_ref(), Some(&active.id));
+            assert_eq!(state.active_codex_profile_id, None);
+            assert_eq!(
+                context.active_profile_state().unwrap().as_ref(),
+                Some(&active.id)
+            );
             assert_eq!(
                 database.codex_profile(&active.id).unwrap().payload,
                 original_payload
@@ -779,13 +787,10 @@ new_field = "accumulated"
         .as_deref()
         .unwrap()
         .contains("new_field = \"accumulated\""));
+    assert_eq!(context.get_state().unwrap().active_codex_profile_id, None);
     assert_eq!(
-        context
-            .get_state()
-            .unwrap()
-            .active_codex_profile_id
-            .as_deref(),
-        Some(profile_b.id.as_str())
+        context.active_profile_state().unwrap(),
+        Some(profile_b.id.clone())
     );
 }
 
@@ -1040,6 +1045,22 @@ fn desktop_profile_syncs_and_restores_auth_snapshot() {
         Some("desktop-account")
     );
 
+    // 同工作区的另一个用户修改了模型，不能只挡凭证却接纳其配置。
+    let saved = context.database.codex_profile(&profile.id).unwrap().payload;
+    let foreign = issued_chatgpt_auth("desktop-account", "another-user", 300);
+    std::fs::write(context.paths.codex_home.join("auth.json"), &foreign).unwrap();
+    std::fs::write(context.paths.codex_config(), "model = 'foreign'\n").unwrap();
+    context.get_state().unwrap();
+    assert_eq!(
+        context.database.codex_profile(&profile.id).unwrap().payload,
+        saved
+    );
+    assert!(!context
+        .codex_get_profile(&profile.id)
+        .unwrap()
+        .config_fragment
+        .contains("foreign"));
+    context.codex_apply_profile(&profile.id).unwrap();
     // 临时缺失的 live 凭证不能让聚焦回写丢掉最后有效快照，再次激活可恢复它。
     std::fs::remove_file(context.paths.codex_home.join("auth.json")).unwrap();
     context.get_state().unwrap();
@@ -1387,10 +1408,20 @@ fn focus_refresh_keeps_last_desktop_snapshot_when_live_auth_is_invalid() {
 
     let valid_auth = chatgpt_auth("desktop-account", "valid-access");
     std::fs::write(context.paths.codex_home.join("auth.json"), &valid_auth).unwrap();
-    context.get_state().unwrap();
-
-    std::fs::write(context.paths.codex_home.join("auth.json"), "{invalid-json").unwrap();
-    context.get_state().unwrap();
+    assert_eq!(
+        context
+            .get_state()
+            .unwrap()
+            .active_codex_profile_id
+            .as_ref(),
+        Some(&profile.id)
+    );
+    let path = context.paths.codex_home.join("auth.json");
+    std::fs::write(&path, chatgpt_auth("other-account", "other-access")).unwrap();
+    assert_eq!(context.get_state().unwrap().active_codex_profile_id, None);
+    assert_eq!(context.tray_profiles().unwrap()[0].1.active, None);
+    std::fs::write(&path, "{invalid-json").unwrap();
+    assert_eq!(context.get_state().unwrap().active_codex_profile_id, None);
 
     assert_eq!(
         context
@@ -1529,13 +1560,23 @@ async fn oauth_activation_and_account_switch_write_only_the_bound_account_snapsh
         .await;
 
     context
-        .codex_set_profile_account_and_apply_active(&profile.id, Some("oauth-second"), &oauth)
+        .save_codex_account_binding(&profile.id, Some("oauth-second"))
         .await
         .unwrap();
     assert_eq!(
         context.bound_account_id(&profile.id).unwrap().as_deref(),
         Some("oauth-second")
     );
+    assert_eq!(
+        std::fs::read_to_string(context.paths.codex_home.join("auth.json")).unwrap(),
+        externally_refreshed
+    );
+    assert!(context.database.codex_pending(&profile.id).unwrap());
+    context
+        .codex_apply_profile_with_auth(&profile.id, &oauth, false)
+        .await
+        .unwrap();
+    assert!(!context.database.codex_pending(&profile.id).unwrap());
     let live: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(context.paths.codex_home.join("auth.json")).unwrap(),
     )
@@ -1609,6 +1650,177 @@ fn focus_refresh_keeps_oauth_auth_out_of_profile_snapshot() {
 }
 
 #[test]
+fn pending_auth_clear_survives_switch_and_is_consumed_only_on_apply() {
+    let (_home, ctx) = chatgpt_test_context();
+    let auth = ctx.paths.codex_home.join("auth.json");
+    std::fs::write(&auth, chatgpt_auth("first", "first-token")).unwrap();
+    let a = ctx
+        .codex_add_builtin_profile("chatgpt", None, None, None, None, None)
+        .unwrap();
+    ctx.codex_apply_profile(&a.id).unwrap();
+    let config = ctx.read_live_config().unwrap();
+    ctx.codex_update_profile_config(&a.id, &config, None, Some(""))
+        .unwrap();
+    let b = ctx
+        .codex_add_custom_profile(
+            "B",
+            None,
+            "model_provider = 'b'\n[model_providers.b]\nbase_url = 'https://b.example'\n",
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+    ctx.codex_apply_profile(&b.id).unwrap();
+    assert!(!ctx.database.codex_pending(&a.id).unwrap());
+    assert!(auth.exists());
+    std::fs::write(ctx.paths.codex_config(), "broken = [").unwrap();
+    assert!(ctx.codex_apply_profile(&a.id).is_err());
+    assert!(auth.exists());
+    assert_eq!(
+        ctx.database
+            .codex_profile(&a.id)
+            .unwrap()
+            .payload
+            .raw_auth
+            .as_deref(),
+        Some("")
+    );
+    std::fs::write(ctx.paths.codex_config(), config).unwrap();
+    ctx.codex_apply_profile(&a.id).unwrap();
+    assert!(!auth.exists());
+    assert_eq!(
+        ctx.database.codex_profile(&a.id).unwrap().payload.raw_auth,
+        None
+    );
+}
+
+#[test]
+fn restore_keeps_pending_drafts_out_of_live() {
+    let (_home, ctx) = chatgpt_test_context();
+    let config = ctx.paths.codex_config();
+    let auth = ctx.paths.codex_home.join("auth.json");
+    let settings = ctx.paths.claude_home.join("settings.json");
+    std::fs::create_dir_all(&ctx.paths.claude_home).unwrap();
+    std::fs::write(&auth, chatgpt_auth("saved", "token")).unwrap();
+    let codex = ctx
+        .codex_add_builtin_profile("chatgpt", None, None, None, None, None)
+        .unwrap();
+    ctx.codex_apply_profile(&codex.id).unwrap();
+    ctx.codex_update_profile_config(&codex.id, "model = 'draft'\n", None, Some(""))
+        .unwrap();
+    let input = |key: &str| ClaudeProfileInput {
+        name: "Claude".into(),
+        auth_token: Some(key.into()),
+        ..Default::default()
+    };
+    let claude = ctx.claude_save(None, input("old")).unwrap();
+    ctx.claude_apply(&claude.id).unwrap();
+    ctx.claude_save(Some(&claude.id), input("draft")).unwrap();
+    let backup = ctx.export_database().unwrap();
+    ctx.codex_apply_profile(&codex.id).unwrap();
+    ctx.claude_apply(&claude.id).unwrap();
+    let current = chatgpt_auth("current", "current-token");
+    let other = r#"{"env":{"ANTHROPIC_AUTH_TOKEN":"current"}}"#;
+    std::fs::write(&config, "model = 'current'\n").unwrap();
+    std::fs::write(&auth, &current).unwrap();
+    std::fs::write(&settings, other).unwrap();
+    ctx.restore_database(backup.file_name().unwrap().to_str().unwrap())
+        .unwrap();
+    ctx.get_state().unwrap();
+    assert_eq!(
+        ctx.live_document().unwrap()["model"].as_str(),
+        Some("current")
+    );
+    assert_eq!(std::fs::read_to_string(&auth).unwrap(), current);
+    assert_eq!(std::fs::read_to_string(&settings).unwrap(), other);
+    assert!(ctx.database.codex_pending(&codex.id).unwrap());
+    assert!(ctx.database.claude_pending(&claude.id).unwrap());
+    assert_eq!(
+        ctx.claude_get(&claude.id).unwrap().auth_token.as_deref(),
+        Some("draft")
+    );
+    ctx.codex_apply_profile(&codex.id).unwrap();
+    assert_eq!(
+        ctx.live_document().unwrap()["model"].as_str(),
+        Some("draft")
+    );
+    assert!(!auth.exists());
+}
+
+#[test]
+fn official_account_change_blocks_writeback_even_after_return() {
+    let (_home, ctx) = chatgpt_test_context();
+    let auth = ctx.paths.codex_home.join("auth.json");
+    let saved = chatgpt_auth("original", "old");
+    std::fs::write(&auth, &saved).unwrap();
+    let profile = ctx
+        .codex_add_builtin_profile("chatgpt", None, None, None, None, None)
+        .unwrap();
+    ctx.codex_apply_profile(&profile.id).unwrap();
+    let snapshot = ctx.database.codex_profile(&profile.id).unwrap().payload;
+    std::fs::write(&auth, "{").unwrap();
+    ctx.get_state().unwrap();
+    assert!(!ctx.database.codex_pending(&profile.id).unwrap());
+    std::fs::write(&auth, chatgpt_auth("other", "other")).unwrap();
+    ctx.get_state().unwrap();
+    assert!(ctx.database.codex_pending(&profile.id).unwrap());
+    std::fs::write(&auth, saved).unwrap();
+    std::fs::write(ctx.paths.codex_config(), "model = 'external'\n").unwrap();
+    assert_eq!(
+        ctx.get_state().unwrap().active_codex_profile_id.as_ref(),
+        Some(&profile.id)
+    );
+    assert_eq!(
+        ctx.database.codex_profile(&profile.id).unwrap().payload,
+        snapshot
+    );
+    ctx.codex_apply_profile(&profile.id).unwrap();
+    assert!(!ctx.database.codex_pending(&profile.id).unwrap());
+}
+
+#[test]
+fn external_codex_card_patches_only_selected_fields_and_allows_deleting_previous() {
+    let (_home, ctx) = chatgpt_test_context();
+    let config = ctx.paths.codex_config();
+    let text = |key: &str| {
+        format!("model = 'saved'\nmodel_provider = 'custom'\n[model_providers.custom]\nbase_url = 'https://example.test'\nexperimental_bearer_token = '{key}'\n")
+    };
+    std::fs::write(&config, text("a")).unwrap();
+    let a = ctx.codex_capture_profile("A").unwrap();
+    std::fs::write(&config, text("b")).unwrap();
+    let b = ctx.codex_capture_profile("B").unwrap();
+    ctx.codex_apply_profile(&a.id).unwrap();
+    let external = format!(
+        "notify = ['foreign']\nmodel_reasoning_effort = 'high'\n{}",
+        text("b").replace("saved", "external")
+    );
+    std::fs::write(&config, &external).unwrap();
+    assert_eq!(
+        ctx.get_state().unwrap().active_codex_profile_id.as_ref(),
+        Some(&b.id)
+    );
+    ctx.codex_set_profile_model(&b.id, Some("saved"), None, None)
+        .unwrap();
+    let live = ctx.live_document().unwrap();
+    assert_eq!(live["model"].as_str(), Some("saved"));
+    assert_eq!(live["model_reasoning_effort"].as_str(), Some("high"));
+    assert_eq!(live["notify"][0].as_str(), Some("foreign"));
+    assert!(!ctx
+        .codex_get_profile(&b.id)
+        .unwrap()
+        .config_fragment
+        .contains("foreign"));
+    assert!(ctx.codex_delete_profile(&b.id).is_err());
+    ctx.codex_delete_profile(&a.id).unwrap();
+    assert_eq!(ctx.active_profile_state().unwrap(), None);
+    assert!(!ctx.database.codex_pending(&a.id).unwrap());
+    assert_eq!(ctx.live_document().unwrap().to_string(), live.to_string());
+}
+
+#[test]
 fn desktop_auth_clear_repopulates_after_focus_refresh() {
     let (_home, context) = chatgpt_test_context();
     let profile = context
@@ -1626,6 +1838,13 @@ fn desktop_auth_clear_repopulates_after_focus_refresh() {
     context
         .codex_update_profile_config(&profile.id, &config, None, Some(""))
         .unwrap();
+    context.get_state().unwrap();
+    assert_eq!(
+        context.codex_get_profile(&profile.id).unwrap().raw_auth,
+        None
+    );
+    assert!(context.database.codex_pending(&profile.id).unwrap());
+    context.codex_apply_profile(&profile.id).unwrap();
     std::fs::write(
         context.paths.codex_home.join("auth.json"),
         r#"{"auth_mode":"chatgpt","tokens":{"access_token":"should-repopulate"}}"#,
@@ -1694,13 +1913,10 @@ experimental_bearer_token = "secret"
     );
     let profile_a = context.codex_capture_profile("A").unwrap();
     assert_eq!(
-        context
-            .get_state()
-            .unwrap()
-            .active_codex_profile_id
-            .as_deref(),
-        None
+        context.get_state().unwrap().active_codex_profile_id,
+        Some(profile_a.id.clone())
     );
+    assert_eq!(context.active_profile_state().unwrap(), None);
     context.codex_apply_profile(&profile_a.id).unwrap();
 
     // A 使用期间 live 累计了新键，再次捕获 B：A 快照被同步，激活仍保持在 A
@@ -1721,14 +1937,13 @@ new_field = "accumulated"
     let profile_b = context.codex_capture_profile("B").unwrap();
 
     let state = context.get_state().unwrap();
+    // 同一身份对应两条记录，保留回写归属，但不猜测当前卡片。
+    assert_eq!(state.active_codex_profile_id, None);
     assert_eq!(
-        state.active_codex_profile_id.as_deref(),
-        Some(profile_a.id.as_str())
+        context.active_profile_state().unwrap(),
+        Some(profile_a.id.clone())
     );
-    assert_ne!(
-        state.active_codex_profile_id.as_deref(),
-        Some(profile_b.id.as_str())
-    );
+    assert_ne!(profile_a.id, profile_b.id);
     let stored_a = context.database.codex_profile(&profile_a.id).unwrap();
     assert!(stored_a
         .payload
@@ -1815,12 +2030,14 @@ fn update_profile_config_clears_active_live_auth_when_editor_is_empty() {
         .unwrap();
 
     assert_eq!(updated.raw_auth, None);
+    assert!(context.paths.codex_home.join("auth.json").exists());
+    context.codex_apply_profile(&profile.id).unwrap();
     assert!(!context.paths.codex_home.join("auth.json").exists());
 }
 
-/// live 配置损坏时改端点：必须失败，且库里的端点保持原值（先写 live 后提交库）
+/// 损坏文件不影响保存草稿，应用仍需要显式确认。
 #[test]
-fn update_profile_keeps_database_when_active_live_config_is_corrupt() {
+fn draft_preserves_corrupt_live_until_confirmed() {
     let home = tempfile::tempdir().unwrap();
     let paths = crate::paths::from_home(home.path()).unwrap();
     paths.ensure().unwrap();
@@ -1845,7 +2062,7 @@ experimental_bearer_token = "old-key"
     // 运行中的 Codex 或用户把 live 配置改坏
     std::fs::write(context.paths.codex_config(), "broken = [toml").unwrap();
 
-    assert!(context
+    context
         .codex_update_profile(
             &profile.id,
             "ZAI",
@@ -1854,15 +2071,14 @@ experimental_bearer_token = "old-key"
             None,
             None,
         )
-        .is_err());
+        .unwrap();
 
     let stored = context.database.codex_profile(&profile.id).unwrap();
     let body = stored.payload.provider_body.unwrap();
-    assert!(body.contains("https://old.example"));
-    assert!(
-        !body.contains("https://new.example"),
-        "live 写入失败后库里已经是新端点"
-    );
+    assert!(body.contains("https://new.example"));
+    assert!(context.codex_apply_profile(&profile.id).is_err());
+    assert!(context.database.codex_pending(&profile.id).unwrap());
+    assert_eq!(read_config_text(&context), "broken = [toml");
 }
 
 #[test]
@@ -1908,7 +2124,7 @@ fn update_profile_rolls_back_live_and_success_event_on_database_failure() {
 }
 
 #[test]
-fn update_profile_writes_back_to_active_live_config() {
+fn draft_survives_restart_until_explicit_apply() {
     let home = tempfile::tempdir().unwrap();
     let paths = crate::paths::from_home(home.path()).unwrap();
     paths.ensure().unwrap();
@@ -1941,6 +2157,21 @@ experimental_bearer_token = "old-key"
         )
         .unwrap();
 
+    assert!(read_config_text(&context).contains("old-key"));
+    assert!(context.database.codex_pending(&profile.id).unwrap());
+    drop(context);
+    let context = AppContext::new(crate::paths::from_home(home.path()).unwrap()).unwrap();
+    context.read_state(true).unwrap();
+    assert_eq!(
+        context
+            .codex_get_profile(&profile.id)
+            .unwrap()
+            .api_key
+            .as_deref(),
+        Some("new-key")
+    );
+    context.codex_apply_profile(&profile.id).unwrap();
+    assert!(!context.database.codex_pending(&profile.id).unwrap());
     let text = std::fs::read_to_string(context.paths.codex_config()).unwrap();
     assert!(text.contains(r#"base_url = "https://new.example""#));
     assert!(text.contains(r#"experimental_bearer_token = "new-key""#));
@@ -1973,7 +2204,9 @@ fn sync_active_profile_from_live_persists_external_mcp_changes() {
     .unwrap();
 
     if let Some(document) = context.live_document() {
-        context.sync_active_profile_document(&document).unwrap();
+        context
+            .sync_active_profile_document(&document, false)
+            .unwrap();
     }
     let stored = context.database.codex_profile(&profile.id).unwrap();
     assert!(stored
@@ -1998,7 +2231,9 @@ fn corrupted_live_config_reports_parse_error_and_keeps_last_valid_snapshot() {
     // 正常外部漂移：应当收敛
     std::fs::write(context.paths.codex_config(), "model = \"gpt-5.7\"\n").unwrap();
     let document = context.live_document().unwrap();
-    let outcome = context.sync_active_profile_document(&document).unwrap();
+    let outcome = context
+        .sync_active_profile_document(&document, false)
+        .unwrap();
     assert_eq!(outcome.kind, crate::services::sync::SyncKind::Wrote);
     // 结局必须带出配置名，否则日志里只剩"没回写"，看不出是谁
     assert_eq!(outcome.profile.as_deref(), Some("A"));
@@ -2185,6 +2420,12 @@ fn add_builtin_profile_creates_snapshot_without_activating() {
     assert_eq!(state.active_codex_profile_id, None);
     assert_eq!(state.codex_profiles.len(), 1);
 
+    context.codex_apply_profile(&profile.id).unwrap();
+    assert!(read_config_text(&context).contains("https://custom.example"));
+    context
+        .codex_set_profile_model(&profile.id, Some("new-model"), None, None)
+        .unwrap();
+    assert!(read_config_text(&context).contains("new-model"));
     // 同名模板允许重复添加，名字相同，靠 ID 区分
     let duplicate = context
         .codex_add_builtin_profile("deepseek", None, None, Some("sk-test"), None, None)
@@ -2599,7 +2840,7 @@ experimental_bearer_token = "secret"
     let profile = context.codex_capture_profile("ZAI").unwrap();
     context.codex_apply_profile(&profile.id).unwrap();
 
-    // 外部把 live 换成另一套配置
+    // 同一身份下修改模型和目录
     write(
         r#"
 model = "glm-5.3-pro"
@@ -2609,7 +2850,7 @@ model_catalog_json = "zai.json"
 
 [model_providers.ZAI]
 name = "ZAI"
-base_url = "https://new.example"
+base_url = "https://api.example"
 experimental_bearer_token = "secret"
 "#,
     );
@@ -2648,7 +2889,7 @@ model_reasoning_effort = "low"
 
 [model_providers.ZAI]
 name = "ZAI"
-base_url = "https://new.example"
+base_url = "https://api.example"
 experimental_bearer_token = "secret"
 "#,
     );
@@ -2741,6 +2982,8 @@ async fn restore_snapshot_codex_after_oauth_switch() -> Result<(), Box<dyn std::
         Some("[]"),
         None,
     )?;
+    // 此用例验证已应用配置的恢复；未应用草稿另测。
+    ctx.codex_apply_profile(&desktop.id)?;
     let backup = ctx.export_database()?;
 
     let manager = crate::auth::codex_oauth::CodexOAuthManager::new(ctx.database.clone());
@@ -4739,7 +4982,8 @@ fn update_builtin_profile_writes_key_back_when_active() {
         )
         .unwrap();
 
-    // 使用中改密钥：只就地更新供应商段落，模板其余内容保持不变
+    assert!(read_config_text(&context).contains("sk-old"));
+    context.codex_apply_profile(&profile.id).unwrap();
     let config = String::from_utf8(std::fs::read(context.paths.codex_config()).unwrap()).unwrap();
     assert!(config.contains("model = \"chosen-model\""));
     assert!(config.contains("experimental_bearer_token = \"sk-real\""));
@@ -4849,6 +5093,8 @@ experimental_bearer_token = "sk-in-editor"
     context
         .codex_update_profile_config(&profile.id, edited, None, None)
         .unwrap();
+    assert!(!read_config_text(&context).contains("sk-in-editor"));
+    context.codex_apply_profile(&profile.id).unwrap();
     let live = std::fs::read_to_string(context.paths.codex_config()).unwrap();
     assert!(live.contains("sk-in-editor"));
     assert!(!live.contains("<YOUR_API_KEY>"));
@@ -5080,8 +5326,10 @@ fn clearing_catalog_text_untracks_custom_catalog_and_restores_builtin_models_jso
         .codex_update_profile_config(&profile.id, &config_text, Some(""), None)
         .unwrap();
 
-    // live 文件立即回写内置资产而不是留着用户改过的内容；激活档 codex_get_profile 再把
-    // live 回写进快照，所以编辑器看到的是内置目录原文
+    assert!(detail.raw_catalog.is_none());
+    assert_eq!(std::fs::read(&catalog_path).unwrap(), br#"{"models": []}"#);
+    context.codex_apply_profile(&profile.id).unwrap();
+    let detail = context.codex_get_profile(&profile.id).unwrap();
     let live = std::fs::read_to_string(&catalog_path).unwrap();
     assert_eq!(live.as_bytes(), crate::codex_builtin::DEEPSEEK_MODELS);
     assert_eq!(
