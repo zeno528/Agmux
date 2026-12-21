@@ -13,6 +13,30 @@ use crate::database::{StoredAccount, StoredCodexProfile};
 use crate::error::ProfileApplyError;
 use std::collections::HashMap;
 
+/// 自定义模板可能保留文档示例路径。应用时才替换，已入库的快照也能直接切换。
+fn resolve_catalog_placeholder(payload: &mut CodexProfilePayload) -> AppResult<()> {
+    const KEY: &str = "model_catalog_json";
+    const EXAMPLE: &str = "/absolute/path/to/.codex/models.json";
+    let Some(raw) = &mut payload.raw_config else {
+        return Ok(());
+    };
+    if payload.builtin.is_some() || payload.raw_catalog.is_none() || !raw.contains(EXAMPLE) {
+        return Ok(());
+    }
+    let mut document = codex_config::parse_document(raw)?;
+    let Some(old) = document.get(KEY).and_then(toml_edit::Item::as_value) else {
+        return Ok(());
+    };
+    if old.as_str() == Some(EXAMPLE) {
+        let mut value = toml_edit::Value::from("~/.codex/models.json");
+        payload.model_values.insert(KEY.into(), value.to_string());
+        *value.decor_mut() = old.decor().clone();
+        document[KEY] = toml_edit::Item::Value(value);
+        *raw = document.to_string();
+    }
+    Ok(())
+}
+
 impl AppContext {
     pub fn codex_apply_profile(&self, id: &str) -> AppResult<()> {
         let _guard = self.operation_guard()?;
@@ -86,6 +110,7 @@ impl AppContext {
         let profile = self.database.codex_profile(id)?;
         let profile_kind = profile.kind;
         let mut payload = profile.payload;
+        resolve_catalog_placeholder(&mut payload)?;
         if damaged {
             if let Some(raw) = &payload.raw_config {
                 document = codex_config::parse_document(raw)

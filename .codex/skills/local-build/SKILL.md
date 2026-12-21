@@ -19,7 +19,7 @@ Windows 打包前读取本 Skill 的 [Windows 构建与验收](references/window
 
 ## macOS
 
-默认 `./work/dev-env/run.sh tauri build` 构建当前架构的 .app 与 DMG。只要 DMG 时追加 `--bundles dmg`，仅需应用时追加 `--bundles app`。核对本次输出的 `bundle/macos/Agmux.app` 或 `bundle/dmg/*.dmg`，检查架构和 Info.plist 版本。安装另按 `local-upgrade` 处理。
+默认 `./work/dev-env/run.sh tauri build` 构建当前架构的 .app 与 DMG。只要 DMG 时追加 `--bundles dmg`，仅需应用时追加 `--bundles app`。本机没有 updater 签名私钥（`TAURI_SIGNING_PRIVATE_KEY` 只在 CI 里），而配置里 `createUpdaterArtifacts` 开着：不带覆盖参数时，命令会在 .app、DMG 和 updater 用的 `.app.tar.gz` 都生成之后因签名失败以退出码 1 结束。需要干净退出就追加 `--config '{"bundle":{"createUpdaterArtifacts":false}}'`，可与其他参数并用。核对本次输出的 `bundle/macos/Agmux.app` 或 `bundle/dmg/*.dmg`，检查架构和 Info.plist 版本。安装另按 `local-upgrade` 处理。
 
 ## 验证
 

@@ -226,12 +226,39 @@ enum Phase {
 struct Lifecycle {
     phase: Phase,
     destination: Option<Destination>,
+    frame_request: u32,
+    awaiting_frame: bool,
 }
 
 #[derive(Default)]
 pub struct MainWindow(Mutex<Lifecycle>);
 
 impl Lifecycle {
+    // 首帧与超时只有一个能完成本次预热，上一轮的回调也不能提前显示新窗口。
+    fn next_frame_request(&mut self) -> u32 {
+        self.awaiting_frame = false;
+        self.frame_request = self.frame_request.wrapping_add(1);
+        self.frame_request
+    }
+
+    fn begin_frame(&mut self) -> u32 {
+        let request = self.next_frame_request();
+        self.awaiting_frame = true;
+        request
+    }
+
+    fn awaits_frame(&self, request: u32) -> bool {
+        self.awaiting_frame && request == self.frame_request && self.phase == Phase::Ready
+    }
+
+    fn finish_frame(&mut self, request: u32) -> bool {
+        if !self.awaits_frame(request) {
+            return false;
+        }
+        self.awaiting_frame = false;
+        true
+    }
+
     fn queue(&mut self, destination: Destination) {
         // 连点「打开主界面」不能盖掉等着交付的设置或账号请求。
         if destination != Destination::Main || self.destination.is_none() {
@@ -243,6 +270,7 @@ impl Lifecycle {
         if self.phase != Phase::Destroying {
             return None;
         }
+        self.next_frame_request();
         self.phase = if self.destination.is_some() {
             Phase::Rebuilding
         } else {
@@ -337,11 +365,146 @@ pub fn take_destination(app: &AppHandle) -> Option<Destination> {
         .take_destination()
 }
 
-fn present(app: &AppHandle, destination: Option<Destination>) -> bool {
-    let Some(window) = app.get_webview_window("main") else {
-        return false;
+fn first_frame_script(request: u32) -> String {
+    format!("requestAnimationFrame(()=>requestAnimationFrame(()=>window.__TAURI_INTERNALS__.invoke('main_window_painted',{{request:{request}}})))")
+}
+
+const REVEAL_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(1500);
+
+#[cfg(target_os = "macos")]
+fn set_preparing(window: &WebviewWindow, preparing: bool) {
+    use objc2::{msg_send, runtime::AnyObject};
+    const ANIMATION_NONE: isize = 2;
+    const ANIMATION_DEFAULT: isize = 0;
+    let Ok(ptr) = window.ns_window() else { return };
+    let ns = ptr.cast::<AnyObject>();
+    let sender = std::ptr::null::<AnyObject>();
+    // SAFETY: 主线程操作当前 WebviewWindow 持有的 NSWindow。
+    unsafe {
+        if preparing {
+            // 仅唤醒 WebView，不激活应用或抢占系统菜单栏。
+            let _: () = msg_send![ns, setAnimationBehavior: ANIMATION_NONE];
+            let _: () = msg_send![ns, setAlphaValue: 0.0_f64];
+            let _: () = msg_send![ns, orderFront: sender];
+        } else {
+            let _: () = msg_send![ns, orderOut: sender];
+            let _: () = msg_send![ns, setAlphaValue: 1.0_f64];
+            let _: () = msg_send![ns, setAnimationBehavior: ANIMATION_DEFAULT];
+        }
+    }
+}
+
+#[cfg(windows)]
+fn set_preparing(window: &WebviewWindow, preparing: bool) {
+    use windows::Win32::Foundation::COLORREF;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongW, SetLayeredWindowAttributes, SetWindowLongW, GWL_EXSTYLE, LWA_ALPHA,
+        WS_EX_LAYERED,
     };
-    set_dock_visibility(app, true);
+    let Ok(hwnd) = window.hwnd() else {
+        return;
+    };
+    // SAFETY: hwnd 是本窗口自己的句柄。分层样式只在首次透明显示时追加，此后只调透明度。
+    unsafe {
+        let style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        if style & WS_EX_LAYERED.0 == 0 {
+            SetWindowLongW(hwnd, GWL_EXSTYLE, (style | WS_EX_LAYERED.0) as i32);
+        }
+        if let Err(error) = SetLayeredWindowAttributes(
+            hwnd,
+            COLORREF(0),
+            if preparing { 0 } else { 255 },
+            LWA_ALPHA,
+        ) {
+            log::warn!("设置主窗口透明度失败: {error}");
+        }
+    }
+}
+
+pub fn reveal(app: &AppHandle, request: u32) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    if let Err(error) = app.run_on_main_thread(move || {
+        let main = window.state::<MainWindow>();
+        let reveal = main.0.lock().unwrap().finish_frame(request);
+        if reveal {
+            set_preparing(&window, false);
+            #[cfg(target_os = "macos")]
+            show_and_focus(&window);
+        }
+    }) {
+        log::warn!("显示主窗口失败: {error}");
+    }
+}
+
+fn wait_for_first_frame(window: &WebviewWindow, request: u32) {
+    let app = window.app_handle();
+    if let Err(error) = window.eval(first_frame_script(request)) {
+        log::warn!("等待主窗口首帧失败: {error}");
+        reveal(app, request);
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(REVEAL_TIMEOUT).await;
+        // 正常首帧已完成时，无需再次查找窗口并派发主线程任务。
+        let pending = app
+            .state::<MainWindow>()
+            .0
+            .lock()
+            .unwrap()
+            .awaits_frame(request);
+        if pending {
+            reveal(&app, request);
+        }
+    });
+}
+
+// 窗口已隐藏，先交还焦点，让系统完成菜单栏和关闭动画，再切换激活策略。
+// 若期间已重新打开，旧关闭请求不得把前台应用切回 Accessory。
+pub fn hidden(app: &AppHandle) {
+    let main = app.state::<MainWindow>();
+    let (request, preparing) = {
+        let mut state = main.0.lock().unwrap();
+        let preparing = state.awaiting_frame;
+        (state.next_frame_request(), preparing)
+    };
+    if preparing {
+        if let Some(window) = app.get_webview_window("main") {
+            set_preparing(&window, false);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Err(error) = app.hide() {
+            log::warn!("隐藏应用失败: {error}");
+        }
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            let handle = app.clone();
+            if let Err(error) = app.run_on_main_thread(move || {
+                let main = handle.state::<MainWindow>();
+                let current = main.0.lock().unwrap().frame_request == request;
+                if current
+                    && handle
+                        .get_webview_window("main")
+                        .is_some_and(|window| !window.is_visible().unwrap_or(true))
+                {
+                    set_dock_visibility(&handle, false);
+                }
+            }) {
+                log::warn!("隐藏 Dock 图标失败: {error}");
+            }
+        });
+    }
+    #[cfg(windows)]
+    let _ = request;
+}
+
+fn show_and_focus(window: &WebviewWindow) -> bool {
+    set_dock_visibility(window.app_handle(), true);
     if let Err(error) = window.show() {
         log::warn!("显示主窗口失败: {error}");
         return false;
@@ -349,8 +512,41 @@ fn present(app: &AppHandle, destination: Option<Destination>) -> bool {
     if let Err(error) = window.unminimize().and_then(|()| window.set_focus()) {
         log::warn!("恢复主窗口焦点失败: {error}");
     }
+    true
+}
+
+/// 恢复隐藏窗口前先唤醒 WebView。冷启动与轻量重建已由前端等待首绘。
+fn present(app: &AppHandle, destination: Option<Destination>, await_first_frame: bool) -> bool {
+    let Some(window) = app.get_webview_window("main") else {
+        return false;
+    };
+    let needs_frame = await_first_frame && !window.is_visible().unwrap_or(true);
+    let (preparing, request) = {
+        let main = app.state::<MainWindow>();
+        let mut state = main.0.lock().unwrap();
+        let preparing = state.awaiting_frame;
+        (
+            preparing,
+            (!preparing && needs_frame).then(|| state.begin_frame()),
+        )
+    };
+    if request.is_some() {
+        // 恢复路径由 open 在主线程串行执行。
+        set_preparing(&window, true);
+    }
+    // macOS 透明预热后再正式显示，Windows 需要先 show 才能出帧。
+    let show_now = !preparing && (cfg!(windows) || request.is_none());
+    if show_now && !show_and_focus(&window) {
+        if let Some(request) = request {
+            reveal(app, request);
+        }
+        return false;
+    }
     if let Some(page @ (Destination::Settings | Destination::Accounts)) = destination {
         let _ = window.emit_to("main", "tray-open-page", page);
+    }
+    if let Some(request) = request {
+        wait_for_first_frame(&window, request);
     }
     true
 }
@@ -361,7 +557,7 @@ pub fn ready(app: &AppHandle, show: bool) -> bool {
         return false;
     };
     let destination = destination.or(rebuilding.then_some(Destination::Main));
-    let shown = (show || destination.is_some()) && present(app, destination);
+    let shown = (show || destination.is_some()) && present(app, destination, false);
     if rebuilding {
         crate::tray::set_lightweight_checked(app, false);
         if shown {
@@ -372,20 +568,26 @@ pub fn ready(app: &AppHandle, show: bool) -> bool {
 }
 
 pub fn open(app: &AppHandle, destination: Destination) {
-    let main = app.state::<MainWindow>();
-    let mut state = main.0.lock().unwrap();
-    match state.phase {
-        Phase::Ready => {
-            drop(state);
-            present(app, Some(destination));
+    // 窗口恢复与关闭、首帧回报在主线程串行执行，避免可见性与预热状态交错。
+    let handle = app.clone();
+    if let Err(error) = app.run_on_main_thread(move || {
+        let main = handle.state::<MainWindow>();
+        let mut state = main.0.lock().unwrap();
+        match state.phase {
+            Phase::Ready => {
+                drop(state);
+                present(&handle, Some(destination), true);
+            }
+            Phase::TrayOnly => {
+                state.queue(destination);
+                state.phase = Phase::Rebuilding;
+                drop(state);
+                rebuild(&handle);
+            }
+            Phase::Starting | Phase::Destroying | Phase::Rebuilding => state.queue(destination),
         }
-        Phase::TrayOnly => {
-            state.queue(destination);
-            state.phase = Phase::Rebuilding;
-            drop(state);
-            rebuild(app);
-        }
-        Phase::Starting | Phase::Destroying | Phase::Rebuilding => state.queue(destination),
+    }) {
+        log::warn!("打开主窗口失败: {error}");
     }
 }
 
@@ -452,9 +654,14 @@ fn release(app: &AppHandle) {
             let mut state = main.0.lock().unwrap();
             state.phase = Phase::Ready;
             let destination = state.destination.take();
+            let pending_frame = state.awaiting_frame.then_some(state.frame_request);
             drop(state);
             if let Some(destination) = destination {
                 open(&app, destination);
+            }
+            // 销毁失败时保留本次出窗请求，否则透明预热可能永远无法结束。
+            if let Some(request) = pending_frame {
+                reveal(&app, request);
             }
             crate::tray::show_error(&app, &error.to_string());
         }
@@ -494,6 +701,45 @@ mod tests {
             assert!(!window.focus);
         }
         assert!(!STATE_FLAGS.contains(StateFlags::VISIBLE));
+    }
+
+    #[test]
+    fn only_latest_restore_can_reveal_once() {
+        let mut state = Lifecycle {
+            phase: Phase::Ready,
+            ..Default::default()
+        };
+        let first = state.begin_frame();
+        let second = state.begin_frame();
+        assert!(!state.finish_frame(first));
+        assert!(state.finish_frame(second));
+        assert!(!state.finish_frame(second));
+        let third = state.begin_frame();
+        state.next_frame_request();
+        assert!(!state.finish_frame(third));
+        assert!(!state.finish_frame(state.frame_request));
+        let fourth = state.begin_frame();
+        state.phase = Phase::Destroying;
+        assert!(!state.finish_frame(fourth));
+        // 销毁失败返回 Ready 时仍能完成预热。
+        state.phase = Phase::Ready;
+        assert!(state.finish_frame(fourth));
+        let fifth = state.begin_frame();
+        state.phase = Phase::Destroying;
+        assert_eq!(state.finish_destruction(), Some(Phase::TrayOnly));
+        state.phase = Phase::Ready;
+        assert!(!state.finish_frame(fifth));
+    }
+
+    /// 首帧脚本靠命令回报：漏注册时主窗口要等兜底超时才可见。
+    #[test]
+    fn first_frame_script_reports_through_a_registered_command() {
+        assert!(first_frame_script(42).contains("invoke('main_window_painted',{request:42})"));
+        let handler = include_str!("lib.rs")
+            .split("generate_handler![")
+            .nth(1)
+            .unwrap();
+        assert!(handler.contains("commands::main_window_painted,"));
     }
 
     #[test]
@@ -571,6 +817,7 @@ mod tests {
         let mut lifecycle = Lifecycle {
             phase: Phase::Rebuilding,
             destination: Some(Destination::Settings),
+            ..Default::default()
         };
 
         assert_eq!(lifecycle.take_destination(), Some(Destination::Settings));
@@ -597,7 +844,11 @@ mod tests {
                 Some(Destination::Settings),
                 Some(Destination::Accounts),
             ] {
-                let new = || Lifecycle { phase, destination };
+                let new = || Lifecycle {
+                    phase,
+                    destination,
+                    ..Default::default()
+                };
                 let window = MainWindow(Mutex::new(new()));
                 assert_eq!(
                     window.keep_alive(),

@@ -247,6 +247,7 @@ pub fn run() {
             commands::set_tray_menu,
             commands::take_main_window_destination,
             commands::main_window_ready,
+            commands::main_window_painted,
             commands::auth_start_browser_login,
             commands::auth_poll_browser_login,
             commands::auth_cancel_browser_login,
@@ -431,7 +432,7 @@ pub fn run() {
                 if app.state::<AppContext>().settings().is_ok_and(|settings| settings.minimize_to_tray) {
                     api.prevent_close();
                     match window.hide() {
-                        Ok(()) => main_window::set_dock_visibility(app, false),
+                        Ok(()) => main_window::hidden(app),
                         Err(error) => log::warn!("隐藏主窗口失败: {error}"),
                     }
                 } else {

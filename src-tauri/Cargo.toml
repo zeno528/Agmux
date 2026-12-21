@@ -1,6 +1,6 @@
 [package]
 name = "agmux"
-version = "0.41.19"
+version = "0.41.20"
 description = "A lightweight Codex model profile switcher"
 authors = ["zeno528"]
 license = "MIT"

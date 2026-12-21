@@ -1650,6 +1650,56 @@ fn focus_refresh_keeps_oauth_auth_out_of_profile_snapshot() {
 }
 
 #[test]
+fn custom_catalog_placeholder_is_resolved_only_on_successful_apply() {
+    let (_home, ctx) = chatgpt_test_context();
+    let original = ctx.read_live_config().unwrap();
+    let auth = ctx.paths.codex_home.join("auth.json");
+    std::fs::write(&auth, r#"{"OPENAI_API_KEY":"fixture"}"#).unwrap();
+    let config = r#"model_provider = "demo"
+model_catalog_json = "/absolute/path/to/.codex/models.json" # keep
+[model_providers.demo]
+base_url = "https://demo.example"
+"#;
+    let catalog = r#"{"models":[]}"#;
+    let profile = ctx
+        .codex_add_custom_profile("Demo", None, config, None, None, None, Some(catalog), None)
+        .unwrap();
+    let snapshot = || ctx.database.codex_profile(&profile.id).unwrap().payload;
+    let saved = snapshot();
+    assert_eq!(saved.raw_catalog.as_deref(), Some(catalog));
+    assert_eq!(saved.raw_auth, None);
+    assert!(saved
+        .raw_config
+        .as_ref()
+        .unwrap()
+        .contains("/absolute/path/to/"));
+    assert_eq!(ctx.read_live_config().unwrap(), original);
+    let models = ctx.paths.codex_home.join("models.json");
+    assert!(!models.exists());
+
+    std::fs::create_dir(&models).unwrap();
+    assert!(ctx.codex_apply_profile(&profile.id).is_err());
+    assert_eq!(snapshot(), saved);
+    assert_eq!(ctx.read_live_config().unwrap(), original);
+    std::fs::remove_dir(&models).unwrap();
+
+    ctx.codex_apply_profile(&profile.id).unwrap();
+    let applied = snapshot();
+    assert_eq!(
+        applied.model_values["model_catalog_json"],
+        r#""~/.codex/models.json""#
+    );
+    let line = r#"model_catalog_json = "~/.codex/models.json" # keep"#;
+    assert!(applied.raw_config.unwrap().contains(line));
+    assert!(ctx.read_live_config().unwrap().contains(line));
+    assert_eq!(std::fs::read_to_string(models).unwrap(), catalog);
+    assert_eq!(
+        std::fs::read_to_string(auth).unwrap(),
+        r#"{"OPENAI_API_KEY":"fixture"}"#
+    );
+}
+
+#[test]
 fn pending_auth_clear_survives_switch_and_is_consumed_only_on_apply() {
     let (_home, ctx) = chatgpt_test_context();
     let auth = ctx.paths.codex_home.join("auth.json");

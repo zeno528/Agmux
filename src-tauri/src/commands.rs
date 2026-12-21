@@ -1328,6 +1328,11 @@ pub fn main_window_ready(app: AppHandle, show: bool) -> bool {
 }
 
 #[tauri::command]
+pub fn main_window_painted(app: AppHandle, request: u32) {
+    crate::main_window::reveal(&app, request)
+}
+
+#[tauri::command]
 pub fn set_window_theme(dark: bool, app: AppHandle) -> AppResult<()> {
     let Some(window) = app.get_webview_window("main") else {
         return Ok(());
