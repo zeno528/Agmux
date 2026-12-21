@@ -3435,52 +3435,71 @@ fn new_builtin_proxy_matches_preview_and_can_be_disabled() {
 
 #[test]
 fn apply_builtin_profile_writes_exact_config_and_catalog() {
-    let home = tempfile::tempdir().unwrap();
-    let paths = crate::paths::from_home(home.path()).unwrap();
-    paths.ensure().unwrap();
-    std::fs::create_dir_all(&paths.codex_home).unwrap();
-    std::fs::write(
-        paths.codex_config(),
-        "model = \"other\"\n[mcp_servers.keep]\ncommand = \"node\"\n",
-    )
-    .unwrap();
-    let old_models = b"{\"models\":[]}";
-    std::fs::write(paths.codex_home.join("models.json"), old_models).unwrap();
-
-    let context = AppContext::new(paths).unwrap();
-    let profile = context
-        .codex_add_builtin_profile("deepseek", None, None, Some("sk-test"), None, None)
+    for (kind, expected_catalog) in [
+        ("deepseek", crate::codex_builtin::DEEPSEEK_MODELS),
+        ("maas", crate::codex_builtin::MAAS_MODELS),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let paths = crate::paths::from_home(home.path()).unwrap();
+        paths.ensure().unwrap();
+        std::fs::create_dir_all(&paths.codex_home).unwrap();
+        std::fs::write(
+            paths.codex_config(),
+            "model = \"other\"\n[mcp_servers.keep]\ncommand = \"node\"\n",
+        )
         .unwrap();
-    context.codex_apply_profile(&profile.id).unwrap();
+        let old_models = b"{\"models\":[]}";
+        std::fs::write(paths.codex_home.join("models.json"), old_models).unwrap();
 
-    // 整文件替换，模板替换密钥占位符并默认开启系统代理；
-    // MCP 段例外——跟随 live 携带（全局生效，不随供应商模板丢失）
-    let config = std::fs::read(context.paths.codex_config()).unwrap();
-    let rendered = crate::codex_builtin::template("deepseek")
-        .unwrap()
-        .render_config(Some("sk-test"))
-        .unwrap();
-    let live =
-        codex_config::parse_document("model = \"other\"\n[mcp_servers.keep]\ncommand = \"node\"\n")
+        let context = AppContext::new(paths).unwrap();
+        let profile = context
+            .codex_add_builtin_profile(kind, None, None, Some("sk-test"), None, None)
             .unwrap();
-    let expected = format!(
-        "{}\n\n[features]\nrespect_system_proxy = true\n",
-        String::from_utf8_lossy(&rendered)
-    );
-    let expected = codex_config::merge_mcp_section(&expected, &live).into_bytes();
-    assert_eq!(config, expected);
-    assert!(!String::from_utf8_lossy(&config).contains("<YOUR_API_KEY>"));
-    // 关联文件按本供应商字节写入，旧文件已备份
-    let models = std::fs::read(context.paths.codex_home.join("models.json")).unwrap();
-    assert_eq!(models, crate::codex_builtin::DEEPSEEK_MODELS);
-    let backup = std::fs::read_dir(context.paths.codex_files_backup.clone())
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    assert_eq!(std::fs::read(backup).unwrap(), old_models);
-    assert!(context.paths.config_backup.read_dir().unwrap().count() > 0);
+        assert_eq!(
+            std::fs::read(context.paths.codex_home.join("models.json")).unwrap(),
+            old_models
+        );
+        assert_eq!(
+            context
+                .database
+                .codex_profile(&profile.id)
+                .unwrap()
+                .payload
+                .raw_auth,
+            None
+        );
+        context.codex_apply_profile(&profile.id).unwrap();
+
+        // 整文件替换，模板替换密钥占位符并默认开启系统代理；
+        // MCP 段例外——跟随 live 携带（全局生效，不随供应商模板丢失）
+        let config = std::fs::read(context.paths.codex_config()).unwrap();
+        let rendered = crate::codex_builtin::template(kind)
+            .unwrap()
+            .render_config(Some("sk-test"))
+            .unwrap();
+        let live = codex_config::parse_document(
+            "model = \"other\"\n[mcp_servers.keep]\ncommand = \"node\"\n",
+        )
+        .unwrap();
+        let expected = format!(
+            "{}\n\n[features]\nrespect_system_proxy = true\n",
+            String::from_utf8_lossy(&rendered)
+        );
+        let expected = codex_config::merge_mcp_section(&expected, &live).into_bytes();
+        assert_eq!(config, expected);
+        assert!(!String::from_utf8_lossy(&config).contains("<YOUR_API_KEY>"));
+        // 关联文件按本供应商字节写入，旧文件已备份
+        let models = std::fs::read(context.paths.codex_home.join("models.json")).unwrap();
+        assert_eq!(models, expected_catalog);
+        let backup = std::fs::read_dir(context.paths.codex_files_backup.clone())
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert_eq!(std::fs::read(backup).unwrap(), old_models);
+        assert!(context.paths.config_backup.read_dir().unwrap().count() > 0);
+    }
 }
 
 fn mcp_test_context(live_config: &str) -> (AppContext, tempfile::TempDir) {
@@ -5087,27 +5106,29 @@ fn unused_builtin_edit_save_writes_db_only_without_key_prompt() {
 
 #[test]
 fn keyless_builtin_saves_to_db_but_apply_requires_key() {
-    let home = tempfile::tempdir().unwrap();
-    let paths = crate::paths::from_home(home.path()).unwrap();
-    paths.ensure().unwrap();
-    std::fs::create_dir_all(&paths.codex_home).unwrap();
-    std::fs::write(paths.codex_config(), "model = \"other\"\n").unwrap();
+    for kind in ["deepseek", "maas"] {
+        let home = tempfile::tempdir().unwrap();
+        let paths = crate::paths::from_home(home.path()).unwrap();
+        paths.ensure().unwrap();
+        std::fs::create_dir_all(&paths.codex_home).unwrap();
+        std::fs::write(paths.codex_config(), "model = \"other\"\n").unwrap();
 
-    let context = AppContext::new(paths).unwrap();
-    let profile = context
-        .codex_add_builtin_profile("deepseek", None, None, None, None, None)
-        .unwrap();
-    assert!(!profile.has_key);
-    let detail = context.codex_get_profile(&profile.id).unwrap();
-    assert_eq!(detail.api_key.as_deref(), None);
-    assert!(detail.config_fragment.contains("<YOUR_API_KEY>"));
+        let context = AppContext::new(paths).unwrap();
+        let profile = context
+            .codex_add_builtin_profile(kind, None, None, None, None, None)
+            .unwrap();
+        assert!(!profile.has_key);
+        let detail = context.codex_get_profile(&profile.id).unwrap();
+        assert_eq!(detail.api_key.as_deref(), None);
+        assert!(detail.config_fragment.contains("<YOUR_API_KEY>"));
 
-    let error = context.codex_apply_profile(&profile.id).unwrap_err();
-    assert!(error.0.contains("尚未配置 API Key"));
-    assert_eq!(
-        std::fs::read_to_string(context.paths.codex_config()).unwrap(),
-        "model = \"other\"\n"
-    );
+        let error = context.codex_apply_profile(&profile.id).unwrap_err();
+        assert!(error.0.contains("尚未配置 API Key"));
+        assert_eq!(
+            std::fs::read_to_string(context.paths.codex_config()).unwrap(),
+            "model = \"other\"\n"
+        );
+    }
 }
 
 #[test]

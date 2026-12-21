@@ -1,0 +1,10 @@
+model = "deepseek-flash"
+model_provider = "maas"
+model_reasoning_effort = "high"
+model_catalog_json = "~/.codex/models.json"
+
+[model_providers.maas]
+name = "MaaS"
+base_url = "https://maas-api.antdigital.com/v1"
+wire_api = "responses"
+experimental_bearer_token = "<YOUR_API_KEY>"

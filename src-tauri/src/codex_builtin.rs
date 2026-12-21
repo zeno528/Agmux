@@ -1,6 +1,7 @@
 use crate::error::{app_err, AppResult};
 
 pub const KIND_DEEPSEEK: &str = "deepseek";
+pub const KIND_MAAS: &str = "maas";
 pub const KIND_MINIMAX: &str = "minimax";
 pub const KIND_ZHIPU: &str = "zhipu";
 pub const KIND_CHATGPT: &str = "chatgpt";
@@ -8,6 +9,8 @@ pub const KIND_OPENCODE: &str = "opencode";
 pub const KIND_OPENROUTER: &str = "openrouter";
 pub const KIND_MIMO: &str = "mimo";
 
+pub const MAAS_CONFIG: &[u8] = include_bytes!("../assets/builtin/maas.toml");
+pub const MAAS_MODELS: &[u8] = include_bytes!("../assets/builtin/maas-models.json");
 pub const DEEPSEEK_CONFIG: &[u8] = include_bytes!("../assets/builtin/deepseek.toml");
 pub const DEEPSEEK_MODELS: &[u8] = include_bytes!("../assets/builtin/deepseek-models.json");
 pub const MINIMAX_CONFIG: &[u8] = include_bytes!("../assets/builtin/minimax.toml");
@@ -62,7 +65,7 @@ pub struct BuiltinTemplate {
     pub insert_catalog_line: bool,
 }
 
-pub const BUILTINS: [BuiltinTemplate; 18] = [
+pub const BUILTINS: [BuiltinTemplate; 19] = [
     BuiltinTemplate {
         kind: KIND_DEEPSEEK,
         name: "DeepSeek",
@@ -70,6 +73,16 @@ pub const BUILTINS: [BuiltinTemplate; 18] = [
         config: DEEPSEEK_CONFIG,
         placeholder: Some("<YOUR_API_KEY>".as_bytes()),
         catalog: Some(("models.json", DEEPSEEK_MODELS)),
+        insert_catalog_line: false,
+    },
+    // MaaS 官方 Codex 指南使用 Responses；模型市场现行别名 deepseek-flash 支持该协议。
+    BuiltinTemplate {
+        kind: KIND_MAAS,
+        name: "蚂蚁数科 MaaS",
+        icon: "maas",
+        config: MAAS_CONFIG,
+        placeholder: Some("<YOUR_API_KEY>".as_bytes()),
+        catalog: Some(("models.json", MAAS_MODELS)),
         insert_catalog_line: false,
     },
     BuiltinTemplate {
@@ -493,6 +506,69 @@ mod tests {
             by_slug("mimo-v2.5-pro")["supports_image_detail_original"],
             false
         );
+    }
+
+    #[test]
+    fn maas_catalog_uses_market_model_ids_and_context_windows() {
+        let catalog: serde_json::Value = serde_json::from_slice(MAAS_MODELS).unwrap();
+        let models = catalog["models"].as_array().unwrap();
+        assert_eq!(
+            models
+                .iter()
+                .map(|model| model["slug"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            vec![
+                "deepseek-flash",
+                "minimax-m4",
+                "minimax-m3.1-flash",
+                "deepseek-v4.1-flash-1214",
+                "qwen4-max",
+                "qwen3.8-max",
+                "qwen3.8-flash",
+                "glm-5.4",
+                "glm-5.3",
+                "glm-5.3-flash",
+            ]
+        );
+        let template = template(KIND_MAAS).unwrap();
+        assert_eq!(template.catalog.unwrap().0, "models.json");
+        assert_eq!(template.icon, "maas");
+
+        // 全部 10 个模型都是强制/混合思考系：目录必须声明非 none 档位，
+        // 否则 Codex 按 effort=none 发包，上游返回 2013 invalid params。
+        for model in models {
+            assert_eq!(model["default_reasoning_level"], "high");
+            let efforts: Vec<&str> = model["supported_reasoning_levels"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|level| level["effort"].as_str().unwrap())
+                .collect();
+            assert_eq!(efforts, ["low", "medium", "high"]);
+            assert_eq!(model["context_window"], 1_000_000);
+            assert_eq!(model["max_context_window"], 1_000_000);
+        }
+
+        // 多模态按模型市场官方标注：纯文本只有 qwen3.8-max 与 glm-5.3，
+        // 其余 8 个均为 text+image（VIDEO/AUDIO 不进 Codex 目录）。
+        let image_models = [
+            "deepseek-flash",
+            "minimax-m4",
+            "minimax-m3.1-flash",
+            "deepseek-v4.1-flash-1214",
+            "qwen4-max",
+            "qwen3.8-flash",
+            "glm-5.4",
+            "glm-5.3-flash",
+        ];
+        for model in models {
+            let expected = if image_models.contains(&model["slug"].as_str().unwrap()) {
+                serde_json::json!(["text", "image"])
+            } else {
+                serde_json::json!(["text"])
+            };
+            assert_eq!(model["input_modalities"], expected);
+        }
     }
 
     #[test]

@@ -14,6 +14,7 @@ const LABELS: Record<string, string> = {
   "openai-chatgpt": "ChatGPT",
   get zhipu() { return i18next.t("preset.zhipu"); },
   deepseek: "DeepSeek",
+  get maas() { return i18next.t("preset.maas"); },
   minimax: "MiniMax",
   opencode: "OpenCode",
   openrouter: "OpenRouter",

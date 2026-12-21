@@ -74,6 +74,7 @@ export default {
     jsonSyntaxError: "JSON 语法错误，请检查此处的逗号、括号或值",
   },
   preset: {
+    maas: "蚂蚁数科 MaaS",
     custom: "自定义",
     zhipu: "智谱 GLM",
     qwen: "通义千问",

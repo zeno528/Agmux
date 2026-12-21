@@ -24,6 +24,17 @@ describe("供应商目录的客户端边界", () => {
     }
   });
 
+  it("MaaS 按客户端协议接入，模型与套餐额度分别处理", () => {
+    expect(codexPresets.find((preset) => preset.kind === "maas")).toMatchObject({
+      provider: "maas", base_url: "https://maas-api.antdigital.com/v1", model: "deepseek-flash", icon: "maas",
+    });
+    expect(claudePresets.find((preset) => preset.kind === "maas")).toMatchObject({
+      provider: "maas", base_url: "https://maas-api.antdigital.com", model: "", icon: "maas",
+    });
+    expect(codexBuiltinHasCatalog("maas")).toBe(true);
+    expect(balanceQueryProviders.has("maas")).toBe(false);
+  });
+
   it("按量入口不误用套餐用量查询；仅有 Chat 协议的套餐不进入 Codex", () => {
     for (const kind of ["qwen-api", "doubao-api", "opencode-zen"]) {
       for (const presets of [codexPresets, claudePresets]) {

@@ -146,6 +146,21 @@ export const providerPresets: ProviderPreset[] = [
       model: "",
     },
   },
+  // Token Plan for Agent 与按量付费共用端点，计费方式由用户填写的 Key 区分。
+  { kind: "maas", get name() { return i18next.t("preset.maas"); }, icon: "maas",
+    codex: {
+      provider: "maas",
+      base_url: "https://maas-api.antdigital.com/v1",
+      admin_url: "https://maas.antdigital.com/console/apiKey",
+      model: "deepseek-flash",
+    },
+    claude: {
+      provider: "maas",
+      base_url: "https://maas-api.antdigital.com",
+      admin_url: "https://maas.antdigital.com/console/apiKey",
+      model: "",
+    },
+  },
   // M Plan 与按量 API 共用端点，套餐计费由订阅 Key 区分。
   { kind: "minimax", name: "MiniMax", icon: "minimax",
     codex: {
@@ -599,7 +614,7 @@ export function claudePresetByKind(kind: string | null | undefined): ClientPrese
 
 /** 哪些内置供应商自带静态模型目录档。models.json 槽位的存在判定统一走这里。 */
 export const CODEX_BUILTINS_WITH_CATALOG: ReadonlySet<string> = new Set([
-  "deepseek", "minimax", "zhipu", "opencode", "mimo", "kimi-code",
+  "deepseek", "maas", "minimax", "zhipu", "opencode", "mimo", "kimi-code",
 ]);
 
 export function codexBuiltinHasCatalog(kind: string | null | undefined): boolean {

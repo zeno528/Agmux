@@ -1936,6 +1936,39 @@ mod tests {
     }
 
     #[test]
+    fn maas_desktop_uses_existing_routes_for_non_claude_model_ids() {
+        let (_home, context) = test_context();
+        let mut input = deepseek_input();
+        input.name = "MaaS".into();
+        input.kind = Some("maas".into());
+        input.base_url = Some("https://maas-api.antdigital.com".into());
+        input.show_balance = false;
+        input.models = Some(vec![ClaudeDesktopModelSlot {
+            slot: "sonnet".into(),
+            name: "deepseek-flash".into(),
+            label_override: None,
+            supports_1m: false,
+            upstream_model: None,
+        }]);
+        let created = context.claude_desktop_save(None, input).unwrap();
+        let stored = context
+            .database
+            .claude_desktop_profile(&created.id)
+            .unwrap();
+        assert!(summary(&stored).requires_routing);
+        let routing = ClaudeDesktopRouting {
+            mode: ClaudeDesktopMode::Route,
+            ..Default::default()
+        };
+        let routes = context.desktop_gateway_config(&stored, &routing).unwrap();
+        let route = &routes["claude-sonnet-5-5"];
+        assert_eq!(route.base, "https://maas-api.antdigital.com");
+        assert_eq!(route.scheme, "bearer");
+        assert_eq!(route.model, "deepseek-flash");
+        assert_eq!(route.key, "sk-fixture");
+    }
+
+    #[test]
     fn aggregate_switches_persist_without_applying_and_allow_remembering_none() {
         let (_home, context) = test_context();
         let active = applied_profile(&context);

@@ -31,6 +31,28 @@ describe("web mock", () => {
     expect((await invoke<AppState>("get_state")).claude_desktop.selected_members).toEqual([]);
   });
 
+  it("MaaS 预览保存真实模板和目录，测试使用非分页模型接口", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ data: [{ id: "deepseek-flash" }] }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const profile = await webInvoke<CodexProfileSummary>("codex_add_builtin_profile", { kind: "maas", apiKey: "fixture-key" });
+    try {
+      expect(profile).toMatchObject({ provider: "maas", model: "deepseek-flash", reasoning_effort: "high", show_balance: false });
+      const detail = await webInvoke<CodexProfileDetail>("codex_get_profile", { id: profile.id });
+      expect(detail.config_fragment).toContain('model_catalog_json = "~/.codex/models.json"');
+      expect(detail.api_key).toBe("fixture-key");
+      expect(JSON.parse(detail.catalog_content!).models.map((model: { slug: string }) => model.slug)).toEqual([
+        "deepseek-flash", "minimax-m4", "minimax-m3.1-flash", "deepseek-v4.1-flash-1214",
+        "qwen4-max", "qwen3.8-max", "qwen3.8-flash", "glm-5.4", "glm-5.3", "glm-5.3-flash",
+      ]);
+      expect(JSON.parse(detail.catalog_content!).models[0]).toMatchObject({ slug: "deepseek-flash", default_reasoning_level: "high" });
+      await webInvoke("codex_test_provider_connection", { baseUrl: "https://maas-api.antdigital.com/v1", apiKey: "fixture-key" });
+      expect(fetchMock).toHaveBeenCalledWith("https://maas-api.antdigital.com/compatible-mode/v1/models", expect.objectContaining({ method: "GET" }));
+    } finally {
+      vi.unstubAllGlobals();
+      await webInvoke("codex_delete_profile", { id: profile.id });
+    }
+  });
+
   it("两端默认只展示登录、智谱和 DeepSeek 三个内置模板，名称与配置沿用预设", async () => {
     vi.resetModules();
     const { default: i18next, resources } = await import("../i18n");

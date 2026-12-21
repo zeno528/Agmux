@@ -1,3 +1,5 @@
+import maasConfig from "../../src-tauri/assets/builtin/maas.toml?raw";
+import maasCatalog from "../../src-tauri/assets/builtin/maas-models.json?raw";
 import { balanceQueryProviders, claudeBalanceQueryKinds, claudePresetByKind, codexBuiltinHasCatalog, codexPresetByKind, presetConnectionName, type ClientPreset } from "../presets";
 import { CLAUDE_MAIN_MODEL_SLOTS, buildSettingsText, hasOneMillionModelSuffix, patchEnvFields, setOneMillionModelSuffix, splitEnvExtras } from "../features/claude/profileEnvText";
 import { patchModelValue, readCatalogOptions, readModelValue } from "../features/codex/profileEditText";
@@ -452,8 +454,12 @@ async function testProviderConnection(
 ): Promise<CodexProfileConnectionResult> {
   const start = Date.now();
   const emptyProbe = isOpenCodeGoBaseUrl(baseUrl);
+  const base = baseUrl.trim().replace(/\/+$/, "");
+  const modelsUrl = /^https:\/\/maas-api\.antdigital\.com(?:\/v1)?$/i.test(base)
+    ? "https://maas-api.antdigital.com/compatible-mode/v1/models"
+    : `${base}/${emptyProbe ? "responses" : "models"}`;
   try {
-    const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/${emptyProbe ? "responses" : "models"}`, {
+    const res = await fetch(modelsUrl, {
       method: emptyProbe ? "POST" : "GET",
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -538,8 +544,8 @@ function webProfileDetail(id: string): CodexProfileDetail {
     model_values: detail?.model_values ?? {},
     config_fragment: detail?.config_fragment ?? "",
     raw_config: detail?.raw_config ?? null,
-    catalog_content: detail?.model_values.model_catalog_json
-      ? String.raw`{
+    catalog_content: detail?.raw_catalog ?? (detail?.model_values.model_catalog_json
+      ? profile.provider === "maas" ? maasCatalog : String.raw`{
     "models": [
         {
             "slug": "glm-5.3",
@@ -553,7 +559,7 @@ function webProfileDetail(id: string): CodexProfileDetail {
         }
     ]
 }`
-      : null,
+      : null),
     raw_catalog: detail?.raw_catalog ?? null,
     raw_auth: detail?.raw_auth ?? null,
     admin_url: profile.admin_url,
@@ -806,6 +812,7 @@ function parseClaudeMcpEntryWeb(name: string, text: string): McpServerSpec {
 // 浏览器调试模式不查后端命令，用预设的展示元数据合成最小 config 模板
 // （正式运行时由后端 builtin 模板给出完整原文）
 function mockBuiltinFragment(preset: ClientPreset, apiKey: string): string {
+  if (preset.kind === "maas") return patchSystemProxyForWeb(maasConfig.replace("<YOUR_API_KEY>", () => apiKey || "<YOUR_API_KEY>"), true);
   const modelLine = preset.model ? `model = "${preset.model}"\n` : "";
   const fragment = preset.provider
     ? `${modelLine}model_provider = "${preset.provider}"\nmodel_reasoning_effort = "high"\n\n[model_providers.${preset.provider}]\nname = "${preset.provider}"\nbase_url = "${preset.base_url}"\nwire_api = "responses"\nexperimental_bearer_token = "${apiKey || "<YOUR_API_KEY>"}"`
@@ -886,7 +893,11 @@ export async function webInvoke<T>(command: string, args?: Record<string, unknow
       const rawAdminUrl = String(args?.adminUrl ?? "");
       const adminUrl = rawAdminUrl || preset.admin_url;
       const syntheticFragment = mockBuiltinFragment(preset, rawKey);
-      const syntheticModelValues: Record<string, string> = { model: JSON.stringify(preset.model), model_reasoning_effort: '"high"' };
+      const syntheticModelValues: Record<string, string> = { model: JSON.stringify(preset.model) };
+      const effort = readModelValue(syntheticFragment, "model_reasoning_effort");
+      const catalogPath = readModelValue(syntheticFragment, "model_catalog_json");
+      if (effort !== null) syntheticModelValues.model_reasoning_effort = JSON.stringify(effort);
+      if (catalogPath !== null) syntheticModelValues.model_catalog_json = JSON.stringify(catalogPath);
       const now = new Date().toISOString();
       const profile: CodexProfileSummary = {
         id: `profile-${Date.now()}`,
@@ -897,7 +908,7 @@ export async function webInvoke<T>(command: string, args?: Record<string, unknow
         auth_source: preset.provider ? null : (typeof args?.accountId === "string" && args.accountId ? "oauth" : "desktop"),
         model: preset.model,
         provider: preset.provider,
-        reasoning_effort: "high",
+        reasoning_effort: effort,
         fast_mode: false,
         has_base_url: Boolean(baseUrl),
         has_key: preset.provider ? Boolean(rawKey.trim()) : false,
@@ -958,6 +969,7 @@ export async function webInvoke<T>(command: string, args?: Record<string, unknow
     }
     case "codex_get_builtin_catalog": {
       const kind = String(args?.kind ?? "");
+      if (kind === "maas") return maasCatalog as T;
       if (!codexBuiltinHasCatalog(kind)) return null as T;
       return '{\n  "models": [\n    { "id": "preview", "name": "模型目录预览" }\n  ]\n}' as T;
     }

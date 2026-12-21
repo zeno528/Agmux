@@ -75,6 +75,7 @@ export default {
     jsonSyntaxError: "JSON syntax error. Check the comma, brackets, or value here",
   },
   preset: {
+    maas: "Ant Digital MaaS",
     custom: "Custom",
     // 中文显示「智谱 GLM」；英文刻意保留国际品牌 Z.ai，不随中文改名。
     zhipu: "Z.ai",

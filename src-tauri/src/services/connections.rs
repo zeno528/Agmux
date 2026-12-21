@@ -871,7 +871,9 @@ async fn test_models_endpoint(
         return test_opencode_connection(base_url, api_key, context).await;
     }
 
-    let models_url = format!("{}/models", base_url.trim_end_matches('/'));
+    let models_url = super::model_fetch::maas_models_url(base_url)
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("{}/models", base_url.trim_end_matches('/')));
     let (client, proxy) = http_client().await?;
 
     let start = std::time::Instant::now();

@@ -1618,6 +1618,16 @@ async fn anthropic_client() -> AppResult<reqwest::Client> {
 /// 此时剥掉 /anthropic 后缀回同根 OpenAI 面拉真实列表（先 `/v1/models` 后 `/models`）——
 /// 测试连通复用本查询，不向 Messages 发送空 POST 或推理负载。
 pub async fn fetch_claude_models(base_url: &str, auth_token: &str) -> AppResult<Vec<String>> {
+    // MaaS 两种模型目录均按 API Key 授权；复用非分页目录获取完整列表。
+    if super::model_fetch::maas_models_url(base_url).is_some() {
+        return super::model_fetch::fetch_models_for_protocol(
+            base_url,
+            auth_token,
+            "anthropic_message",
+        )
+        .await
+        .map_err(|error| app_err!("{error}"));
+    }
     query_claude_models(base_url, auth_token, &mut None).await
 }
 
@@ -1752,6 +1762,39 @@ mod tests {
 
     use super::*;
     use crate::services::plugins::test_context;
+
+    #[test]
+    fn maas_profile_applies_compatible_messages_endpoint_with_bearer_token() {
+        let (_home, context) = test_context();
+        let settings = context.claude_settings_path();
+        std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        let original = r#"{"permissions":{"deny":["WebFetch"]}}"#;
+        std::fs::write(&settings, original).unwrap();
+        let detail = context
+            .claude_save(
+                None,
+                ClaudeProfileInput {
+                    name: "MaaS".into(),
+                    kind: Some("maas".into()),
+                    base_url: Some("https://maas-api.antdigital.com".into()),
+                    auth_token: Some("fixture-key".into()),
+                    model: Some("deepseek-flash".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), original);
+        context.claude_apply(&detail.id).unwrap();
+        let live: Value = serde_json::from_slice(&std::fs::read(settings).unwrap()).unwrap();
+        assert_eq!(
+            live["env"]["ANTHROPIC_BASE_URL"],
+            "https://maas-api.antdigital.com"
+        );
+        assert_eq!(live["env"]["ANTHROPIC_AUTH_TOKEN"], "fixture-key");
+        assert!(live["env"].get("ANTHROPIC_API_KEY").is_none());
+        assert_eq!(live["env"]["ANTHROPIC_MODEL"], "deepseek-flash");
+        assert_eq!(live["permissions"]["deny"], serde_json::json!(["WebFetch"]));
+    }
 
     #[test]
     fn card_effort_matches_editor_env_precedence_and_preserves_unknown_values() {

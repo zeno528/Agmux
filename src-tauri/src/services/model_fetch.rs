@@ -6,6 +6,7 @@
 //! 无兼容子路径剥离。
 
 use serde::Deserialize;
+use std::collections::{HashMap, HashSet};
 
 /// OpenAI 兼容的 /models 响应格式
 #[derive(Debug, Deserialize)]
@@ -24,6 +25,15 @@ const ERROR_BODY_MAX_CHARS: usize = 512;
 
 /// 获取供应商的可用模型 ID 列表（Bearer 认证，按候选 URL 顺序尝试）。
 pub async fn fetch_models(base_url: &str, api_key: &str) -> Result<Vec<String>, String> {
+    fetch_models_for_protocol(base_url, api_key, "openai_responses").await
+}
+
+/// 同一套 MaaS 授权目录包含多种模态与协议，按客户端所需协议筛选。
+pub(super) async fn fetch_models_for_protocol(
+    base_url: &str,
+    api_key: &str,
+    maas_protocol: &str,
+) -> Result<Vec<String>, String> {
     let candidates = build_models_url_candidates(base_url)?;
     if api_key.trim().is_empty() {
         return Err("请先填写 API Key 再获取可用模型".to_string());
@@ -58,6 +68,21 @@ pub async fn fetch_models(base_url: &str, api_key: &str) -> Result<Vec<String>, 
                 .into_iter()
                 .map(|entry| entry.id)
                 .collect();
+            if maas_models_url(base_url).is_some() && !models.is_empty() {
+                // 官方模型市场公开协议元数据；查询无需凭证，用户主动获取列表时才调用。
+                let catalog = client
+                    .get("https://maas.antdigital.com/api/v1/model-service/public/page-list?page=1&pageSize=999")
+                    .send()
+                    .await
+                    .and_then(reqwest::Response::error_for_status)
+                    .map_err(|error| {
+                        super::connections::provider_request_error_message(&error).to_string()
+                    })?
+                    .json::<MaasMarketResponse>()
+                    .await
+                    .map_err(|_| "MaaS model protocol catalog: requestFailed".to_string())?;
+                filter_maas_protocol(&mut models, catalog, maas_protocol)?;
+            }
             models.sort();
             return Ok(models);
         }
@@ -79,6 +104,46 @@ pub async fn fetch_models(base_url: &str, api_key: &str) -> Result<Vec<String>, 
     Err(last_err.unwrap_or_else(|| "requestFailed".to_string()))
 }
 
+#[derive(Deserialize)]
+struct MaasMarketResponse {
+    success: bool,
+    data: MaasMarketPage,
+}
+
+#[derive(Deserialize)]
+struct MaasMarketPage {
+    items: Vec<MaasMarketModel>,
+    total: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MaasMarketModel {
+    name: String,
+    #[serde(default)]
+    model_protocol_compatibility: HashMap<String, bool>,
+}
+
+fn filter_maas_protocol(
+    models: &mut Vec<String>,
+    catalog: MaasMarketResponse,
+    protocol: &str,
+) -> Result<(), String> {
+    // 目录读取失败或不完整时不能把仅支持 Chat/图像等的模型误当成可选模型。
+    if !catalog.success || catalog.data.items.len() < catalog.data.total {
+        return Err("MaaS model protocol catalog: requestFailed".into());
+    }
+    let compatible: HashSet<_> = catalog
+        .data
+        .items
+        .into_iter()
+        .filter(|model| model.model_protocol_compatibility.get(protocol) == Some(&true))
+        .map(|model| model.name)
+        .collect();
+    models.retain(|id| compatible.contains(id));
+    Ok(())
+}
+
 /// 已知供应商的模型列表端点特例：base_url 与模型端点不同族、无法从 URL 推导。
 /// 智谱的 Codex Responses 端点是 `/api/v1`，而通用 OpenAI 兼容端点
 /// （含模型列表）在 `/api/paas/v4`。
@@ -86,6 +151,14 @@ const KNOWN_MODELS_URLS: &[(&str, &str)] = &[(
     "open.bigmodel.cn",
     "https://open.bigmodel.cn/api/paas/v4/models",
 )];
+
+/// MaaS 的 OpenAI 目录一次返回完整列表；/v1/models 是 Anthropic 分页接口。
+pub(super) fn maas_models_url(base_url: &str) -> Option<&'static str> {
+    let base = base_url.trim().trim_end_matches('/');
+    (base.eq_ignore_ascii_case("https://maas-api.antdigital.com")
+        || base.eq_ignore_ascii_case("https://maas-api.antdigital.com/v1"))
+    .then_some("https://maas-api.antdigital.com/compatible-mode/v1/models")
+}
 
 /// 构造模型列表端点的候选 URL：
 /// - 命中已知供应商映射 → 特例端点排在最前（推导候选留作兜底）
@@ -96,6 +169,9 @@ pub fn build_models_url_candidates(base_url: &str) -> Result<Vec<String>, String
     let trimmed = base_url.trim().trim_end_matches('/');
     if trimmed.is_empty() {
         return Err("API 端点为空".to_string());
+    }
+    if let Some(url) = maas_models_url(trimmed) {
+        return Ok(vec![url.to_string()]);
     }
 
     let mut candidates = Vec::new();
@@ -182,6 +258,66 @@ mod tests {
                 "https://open.bigmodel.cn/api/paas/v4/v1/models",
             ]
         );
+    }
+
+    #[test]
+    fn maas_uses_the_complete_openai_model_list_for_its_exact_endpoint() {
+        for base in [
+            "https://maas-api.antdigital.com",
+            "https://maas-api.antdigital.com/v1/",
+        ] {
+            assert_eq!(
+                build_models_url_candidates(base).unwrap(),
+                vec!["https://maas-api.antdigital.com/compatible-mode/v1/models"]
+            );
+        }
+        for base in [
+            "https://maas-api.antdigital.com.example/v1",
+            "https://other.example/maas-api.antdigital.com/v1",
+        ] {
+            assert!(maas_models_url(base).is_none());
+            assert_eq!(
+                build_models_url_candidates(base).unwrap(),
+                vec![format!("{base}/models")]
+            );
+        }
+    }
+
+    #[test]
+    fn maas_model_choices_intersect_key_permissions_and_protocols() {
+        let source = serde_json::json!({"success": true, "data": {"total": 4, "items": [
+            {"name": "both", "modelProtocolCompatibility": {"openai_responses": true, "anthropic_message": true}},
+            {"name": "claude-only", "modelProtocolCompatibility": {"openai_responses": false, "anthropic_message": true}},
+            {"name": "image", "modelProtocolCompatibility": {"openai_responses": false, "anthropic_message": false}},
+            {"name": "unentitled", "modelProtocolCompatibility": {"openai_responses": true, "anthropic_message": true}}
+        ]}});
+        for (protocol, expected) in [
+            ("openai_responses", vec!["both"]),
+            ("anthropic_message", vec!["both", "claude-only"]),
+        ] {
+            let mut available = vec![
+                "both".to_string(),
+                "claude-only".to_string(),
+                "image".to_string(),
+                "unknown".to_string(),
+            ];
+            filter_maas_protocol(
+                &mut available,
+                serde_json::from_value(source.clone()).unwrap(),
+                protocol,
+            )
+            .unwrap();
+            assert_eq!(available, expected);
+        }
+        let mut incomplete = source;
+        incomplete["data"]["total"] = serde_json::json!(5);
+        let mut available = vec!["image".into()];
+        assert!(filter_maas_protocol(
+            &mut available,
+            serde_json::from_value(incomplete).unwrap(),
+            "openai_responses"
+        )
+        .is_err());
     }
 
     #[test]
