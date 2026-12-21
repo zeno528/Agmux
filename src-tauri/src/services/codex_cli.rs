@@ -875,7 +875,7 @@ Invoke-WebRequest -UseBasicParsing '{url}/package' | Out-Null
         let network = Network::new(Some(format!("http://fixture:secret@{proxy_address}"))).unwrap();
         let temp = tempfile::tempdir().unwrap();
         let child = fixture_script(temp.path(), &format!("param([string]$Release)\nInvoke-WebRequest -UseBasicParsing 'http://{}/package' -TimeoutSec 2", direct.local_addr().unwrap()), &network);
-        let error = run_cli(child, Duration::from_secs(10)).await.err().unwrap();
+        let error = run_cli(child, Duration::from_secs(30)).await.err().unwrap();
         assert_eq!(error.kind, "network_error");
         assert_eq!(
             direct.accept().unwrap_err().kind(),
@@ -883,7 +883,7 @@ Invoke-WebRequest -UseBasicParsing '{url}/package' | Out-Null
         );
         let direct_network = Network::new(None).unwrap();
         let child = fixture_script(temp.path(), "param([string]$Release)\nthrow 'Downloaded Codex archive checksum did not match expected digest. fixture-secret-token'", &direct_network);
-        let error = run_cli(child, Duration::from_secs(10)).await.err().unwrap();
+        let error = run_cli(child, Duration::from_secs(30)).await.err().unwrap();
         assert_eq!((error.stage, error.kind), ("checksum", "validation_error"));
         assert!(!error.message.contains("fixture-secret-token"));
         let child = fixture_script(

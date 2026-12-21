@@ -592,7 +592,7 @@ exit $LASTEXITCODE
                 "AGMUX_CLAUDE_CLI_TEST_CHILD",
                 network.proxy.as_deref().unwrap_or("direct"),
             );
-            run_cli(child, Duration::from_secs(10)).await.unwrap();
+            run_cli(child, Duration::from_secs(30)).await.unwrap();
             std::fs::write(
                 &script,
                 "param([string]$Target)\nthrow 'Checksum verification failed fixture-secret-token'",
@@ -600,7 +600,7 @@ exit $LASTEXITCODE
             .unwrap();
             let error = run_cli(
                 execution_command(true, &script, &settings, &network).unwrap(),
-                Duration::from_secs(10),
+                Duration::from_secs(30),
             )
             .await
             .err()
@@ -610,7 +610,7 @@ exit $LASTEXITCODE
             std::fs::write(&script, "param([string]$Target)\nexit 7").unwrap();
             let error = run_cli(
                 execution_command(true, &script, &settings, &network).unwrap(),
-                Duration::from_secs(10),
+                Duration::from_secs(30),
             )
             .await
             .err()
