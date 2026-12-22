@@ -1,16 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 100 100">
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 400 400">
   <title>Agmux</title>
   <defs>
-    <linearGradient id="base" x2="0" y2="1">
-      <stop stop-color="#FFFFFF"/>
-      <stop offset="1" stop-color="#F3F4F7"/>
+    <linearGradient id="tile" x2="0" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#eef0f4"/>
     </linearGradient>
-    <linearGradient id="ink" x2=".35" y2="1">
-      <stop stop-color="#414753"/>
-      <stop offset="1" stop-color="#11141A"/>
+    <linearGradient id="ink" x2="0" y2="1">
+      <stop stop-color="#353b46"/>
+      <stop offset="1" stop-color="#1d222b"/>
     </linearGradient>
   </defs>
-  <path fill="url(#base)" stroke="#000" stroke-opacity=".09" stroke-width=".45"
+  <path transform="scale(4)" fill="url(#tile)" stroke="#000" stroke-opacity=".09" stroke-width=".45"
     d="M50 .25C70 .25 80 .25 88 5.5Q94 9.5 97 17C99.75 24 99.75 35 99.75 50S99.75 76 97 83Q94 90.5 88 94.5C80 99.75 70 99.75 50 99.75S20 99.75 12 94.5Q6 90.5 3 83C.25 76 .25 65 .25 50S.25 24 3 17Q6 9.5 12 5.5C20 .25 30 .25 50 .25Z"/>
-  <path fill-rule="evenodd" fill="url(#ink)" d="M22.5 53.1Q13 40 12 19Q11.6 12.8 17.7 15.6Q32 20 43.4 30.6Q45 32.1 47.2 31.56L53 30.4Q55 30 56.4 28.35Q64 19 72.5 16Q78.2 13.4 77 20L74.4 36Q74 38 75.3 39.74L81.7 48.3Q83 50 85 50.45L90 51.6Q95.1 52.6 91.1 57.1Q82 68 63 75L46.2 85.92Q43 88 39.6 86.1Q15 72 8.8 53.3Q6.8 47.4 12.6 50.1L21.7 54Q24.5 55.6 22.5 53.1ZM23.3 59.2Q30 71 41.5 77.15Q43 78 44.7 77.23L62.4 69.18Q65 68 62.2 68.2C46 69.6 41 57.6 24 57Q22 57 23.3 59.2ZM55 43Q59 56 74 53Z"/>
+  <path fill="url(#ink)" d="M211 95 C183 95 177 62 152 62 131 62 120 91 120 112 C120 120 118.48 132 117.78 140 L104.22 295 C102.14 318.75 119.71 338 143.46 338 H241.46 C265.21 338 286.14 318.75 288.22 295 L301.78 140 C302.48 132 302 120 302 112 C302 91 291 62 270 62 245 62 239 95 211 95Z"/>
+  <rect fill="#ffffff" transform="translate(187.96 155) rotate(4.999047390242846)" x="-10.5" y="-22" width="21" height="44" rx="10.5"/>
+  <rect fill="#ffffff" transform="translate(228.96 155) rotate(4.999047390242846)" x="-10.5" y="-22" width="21" height="44" rx="10.5"/>
 </svg>
