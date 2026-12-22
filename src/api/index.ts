@@ -279,6 +279,7 @@ export const api = {
   revertMcpLiveEntries: (actions: McpDiffEntryAction[]) => call<number>("revert_mcp_live_entries", { actions }),
   restartCodex: () => call<void>("restart_codex"),
   setWindowTheme: (dark: boolean) => call<void>("set_window_theme", { dark }),
+  startWindowDrag: () => call<void>("start_window_drag"),
   setTrayMenu: (language: string, state: AppState) => call<void>("set_tray_menu", {
     language, active: [state.active_codex_profile_id, state.active_claude_profile_id, state.active_claude_desktop_profile_id],
   }),

@@ -356,11 +356,6 @@ describe("AppShell 布局", () => {
     expect(source).toContain("updateScrollbarSize();");
   });
 
-  it("新增带官网预设时显示官网地址输入框", () => {
-    expect(profileEditSource).toContain("(!create || Boolean(selectedPreset?.admin_url))");
-    expect(profileEditSource).not.toContain("(!create || selectedPreset?.base_url)");
-  });
-
   it("官网地址按钮复用行内按钮样式并显示文案", () => {
     expect(profileEditSource).toContain('className="apple-inline-btn apple-inline-btn--quiet !h-5 shrink-0"');
     expect(profileEditSource).toContain('{t("card.openWebsite")}');

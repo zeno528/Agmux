@@ -14,6 +14,8 @@ pub mod services;
 #[cfg(test)]
 mod test_rng;
 mod tray;
+#[cfg(target_os = "macos")]
+mod window_drag;
 
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -248,6 +250,7 @@ pub fn run() {
             commands::take_main_window_destination,
             commands::main_window_ready,
             commands::main_window_painted,
+            commands::start_window_drag,
             commands::auth_start_browser_login,
             commands::auth_poll_browser_login,
             commands::auth_cancel_browser_login,
@@ -350,6 +353,8 @@ pub fn run() {
             if let Some(window) = app.get_webview_window("main") {
                 main_window::prepare(&window, saved_size);
             }
+            #[cfg(target_os = "macos")]
+            window_drag::install();
 
             use tauri_plugin_autostart::ManagerExt;
 

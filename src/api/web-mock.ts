@@ -1773,6 +1773,7 @@ export async function webInvoke<T>(command: string, args?: Record<string, unknow
       await new Promise((resolve) => setTimeout(resolve, 500));
       return undefined as T;
     case "set_window_theme":
+    case "start_window_drag":
       return undefined as T;
     // 浏览器调试无系统托盘，两端供应商菜单仅接受调用不产生副作用
     case "set_tray_menu":

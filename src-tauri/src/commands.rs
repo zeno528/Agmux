@@ -1333,6 +1333,15 @@ pub fn main_window_painted(app: AppHandle, request: u32) {
 }
 
 #[tauri::command]
+pub fn start_window_drag(window: tauri::WebviewWindow) -> AppResult<()> {
+    #[cfg(target_os = "macos")]
+    let result = crate::window_drag::start(window);
+    #[cfg(not(target_os = "macos"))]
+    let result = window.start_dragging();
+    result.map_err(|error| app_err!("无法开始窗口拖动: {error}"))
+}
+
+#[tauri::command]
 pub fn set_window_theme(dark: bool, app: AppHandle) -> AppResult<()> {
     let Some(window) = app.get_webview_window("main") else {
         return Ok(());

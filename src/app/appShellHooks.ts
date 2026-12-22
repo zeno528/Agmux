@@ -1,20 +1,24 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { MouseEvent, MutableRefObject } from "react";
 import type { Window as AppWindow } from "@tauri-apps/api/window";
-import { api, isTauri } from "../api";
+import { api, isMacWindow, isTauri } from "../api";
 import type { AppView, AppState, AuthStatus, ClientSidebarView, CodexAppStatus, Settings } from "../types";
 
 export type { AppView };
 
-/** 页头内的标题和空白统一拖窗，交互控件及已有原生拖动热区自行处理。 */
+/** 页头和标题栏拖窗，交互控件自行处理。 */
 export function handleWindowDrag(event: MouseEvent<HTMLElement>, appWindow: Pick<AppWindow, "startDragging" | "toggleMaximize"> | null) {
   if (!appWindow || event.buttons !== 1) return;
   const target = event.target as Element;
-  if (!target.closest(".apple-page-bar, .apple-sidebar-brand-row")
-    || target.closest('button, a, input, select, textarea, label, [role="button"], [contenteditable]')
-    || target.hasAttribute("data-tauri-drag-region")) return;
+  const nativeDrag = target.hasAttribute("data-tauri-drag-region");
+  if (nativeDrag && !isMacWindow) return;
+  if (!nativeDrag && !target.closest(".apple-page-bar, .apple-sidebar-brand-row")) return;
+  if (target.closest('button, a, input, select, textarea, label, [role="button"], [contenteditable]')) return;
   event.preventDefault();
-  return (event.detail === 2 ? appWindow.toggleMaximize() : appWindow.startDragging())
+  // macOS 的拖动和双击统一由 AppKit 的真实鼠标事件决定。
+  const action = isMacWindow ? api.startWindowDrag()
+    : event.detail === 2 ? appWindow.toggleMaximize() : appWindow.startDragging();
+  return action
     .catch((error: unknown) => console.warn("window-drag", error));
 }
 

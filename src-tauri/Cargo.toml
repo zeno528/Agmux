@@ -65,9 +65,11 @@ windows = { version = "0.62.2", features = [
   "Win32_UI_Shell_Common",
 ] }
 
-# 仅用于关闭 WebKit near-60fps 钳制的私有 SPI；已在 wry 依赖树内，零额外编译
+# WebKit 刷新率与原生窗口拖动，均复用 wry 已有依赖
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"
+block2 = "0.6.2"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSEvent", "NSWindow", "block2"] }
 
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
 tauri-plugin-single-instance = "2.4.5"

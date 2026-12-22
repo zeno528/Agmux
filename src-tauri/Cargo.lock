@@ -14,6 +14,7 @@ version = "0.42.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
+ "block2",
  "chrono",
  "criterion",
  "directories",
@@ -21,6 +22,7 @@ dependencies = [
  "getrandom 0.4.3",
  "image",
  "objc2",
+ "objc2-app-kit",
  "reqwest",
  "rusqlite",
  "rusqlite_migration",

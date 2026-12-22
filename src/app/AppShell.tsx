@@ -147,8 +147,8 @@ function AppSidebar({ view, sidebarGroups }: { view: AppView; sidebarGroups: Sid
   const { t } = useTranslation();
   const navClass = "apple-sidebar-nav-button app-selection-state";
   return (
-    <aside data-tauri-drag-region className={`apple-sidebar relative flex h-full shrink-0 flex-col ${sidebar.sidebarCollapsed ? "apple-sidebar--collapsed" : ""}`}>
-      <div className="apple-sidebar-brand-row" data-tauri-drag-region onMouseLeave={() => sidebar.setSidebarFlyoutArmed(true)}>
+    <aside data-tauri-drag-region={!isMacWindow} className={`apple-sidebar relative flex h-full shrink-0 flex-col ${sidebar.sidebarCollapsed ? "apple-sidebar--collapsed" : ""}`}>
+      <div className="apple-sidebar-brand-row" data-tauri-drag-region={!isMacWindow} onMouseLeave={() => sidebar.setSidebarFlyoutArmed(true)}>
         <div className="apple-sidebar-brand flex w-fit items-center">
           {/* 折叠热区只在 logo 上：文字不参与点击，避免误触 */}
           <button type="button" className="apple-icon-button shrink-0" aria-label="Agmux" onClick={sidebar.toggleSidebar}>
@@ -498,7 +498,7 @@ export default function AppShell() {
       <AppUpdateProvider enabled={Boolean(state?.settings.auto_check_update)} ready={startupReady} proxyMode={state?.settings.proxy_mode} proxyUrl={state?.settings.proxy_url}>
       <div className={`flex h-full min-h-0 flex-col ${isMacWindow ? "is-mac" : ""}`} onMouseDown={(event) => void handleWindowDrag(event, appWindow)}>
         <div className="apple-window-chrome">
-          <div data-tauri-drag-region className="min-w-0 flex-1 self-stretch" />
+          <div data-tauri-drag-region={!isMacWindow} className="min-w-0 flex-1 self-stretch" />
           {!isMacWindow ? (
             <div
               className="flex h-full items-center"

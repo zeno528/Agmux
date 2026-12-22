@@ -5,12 +5,57 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { webInvoke } from "../../api/web-mock";
 import { setupI18n } from "../../i18n";
+import { codexCustomConfigTemplate } from "../../presets";
 import type { AppState, CodexProfileDetail, CodexProfileSummary } from "../../types";
 import CodexProfileEdit from "./CodexProfileEdit";
+
+const presetChoice = vi.hoisted(() => ({ kind: "custom" }));
 
 vi.mock("../../app/Feedback", () => ({ useFeedback: () => ({ error: vi.fn() }) }));
 // CodeMirror 依赖浏览器 DOM；回归测试仅渲染真实表单和下拉组件。
 vi.mock("../../components/ConfigTextEditor", () => ({ default: () => null }));
+
+vi.mock("../../components/ProviderSetup", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../../components/ProviderSetup")>();
+  return {
+    ...original,
+    ProviderCreate: ({ presets, children }: Parameters<typeof original.ProviderCreate>[0]) =>
+      children(presets.find((preset) => preset.kind === presetChoice.kind)!, () => {}),
+  };
+});
+
+it("自定义供应商新增时可填写官网地址，保存后编辑页回显", async () => {
+  setupI18n("zh-CN");
+  const state = await webInvoke<AppState>("get_state");
+  const props = {
+    authStatus: state.auth_status, authStatusReady: true,
+    onBack: () => {}, onChanged: () => {}, onManageChatgptAccounts: () => {},
+  };
+  try {
+    for (const [kind, url] of [["custom", ""], ["opencode", "https://opencode.ai/go"]]) {
+      presetChoice.kind = kind;
+      const markup = renderToStaticMarkup(createElement(CodexProfileEdit, { ...props, create: true, profile: null }));
+      expect(markup).toContain("官网地址");
+      expect(markup).toContain(`placeholder="https://console.example.com（可选）" value="${url}"`);
+    }
+  } finally {
+    presetChoice.kind = "custom";
+  }
+  const adminUrl = "https://provider.example.com";
+  const profile = await webInvoke<CodexProfileSummary>("codex_add_custom_profile", {
+    name: "fixture", configText: codexCustomConfigTemplate, adminUrl,
+  });
+  try {
+    expect(profile.admin_url).toBe(adminUrl);
+    const detail = await webInvoke<CodexProfileDetail>("codex_get_profile", { id: profile.id });
+    const editMarkup = renderToStaticMarkup(createElement(CodexProfileEdit, {
+      ...props, profile, initialDetail: detail,
+    }));
+    expect(editMarkup).toContain(`value="${adminUrl}"`);
+  } finally {
+    await webInvoke("codex_delete_profile", { id: profile.id });
+  }
+});
 
 it("认证预览保留 OAuth 路径，浏览器不能伪造本机桌面认证", async () => {
   const preview = await webInvoke<string>("auth_preview", { accountId: "fixture-account" });
