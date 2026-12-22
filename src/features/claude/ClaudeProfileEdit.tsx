@@ -182,7 +182,6 @@ function ClaudeProfileEditor({
     const purpose = t(`modelMappingHints.${label}`, { defaultValue: "" });
     return {
       key,
-      advanced: label === "current" || label === "customOption",
       label: t(`modelMappings.${label}`),
       value: modelMappings[key],
       hint: purpose ? `${key} — ${purpose}` : key,
@@ -454,9 +453,8 @@ function ClaudeProfileEditor({
                 models: tProfiles("edit.modelsLabel"), fetch: tProfiles("edit.fetchModels"),
                 available: tProfiles("edit.modelsAvailable", { count: fetchedModels.length }),
                 select: tProfiles("edit.selectModel"), fetchFirst: tProfiles("edit.fetchModelsFirst"),
-                quickSet: t("quickSet"),
+                quickSet: t("quickSet"), quickSetHint: t("quickSetHint"),
                 mappingTitle: t("mappingTitle"), mappingDescription: t("mappingDescription"),
-                advancedMappingTitle: t("advancedMappingTitle"),
                 role: t("modelRoleLabel"), displayName: t("displayNameLabel"), requestModel: t("requestModelLabel"),
                 oneMillion: t("oneMillionLabel"), oneMillionTitle: t("oneMillionTitle"),
                 oneMillionColumn: t("oneMillionColumn"),

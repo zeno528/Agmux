@@ -141,6 +141,42 @@ describe("供应商创建的两步流程", () => {
     expect(configButtons.every((button) => button.props.disabled)).toBe(true);
   });
 
+  it.each([true, false])("Claude 供应商 create=%s：七个映射始终同行显示，批量设置只更新前五个角色", async (create) => {
+    const profile = (await webInvoke<ClaudeProfileSummary[]>("claude_list_profiles")).find((item) => item.kind === "deepseek")!;
+    const detail = await webInvoke<ClaudeProfileDetail>("claude_get_profile", { id: profile.id });
+    const flow = ClaudeProfileEdit({ profile: create ? null : profile, initialDetail: create ? null : detail, create, onBack: vi.fn(), onChanged: vi.fn() });
+    const editor = create ? flow.props.children(claudePresets.find((preset) => preset.kind === "deepseek")!, vi.fn()) : flow;
+    const render = () => {
+      hooks.cursor = 0;
+      return (editor.type as (props: Props) => ReactNode)(editor.props);
+    };
+    const mappings = (tree: ReactNode) => elements(tree).find((node) => node.type === ProviderModelFields)!.props as Parameters<typeof ProviderModelFields>[0];
+    const source = elements(render()).find((node) => node.type === ConfigTextEditor)!;
+    (source.props.onChange as (value: string) => void)(JSON.stringify({ env: {
+      ANTHROPIC_DEFAULT_FABLE_MODEL: "fable-model",
+      ANTHROPIC_DEFAULT_OPUS_MODEL: "opus-model[1M]",
+      ANTHROPIC_DEFAULT_SONNET_MODEL: "sonnet-model",
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: "haiku-model",
+      CLAUDE_CODE_SUBAGENT_MODEL: "agent-model[1M]",
+      ANTHROPIC_MODEL: "main-model[1M]",
+      ANTHROPIC_CUSTOM_MODEL_OPTION: "custom-model",
+      ANTHROPIC_CUSTOM_MODEL_OPTION_NAME: "Custom label",
+    } }));
+    const before = mappings(render());
+    const [header, table] = Children.toArray(ProviderModelFields(before).props.children) as ReactElement<Props>[];
+    const rows = Children.toArray(table.props.children).slice(1);
+    expect(rows.map((row) => elements(row).find((node) => node.type === "input" && String(node.props["aria-label"]).endsWith(" 请求模型"))?.props["aria-label"])).toEqual([
+      "Fable 请求模型", "Opus 请求模型", "Sonnet 请求模型", "Haiku 请求模型", "子代理 请求模型", "主会话 请求模型", "自定义模型 请求模型",
+    ]);
+    expect(elements(header).some((node) => node.props.title === before.labels.quickSetHint)).toBe(true);
+    before.onApplyModel!("selected-model");
+    const after = mappings(render()).mappingFields;
+    expect(after.map((row) => row.value)).toEqual([
+      "selected-model", "selected-model[1M]", "selected-model", "selected-model", "selected-model[1M]", "main-model[1M]", "custom-model",
+    ]);
+    expect(after[6].displayValue).toBe("Custom label");
+  });
+
   it.each([
     { client: "codex", create: true }, { client: "codex", create: false },
     { client: "claude", create: true }, { client: "claude", create: false },

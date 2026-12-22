@@ -259,6 +259,11 @@ impl Lifecycle {
         true
     }
 
+    #[cfg(any(target_os = "macos", test))]
+    fn can_hide_dock(&self, request: u32, window_visible: bool) -> bool {
+        self.frame_request == request && !window_visible
+    }
+
     fn queue(&mut self, destination: Destination) {
         // 连点「打开主界面」不能盖掉等着交付的设置或账号请求。
         if destination != Destination::Main || self.destination.is_none() {
@@ -382,10 +387,13 @@ fn set_preparing(window: &WebviewWindow, preparing: bool) {
     // SAFETY: 主线程操作当前 WebviewWindow 持有的 NSWindow。
     unsafe {
         if preparing {
-            // 仅唤醒 WebView，不激活应用或抢占系统菜单栏。
+            // 仅 orderFront 时后台 WebView 可能暂停 rAF；先让透明窗口获得焦点，首帧到达后再显示。
             let _: () = msg_send![ns, setAnimationBehavior: ANIMATION_NONE];
             let _: () = msg_send![ns, setAlphaValue: 0.0_f64];
             let _: () = msg_send![ns, orderFront: sender];
+            if let Err(error) = window.set_focus() {
+                log::warn!("唤醒主窗口焦点失败: {error}");
+            }
         } else {
             let _: () = msg_send![ns, orderOut: sender];
             let _: () = msg_send![ns, setAlphaValue: 1.0_f64];
@@ -461,8 +469,6 @@ fn wait_for_first_frame(window: &WebviewWindow, request: u32) {
     });
 }
 
-// 窗口已隐藏，先交还焦点，让系统完成菜单栏和关闭动画，再切换激活策略。
-// 若期间已重新打开，旧关闭请求不得把前台应用切回 Accessory。
 pub fn hidden(app: &AppHandle) {
     let main = app.state::<MainWindow>();
     let (request, preparing) = {
@@ -476,31 +482,35 @@ pub fn hidden(app: &AppHandle) {
         }
     }
     #[cfg(target_os = "macos")]
-    {
-        if let Err(error) = app.hide() {
-            log::warn!("隐藏应用失败: {error}");
-        }
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-            let handle = app.clone();
-            if let Err(error) = app.run_on_main_thread(move || {
-                let main = handle.state::<MainWindow>();
-                let current = main.0.lock().unwrap().frame_request == request;
-                if current
-                    && handle
-                        .get_webview_window("main")
-                        .is_some_and(|window| !window.is_visible().unwrap_or(true))
-                {
-                    set_dock_visibility(&handle, false);
-                }
-            }) {
-                log::warn!("隐藏 Dock 图标失败: {error}");
-            }
-        });
-    }
+    hide_dock_after_focus(app, request);
     #[cfg(windows)]
     let _ = request;
+}
+
+// 窗口隐藏或销毁后先交还焦点，让系统完成菜单栏和关闭动画，再切换激活策略。
+// 若期间已重新打开，旧关闭请求不得把前台应用切回 Accessory。
+#[cfg(target_os = "macos")]
+fn hide_dock_after_focus(app: &AppHandle, request: u32) {
+    if let Err(error) = app.hide() {
+        log::warn!("隐藏应用失败: {error}");
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let handle = app.clone();
+        if let Err(error) = app.run_on_main_thread(move || {
+            let main = handle.state::<MainWindow>();
+            let visible = handle
+                .get_webview_window("main")
+                .is_some_and(|window| window.is_visible().unwrap_or(true));
+            let current = main.0.lock().unwrap().can_hide_dock(request, visible);
+            if current {
+                set_dock_visibility(&handle, false);
+            }
+        }) {
+            log::warn!("隐藏 Dock 图标失败: {error}");
+        }
+    });
 }
 
 fn show_and_focus(window: &WebviewWindow) -> bool {
@@ -670,11 +680,17 @@ fn release(app: &AppHandle) {
 
 pub fn destroyed(app: &AppHandle) {
     let main = app.state::<MainWindow>();
-    let phase = main.0.lock().unwrap().finish_destruction();
+    let mut state = main.0.lock().unwrap();
+    let phase = state.finish_destruction();
+    let request = state.frame_request;
+    drop(state);
     if let Some(phase) = phase {
         // 登录回调的轮询随 WebView 销毁，关闭它占用的监听端口。
         app.state::<CodexOAuthState>().0.cancel_browser_login();
-        set_dock_visibility(app, false);
+        #[cfg(target_os = "macos")]
+        hide_dock_after_focus(app, request);
+        #[cfg(windows)]
+        let _ = request;
         crate::tray::set_lightweight_checked(app, true);
         log::info!("[app.lightweight] outcome=success action=release");
         if phase == Phase::Rebuilding {
@@ -729,6 +745,23 @@ mod tests {
         assert_eq!(state.finish_destruction(), Some(Phase::TrayOnly));
         state.phase = Phase::Ready;
         assert!(!state.finish_frame(fifth));
+    }
+
+    #[test]
+    fn pending_dock_hide_does_not_hide_a_reopened_window() {
+        let mut state = Lifecycle {
+            phase: Phase::Destroying,
+            ..Default::default()
+        };
+        assert_eq!(state.finish_destruction(), Some(Phase::TrayOnly));
+        let request = state.frame_request;
+        assert!(state.can_hide_dock(request, false));
+        state.phase = Phase::Rebuilding;
+        assert!(state.finish_startup().is_some());
+        assert!(!state.can_hide_dock(request, true));
+        let reopen_request = state.begin_frame();
+        assert!(!state.can_hide_dock(request, false));
+        assert!(state.finish_frame(reopen_request));
     }
 
     /// 首帧脚本靠命令回报：漏注册时主窗口要等兜底超时才可见。

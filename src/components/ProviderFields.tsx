@@ -1,6 +1,5 @@
 import { Activity, Download, Eye, EyeOff, Pencil, Trash2, Wand2 } from "lucide-react";
-import { useState, type ReactNode } from "react";
-import { AppDisclosure } from "./AppDisclosure";
+import type { ReactNode } from "react";
 import { AppSelect } from "./AppSelect";
 import { AppTooltip } from "./AppTooltip";
 import { LoadingSpinner } from "./LoadingSpinner";
@@ -105,7 +104,6 @@ export function ProviderModelFields({ models: fetchedModels, fetching, disabled,
   onApplyModel?: (value: string) => void;
   mappingFields: Array<{
     key: string;
-    advanced?: boolean;
     label: string;
     value: string;
     onChange: (value: string) => void;
@@ -126,8 +124,8 @@ export function ProviderModelFields({ models: fetchedModels, fetching, disabled,
     select: string;
     fetchFirst: string;
     quickSet?: string;
+    quickSetHint?: string;
     mappingTitle?: string;
-    advancedMappingTitle?: string;
     mappingDescription?: string;
     role?: string;
     displayName?: string;
@@ -149,8 +147,6 @@ export function ProviderModelFields({ models: fetchedModels, fetching, disabled,
     if (!optionsByLabel.has(label)) optionsByLabel.set(label, item);
   }
   const modelOptions = [...optionsByLabel].map(([label, value]) => ({ label, value }));
-  const advancedFields = mappingFields.filter((field) => field.advanced);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
   const renderMappingField = (field: (typeof mappingFields)[number]) => {
     const empty = !displayModelLabel(field.value).trim();
     const selected = modelOptions.find((option) => option.label === displayModelLabel(field.value.trim()))?.value ?? null;
@@ -200,7 +196,7 @@ export function ProviderModelFields({ models: fetchedModels, fetching, disabled,
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-2">
           {onApplyModel && labels.quickSet ? (
-            <div className="w-max shrink-0">
+            <div className="w-max shrink-0" title={labels.quickSetHint}>
               <AppSelect
                 value={null}
                 options={models.map((item) => ({ label: item, value: item }))}
@@ -237,17 +233,7 @@ export function ProviderModelFields({ models: fetchedModels, fetching, disabled,
           <span className="meta-xs muted whitespace-nowrap text-center font-medium">{labels.oneMillionColumn ?? labels.oneMillion}</span>
           <span aria-hidden="true" />
         </div>
-        {mappingFields.filter((field) => !field.advanced).map(renderMappingField)}
-        {advancedFields.length > 0 && labels.advancedMappingTitle ? (
-          <AppDisclosure
-            className="provider-model-disclosure border-t border-(--panel-divider)"
-            open={advancedOpen}
-            onOpenChange={setAdvancedOpen}
-            summary={<span className="meta-xs muted font-medium">{labels.advancedMappingTitle}</span>}
-          >
-            {advancedFields.map(renderMappingField)}
-          </AppDisclosure>
-        ) : null}
+        {mappingFields.map(renderMappingField)}
       </div>
     </div>
   );
