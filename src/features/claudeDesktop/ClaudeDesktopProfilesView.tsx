@@ -5,7 +5,7 @@ import { DndContext, DragOverlay, closestCenter } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { createPortal } from "react-dom";
 import { api } from "../../api";
-import { AppSegmentedControl } from "../../components/AppSegmentedControl";
+import { AppTabBar } from "../../components/AppTabBar";
 import { AppTooltip } from "../../components/AppTooltip";
 import { AppSelect } from "../../components/AppSelect";
 import { EmptyStateCard } from "../../components/EmptyStateCard";
@@ -389,25 +389,21 @@ export default function ClaudeDesktopProfilesView({ activeId, status, onChanged,
           </button>
         </div>
       </header>
-      <div className="settings-tab-bar flex items-center gap-1">
-        <AppSegmentedControl role="tablist" label={t("modes.label")} selectedIndex={modes.indexOf(mode)}
-          className="h-[var(--toolbar-control-height)] w-96 max-w-full">
-          {modes.map((id) => {
-            const Icon = icons[id];
-            return (
-              <button key={id} type="button" role="tab" aria-selected={mode === id} className="apple-action-button" onClick={() => setMode(id)}>
-                <Icon size={16} aria-hidden="true" />
-                {t(`modes.${id}`)}
-                {loaded && id !== "aggregate" ? <span className="muted tabular-nums">{id === "direct" ? directItems.length : items.length}</span> : null}
-              </button>
-            );
-          })}
-        </AppSegmentedControl>
+      <div className="flex shrink-0 items-center gap-1">
+        <AppTabBar label={t("modes.label")} selected={mode} onSelect={setMode} items={modes.map((id) => {
+          const Icon = icons[id];
+          return {
+            id,
+            label: t(`modes.${id}`),
+            icon: <Icon size={16} aria-hidden="true" />,
+            count: loaded && id !== "aggregate" ? <span className="muted tabular-nums">{id === "direct" ? directItems.length : items.length}</span> : null,
+          };
+        })} />
         <AppTooltip label={t("modes.label")}>
           <div className="field-subtitle">{t("modes.label")}</div>
           {modes.map((id) => <p key={id} className="muted meta-xs"><strong className="font-semibold">{t(`modes.${id}`)}</strong>{" · "}{t(`modes.${id}Hint`)}</p>)}
         </AppTooltip>
-        <button type="button" className="settings-tab ml-auto flex h-10 items-center gap-1.5 rounded-md px-3 text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]" onClick={() => setDiagnosticsOpen(true)}>
+        <button type="button" className="app-tab ml-auto" onClick={() => setDiagnosticsOpen(true)}>
           <Activity size={16} strokeWidth={2} aria-hidden="true" /><span>{t("diagnostics.title")}</span>
         </button>
       </div>

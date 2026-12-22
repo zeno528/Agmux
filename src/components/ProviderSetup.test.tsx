@@ -9,6 +9,7 @@ import { AppSegmentedControl } from "./AppSegmentedControl";
 import PresetGrid from "./PresetGrid";
 import { AppTabBar } from "./AppTabBar";
 import { AppSearchInput } from "./AppSearchInput";
+import { PageBackHeader } from "./PageBackHeader";
 import { ProviderCreate, ProviderEditorViewSwitch, ProviderPresetControls } from "./ProviderSetup";
 import { api } from "../api";
 import { webInvoke } from "../api/web-mock";
@@ -51,6 +52,13 @@ function elements(node: ReactNode): ReactElement<Props>[] {
   return Children.toArray(node).flatMap((child) => isValidElement<Props>(child) ? [child, ...elements(child.props.children)] : []);
 }
 function click(node: ReactElement<Props>) { (node.props.onClick as () => void)(); }
+function clickBack(tree: ReactNode) {
+  const header = elements(tree).find((node) => node.type === PageBackHeader)!;
+  const back = elements(PageBackHeader(header.props as Parameters<typeof PageBackHeader>[0])).find((node) => node.type === "button")!;
+  expect(back.props["aria-label"]).toBe("返回");
+  click(back);
+}
+
 
 beforeEach(() => {
   setupI18n("zh-CN");
@@ -101,15 +109,36 @@ describe("供应商创建的两步流程", () => {
     });
   });
 
-  it("标题栏视图切换沿用分段控件", () => {
+  it("返回按钮包含标题，并保留禁用和无障碍标签", () => {
+    const onBack = vi.fn();
+    const props = { label: "返回", onBack, children: <span>编辑供应商</span> };
+    const button = PageBackHeader({ ...props, disabled: true });
+    expect(button.type).toBe("button");
+    expect(button.props).toMatchObject({ type: "button", "aria-label": "返回", disabled: true, onClick: onBack });
+    expect(elements(button.props.children).some((node) => node.type === "button")).toBe(false);
+    expect(elements(button).some((node) => node.props.children === "编辑供应商")).toBe(true);
+    click(PageBackHeader(props));
+    expect(onBack).toHaveBeenCalledOnce();
+  });
+
+  it("编辑视图沿用一级导航，并保留选中与禁用状态", () => {
     const onChange = vi.fn();
-    const tree = ProviderEditorViewSwitch({ config: false, disabled: false, onChange });
-    const control = elements(tree).find((node) => node.type === AppSegmentedControl)!;
-    expect(control.props.selectedIndex).toBe(0);
-    const buttons = elements(control).filter((node) => node.type === "button");
-    expect(buttons.map((button) => button.props["aria-pressed"])).toEqual([true, false]);
+    const switchProps = { config: false, disabled: false, onChange };
+    const control = ProviderEditorViewSwitch(switchProps);
+    expect(control.type).toBe(AppTabBar);
+    const renderTabs = (config: boolean, disabled: boolean) => {
+      hooks.cursor = 0;
+      const view = ProviderEditorViewSwitch({ ...switchProps, config, disabled });
+      return elements(AppTabBar(view.props)).filter((node) => node.type === "button");
+    };
+    const buttons = renderTabs(false, false);
+    expect(buttons.map((button) => button.props["aria-current"])).toEqual(["page", undefined]);
+    expect(buttons.map((button) => elements(button).find((item) => item.type === "span" && typeof item.props.children === "string")?.props.children)).toEqual(["常规设置", "配置文件"]);
     click(buttons[1]);
     expect(onChange).toHaveBeenCalledWith(true);
+    const configButtons = renderTabs(true, true);
+    expect(configButtons.map((button) => button.props["aria-current"])).toEqual([undefined, "page"]);
+    expect(configButtons.every((button) => button.props.disabled)).toBe(true);
   });
 
   it.each([
@@ -178,21 +207,16 @@ describe("供应商创建的两步流程", () => {
     }
   });
 
-  it("页签指示条居中占文字宽度的 85%，图标不计入宽度", () => {
-    const props = { items: [{ id: "general", icon: <svg />, label: "常规", count: "（20）" }], selected: "general", onSelect: vi.fn(), label: "设置分区" };
+  it("顶部导航保留图标、标签、计数与选中状态", () => {
+    const props = { items: [{ id: "general", icon: <svg />, label: "常规", count: "（20）" }, { id: "advanced", label: "高级" }], selected: "general", onSelect: vi.fn(), label: "设置分区" };
     const page = AppTabBar(props);
-    const ref = page.props.ref as { current: unknown };
-    ref.current = { querySelector: () => ({ offsetLeft: 80, querySelector: () => ({ offsetLeft: 34, offsetWidth: 28 }) }) };
-    hooks.effects[hooks.effects.length - 1]();
-    hooks.cursor = 0;
-    const updated = AppTabBar(props);
-    const indicator = elements(updated).find((node) => node.props["aria-hidden"] === "true")!;
-    expect(indicator.props.style).toEqual({ transform: "translateX(116.1px)", width: 23.8 });
-    const button = elements(updated).find((node) => node.type === "button")!;
-    expect(elements(button).find((node) => node.type === "span")!.props.children).toBe("常规");
-    expect(renderToStaticMarkup(button)).toContain("</span>（20）");
-    click(button);
-    expect(props.onSelect).toHaveBeenCalledWith("general");
+    const buttons = elements(page).filter((node) => node.type === "button");
+    expect(buttons.map((button) => button.props["aria-current"])).toEqual(["page", undefined]);
+    expect(elements(buttons[0]!).some((node) => node.type === "svg")).toBe(true);
+    expect(elements(buttons[0]!).find((node) => node.type === "span" && typeof node.props.children === "string")!.props.children).toBe("常规");
+    expect(elements(buttons[0]!).some((node) => node.props.children === "（20）")).toBe(true);
+    click(buttons[1]!);
+    expect(props.onSelect).toHaveBeenCalledWith("advanced");
   });
 
   it.each([{ presets: codexPresets }, { presets: claudePresets }])("页头搜索按名称、套餐与官网筛选，叠加分类且支持清空", ({ presets }) => {
@@ -260,7 +284,7 @@ describe("供应商创建的两步流程", () => {
     expect(renderEditor).not.toHaveBeenCalled();
     expect(elements(tree).some((node) => node.type === PresetGrid)).toBe(true);
     expect(elements(tree).some((node) => String(node.props.className).includes("apple-edit-toolbar--footer"))).toBe(false);
-    click(elements(tree).find((node) => node.type === "button" && node.props["aria-label"] === "添加供应商")!);
+    clickBack(tree);
     expect(onBack).toHaveBeenCalledOnce();
     onBack.mockClear();
     const pick = (kind: string) => {
@@ -274,12 +298,12 @@ describe("供应商创建的两步流程", () => {
     click(elements(tree).find((node) => node.type === "button" && node.props.children === "kimi")!);
     tree = render();
     expect(elements(tree).find((node) => node.key === original.key)?.props.className).toBe("hidden");
-    click(elements(tree).find((node) => node.type === "button" && node.props.className === "apple-page-header apple-back-button")!);
+    clickBack(tree);
     expect(onBack).toHaveBeenCalledOnce();
     onBack.mockClear();
     tree = render();
     expect(elements(tree).some((node) => node.type === PresetGrid)).toBe(true);
-    expect(elements(tree).some((node) => node.props["aria-label"] === "添加供应商")).toBe(true);
+    expect(elements(tree).some((node) => node.type === PageBackHeader && node.props.label === "返回")).toBe(true);
     pick("kimi");
     click(elements(tree).find((node) => node.type === "button" && node.props.children === "kimi")!);
     tree = render();
@@ -399,7 +423,7 @@ describe("供应商套餐入口与区域", () => {
       expect(builtin).toHaveBeenCalledExactlyOnceWith("doubao");
       expect(elements(tree).find((node) => node.type === ProviderPresetControls)?.props.baseUrl).toBe(preset.base_url);
       expect(elements(tree).find((node) => node.type === ConfigTextEditor)?.props.value).toContain(preset.base_url);
-      click(elements(tree).find((node) => node.type === "button" && node.props["aria-label"] === "返回")!);
+      clickBack(tree);
       expect(onChangeProvider).toHaveBeenCalledOnce();
       expect(onBack).not.toHaveBeenCalled();
     } finally {
@@ -451,7 +475,7 @@ describe("供应商套餐入口与区域", () => {
     expect(env).toMatchObject({ ANTHROPIC_API_KEY: "fixture-key", ANTHROPIC_MODEL: "fixture-model", EXTRA: "keep" });
     expect(env).not.toHaveProperty("ANTHROPIC_AUTH_TOKEN");
     expect(field(tree, ProviderIdentityFields).name).toBe(customName);
-    click(elements(tree).find((node) => node.type === "button" && node.props["aria-label"] === "返回")!);
+    clickBack(tree);
     expect(onChangeProvider).toHaveBeenCalledOnce();
     expect(onBack).not.toHaveBeenCalled();
     (field(tree, ProviderPresetControls).onSelect as (connection: PresetConnection) => void)(code);

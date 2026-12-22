@@ -1,4 +1,5 @@
-import { ChevronLeft, CodeXml, Save } from "lucide-react";
+import { CodeXml, Save } from "lucide-react";
+import { PageBackHeader } from "../../components/PageBackHeader";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { saveShortcut } from "../../app/saveShortcut";
@@ -112,11 +113,10 @@ export default function McpEdit({ server, initialSource, create = false, onBack 
   return (
     <section className="apple-edit-page mx-auto flex w-full max-w-none flex-col">
       <div className="apple-page-bar apple-page-bar--roomy apple-edit-toolbar apple-edit-toolbar--header justify-between">
-        <button type="button" className="apple-page-header apple-back-button" aria-label={t("edit.back")} onClick={() => onBack()}>
-          <ChevronLeft className="h-4 w-4 shrink-0 text-accent" strokeWidth={2} />
+        <PageBackHeader label={t("edit.back")} onBack={() => onBack()}>
           <SkillTargetLogo target="codex" variant="title" />
           <span className="apple-title">{create ? t("edit.createTitle") : t("edit.editTitle", { name })}</span>
-        </button>
+        </PageBackHeader>
       </div>
 
       <div className="apple-edit-content" aria-busy={loading || undefined}>

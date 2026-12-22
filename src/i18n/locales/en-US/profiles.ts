@@ -124,8 +124,8 @@ export default {
   },
   edit: {
     editorView: "Editor view",
-    formView: "Form",
-    configView: "Config",
+    formView: "General Settings",
+    configView: "Configuration Files",
     back: "Back",
     editTitle: "Edit provider",
     selectProvider: "Select a provider",

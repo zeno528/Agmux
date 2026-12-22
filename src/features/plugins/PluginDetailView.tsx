@@ -1,5 +1,5 @@
-import { ChevronLeft } from "lucide-react";
 import { useEffect, useState } from "react";
+import { PageBackHeader } from "../../components/PageBackHeader";
 import { useTranslation } from "react-i18next";
 import { api } from "../../api";
 import { LoadingSpinner } from "../../components/LoadingSpinner";
@@ -35,10 +35,9 @@ export default function PluginDetailView({ plugin, onBack }: { plugin: PluginSum
   return (
     <section className="apple-edit-page mx-auto flex w-full max-w-none flex-col">
       <div className="apple-page-bar apple-page-bar--roomy apple-edit-toolbar apple-edit-toolbar--header">
-        <button type="button" className="apple-page-header apple-back-button" aria-label={t("nav.backToPlugins")} onClick={onBack}>
-          <ChevronLeft className="h-4 w-4 shrink-0 text-accent" strokeWidth={2} />
+        <PageBackHeader label={t("nav.backToPlugins")} onBack={onBack}>
           <span className="apple-title">{plugin.display_name ?? plugin.name}</span>
-        </button>
+        </PageBackHeader>
       </div>
       <div className="apple-edit-content">
         <div className="apple-edit-surface">

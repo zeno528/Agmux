@@ -8,7 +8,7 @@ import type { AppState } from "../../types";
 
 export type PluginHeaderState = { title: ReactNode; editing?: boolean };
 
-/// 与 MCP 一样把页头留在父层，切换客户端时保留滑块实例。
+/// 与 MCP 一样把页头和客户端导航留在父层。
 export default function PluginsView({ state, activationEpoch, popEpoch }: { state: AppState; activationEpoch: number; popEpoch: number }) {
   const { t } = useTranslation("plugins");
   const [target, setTarget] = useState<ClientTarget>("codex");
@@ -22,20 +22,21 @@ export default function PluginsView({ state, activationEpoch, popEpoch }: { stat
       {!header?.editing ? (
         <header className="apple-page-bar justify-between gap-3">
           {header?.title}
-          <ClientTargetSwitch
-            key="target-switch"
-            className="ml-auto"
-            value={target}
-            onChange={(next) => {
-              if (next === target) return;
-              if (contentRef.current) contentRef.current.scrollTop = 0;
-              if (next === "claude") setClaudeVisited(true);
-              setTarget(next);
-            }}
-            label={t("target.label")}
-            labels={{ codex: t("target.codex"), claude: t("target.claude") }}
-          />
         </header>
+      ) : null}
+      {!header?.editing ? (
+        <ClientTargetSwitch
+          key="target-switch"
+          value={target}
+          onChange={(next) => {
+            if (next === target) return;
+            if (contentRef.current) contentRef.current.scrollTop = 0;
+            if (next === "claude") setClaudeVisited(true);
+            setTarget(next);
+          }}
+          label={t("target.label")}
+          labels={{ codex: t("target.codex"), claude: t("target.claude") }}
+        />
       ) : null}
       <div ref={contentRef} className={header?.editing ? "contents" : "apple-edit-content"}>
         <Activity mode={target === "codex" ? "visible" : "hidden"}>

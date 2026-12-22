@@ -121,8 +121,9 @@ describe("MCP 操作入口", () => {
       const children = Children.toArray(tree.props.children) as ReactElement<{ children: ReactNode }>[];
       const header = children[0];
       const content = children[children.length - 1];
-      const toolbar = Children.toArray(header!.props.children)[1] as ReactElement<{ children: ReactNode }>;
-      const control = Children.toArray(toolbar.props.children).find((child) => isValidElement(child) && child.type === McpTargetSwitch) as ReactElement<Parameters<typeof McpTargetSwitch>[0]>;
+      const control = Children.toArray(tree.props.children)[1];
+      if (!isValidElement<Parameters<typeof McpTargetSwitch>[0]>(control)) throw new Error("Missing client navigation");
+      expect(control.type).toBe(McpTargetSwitch);
       frames.push({ headerType: header!.type, switchType: control.type, key: control.key, value: control.props.value, contentKey: content!.key });
       if (control.props.value === "codex") control.props.onChange("claude");
       return null;
@@ -137,18 +138,16 @@ describe("MCP 操作入口", () => {
     expect(viewSource.match(/<McpTargetSwitch\b/g)).toHaveLength(1);
   });
 
-  it("客户端页签复用共享滑块，保留图标、选中语义和页头尺寸", () => {
+  it("客户端导航保留图标、选中语义和差异数量", () => {
     setupI18n("zh-CN");
     setMcpDiffBadge({ count: 7, error: false });
     setMcpDiffBadge({ count: 8, error: false }, "claude");
     for (const [index, value] of (["codex", "claude"] as const).entries()) {
       const html = renderToStaticMarkup(createElement(McpTargetSwitch, { value, onChange: () => undefined }));
-      expect(html).toContain('class="app-segmented-control mcp-target-switch h-[var(--toolbar-control-height)] shrink-0"');
-      expect(html).toContain('role="tablist"');
-      expect(html).toContain(`style="--segment-count:2;--segment-index:${index}"`);
-      const tabs = [...html.matchAll(/<button[^>]*role="tab"[^>]*aria-selected="(true|false)"[^>]*>(.*?)<\/button>/g)];
+      expect(html).toContain('<nav class="app-tab-bar"');
+      const tabs = [...html.matchAll(/<button([^>]*)>(.*?)<\/button>/g)];
       expect(tabs).toHaveLength(2);
-      tabs.forEach((tab, tabIndex) => expect(tab[1]).toBe(tabIndex === index ? "true" : "false"));
+      tabs.forEach((tab, tabIndex) => expect(tab[1]!.includes('aria-current="page"')).toBe(tabIndex === index));
       // 页签图标保持清晰：Codex 用正文色，Claude 用品牌色。
       expect(tabs[0]![2]).toContain("text-(--text-primary)");
       expect(tabs[1]![2]).toContain("text-(--brand-claude)");
@@ -160,9 +159,6 @@ describe("MCP 操作入口", () => {
     }
     setMcpDiffBadge({ count: 0, error: false });
     setMcpDiffBadge({ count: 0, error: false }, "claude");
-    const styles = readFileSync(new URL("../../style.css", import.meta.url), "utf8");
-    expect(styles).toContain(".mcp-target-switch .apple-count-badge {");
-    expect(styles).toContain("position: static;");
   });
 
   it("两个客户端共用编辑标题、按钮、通知和卸载确认文案", () => {

@@ -100,20 +100,21 @@ describe("插件搜索", () => {
 
 });
 
-it("切换插件引擎时保留滑块并重置正文滚动", async () => {
+it("切换插件引擎时保留导航并重置正文滚动", async () => {
   setupI18n("zh-CN");
   const state = await webInvoke<AppState>("get_state");
   const frames: ReactElement<Parameters<typeof ClientTargetSwitch>[0]>[] = [];
   const panels: ReactElement<{ mode: string; children: ReactNode }>[][] = [];
   function Capture() {
     const tree = PluginsView({ state, activationEpoch: 0, popEpoch: 0 });
-    const header = Children.toArray(tree.props.children)[0] as ReactElement<{ children: ReactNode }>;
-    const control = Children.toArray(header.props.children).find((child) => isValidElement(child) && child.type === ClientTargetSwitch) as typeof frames[number];
+    const children = Children.toArray(tree.props.children);
+    const control = children[1] as typeof frames[number];
+    expect(control.type).toBe(ClientTargetSwitch);
     frames.push(control);
-    const content = Children.toArray(tree.props.children)[1] as ReactElement<{ children: ReactNode }>;
+    const content = children[2] as ReactElement<{ children: ReactNode }>;
     panels.push(Children.toArray(content.props.children).filter((child) => isValidElement(child) && child.type === Activity) as typeof panels[number]);
     if (control.props.value === "codex") {
-      const content = Children.toArray(tree.props.children)[1] as ReactElement<{ ref: { current: { scrollTop: number } | null } }>;
+      const content = children[2] as ReactElement<{ ref: { current: { scrollTop: number } | null } }>;
       const scrollContent = { scrollTop: 240 };
       content.props.ref.current = scrollContent;
       control.props.onChange("codex");

@@ -1,4 +1,5 @@
-import { ChevronLeft, ChevronRight, CodeXml, Settings } from "lucide-react";
+import { ChevronRight } from "lucide-react";
+import { PageBackHeader } from "./PageBackHeader";
 import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { presetConnectionName, presetConnections, presetEntries, presetEntryCategory, presetRegionName, type ClientPreset, type PresetConnection } from "../presets";
@@ -14,12 +15,16 @@ export function ProviderEditorViewSwitch({ config, disabled, onChange }: {
   onChange: (config: boolean) => void;
 }) {
   const { t } = useTranslation("profiles");
-  return <div className="ml-auto shrink-0">
-    <AppSegmentedControl selectedIndex={config ? 1 : 0} label={t("edit.editorView")} className="h-[var(--toolbar-control-height)] w-44">
-      <button type="button" className="flex items-center justify-center gap-1.5 text-sm" aria-pressed={!config} disabled={disabled} onClick={() => onChange(false)}><Settings size={14} aria-hidden="true" />{t("edit.formView")}</button>
-      <button type="button" className="flex items-center justify-center gap-1.5 text-sm" aria-pressed={config} disabled={disabled} onClick={() => onChange(true)}><CodeXml size={14} aria-hidden="true" />{t("edit.configView")}</button>
-    </AppSegmentedControl>
-  </div>;
+  return <AppTabBar
+    selected={config ? "config" : "form"}
+    label={t("edit.editorView")}
+    disabled={disabled}
+    onSelect={(view) => onChange(view === "config")}
+    items={[
+      { id: "form", label: t("edit.formView") },
+      { id: "config", label: t("edit.configView") },
+    ]}
+  />;
 }
 
 export function ProviderCreate({ presets, onBack, children }: {
@@ -38,10 +43,9 @@ export function ProviderCreate({ presets, onBack, children }: {
   return <>
     {picking ? <section className="apple-scroll-page mx-auto flex w-full max-w-none flex-col">
       <header className="apple-page-bar apple-page-bar--roomy apple-edit-toolbar apple-edit-toolbar--header">
-        <button type="button" className="apple-page-header apple-back-button" aria-label={backLabel} onClick={onBack}>
-          <ChevronLeft size={16} strokeWidth={2} className="shrink-0 text-accent" aria-hidden="true" />
+        <PageBackHeader label={t("edit.back")} onBack={onBack}>
           <span className="apple-title">{backLabel}</span>
-        </button>
+        </PageBackHeader>
         <AppSearchInput className="ml-auto w-64" value={query} onChange={setQuery} placeholder={t("edit.searchProviders")} />
       </header>
       <AppTabBar selected={category} onSelect={setCategory} label={t("edit.selectProvider")} items={[

@@ -44,8 +44,11 @@
   --text-secondary-rgb: 60 60 67;
   --text-secondary-opacity: 0.68;
   --text-secondary: rgb(var(--text-secondary-rgb) / var(--text-secondary-opacity));
-  /* 全局交互高亮：复用侧边栏原有的悬停与激活底色。 */
+  /* 通用选项及悬停控件高亮。导航单独使用一致的交互层次。 */
   --hover-bg: rgb(0 0 0 / 0.05);
+  --nav-hover-bg: rgb(0 0 0 / 0.03);
+  --nav-pressed-bg: rgb(0 0 0 / 0.06);
+  --nav-active-bg: rgb(0 0 0 / 0.09);
   --active-bg: var(--tile-bg);
   --sidebar-bg: var(--panel-bg);
   /* 侧栏悬停浮标反色：浅色主题用深色墨卡，深色主题用白卡（见 :root.dark）。 */
@@ -122,7 +125,7 @@
   --motion-popover: 200ms;
   --motion-popover-in: cubic-bezier(0.23, 1, 0.32, 1);
   --motion-popover-out: cubic-bezier(0.22, 1, 0.36, 1);
-  /* 主题滑块与设置导航横条共用同一滑动节奏。 */
+  /* 表单分段切换的滑动节奏。 */
   --motion-segment-slide: 340ms cubic-bezier(0.22, 1, 0.36, 1);
   /* 页面顶部栏与底部操作栏统一高度 */
   --toolbar-height: 3.625rem;
@@ -163,6 +166,9 @@
   --text-primary: #ffffff;
   --text-secondary-rgb: 255 255 255;
   --hover-bg: rgb(255 255 255 / 0.08);
+  --nav-hover-bg: rgb(255 255 255 / 0.06);
+  --nav-pressed-bg: rgb(255 255 255 / 0.10);
+  --nav-active-bg: rgb(255 255 255 / 0.15);
   --sidebar-bg: var(--panel-bg);
   --flyout-bg: #ffffff;
   --flyout-fg: #1a1d1f;
@@ -482,32 +488,64 @@ button.plan-badge[aria-pressed="true"] { border-color: var(--accent); }
   line-height: 1.35;
 }
 
-/* 设置页顶栏导航：分区统一使用清晰的中高字重 */
-.settings-tab {
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  line-height: 1.35;
-}
-
-/* 横条按文字宽度的 85% 居中，复用主题控件的滑动节奏。 */
-.settings-tab-indicator {
-  position: absolute;
-  bottom: 6px;
-  left: 0;
-  height: 3.5px;
-  border-radius: 999px;
-  pointer-events: none;
-  background: var(--text-primary);
-  transition: transform var(--motion-segment-slide), width var(--motion-segment-slide);
-}
-
-.settings-tab-bar {
-  position: relative;
+/* 页面顶部标签：独立的选中底色，不占用额外轨道或边框。 */
+.app-tab-bar {
+  display: flex;
   flex-shrink: 0;
-  z-index: 1;
-  background: var(--main-surface-bg);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
 }
+
+/* 只在导航控件使用共享的悬停、按下与选中状态。 */
+.app-tab {
+  position: relative;
+  display: inline-flex;
+  height: 2rem;
+  align-items: center;
+  gap: 0.375rem;
+  padding-inline: 0.625rem;
+  border-radius: var(--radius-control-sm);
+  color: var(--text-secondary);
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color var(--motion-fast) ease-out, color var(--motion-fast) ease-out;
+}
+
+/* 用选中字重预留标签宽度，切换 English 等长文案时相邻项不跳动。 */
+.app-tab__label { display: inline-grid; }
+.app-tab__label > span,
+.app-tab__label::after { grid-area: 1 / 1; }
+.app-tab__label::after {
+  content: attr(data-label);
+  font-weight: 600;
+  visibility: hidden;
+}
+.app-tab__count { display: inline-flex; align-items: center; font-weight: 500; }
+
+.apple-page-bar:has(.apple-page-header) + .app-tab-bar {
+  margin-top: 0.375rem;
+}
+
+:is(.app-tab, .apple-sidebar-nav-button):where(:enabled):hover {
+  background: var(--nav-hover-bg);
+  color: var(--text-primary);
+}
+
+:is(.app-tab, .apple-sidebar-nav-button):where(:enabled):active {
+  background: var(--nav-pressed-bg);
+}
+
+:is(.app-tab, .apple-sidebar-nav-button):is([aria-current="page"], [aria-pressed="true"]) {
+  background: var(--nav-active-bg);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.app-tab[data-applied="true"] { color: var(--accent); }
+.app-tab:disabled { opacity: 0.5; }
+:is(.app-tab, .apple-sidebar-nav-button):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 /* 最小元信息（卡片时间戳、备份记录摘要）：第五级字号，不属于正文层级。
    只设字号不设行高，需要宽松行距的场合自行叠 leading-* */
@@ -1461,8 +1499,6 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   gap: 0.625rem;
 }
 
-.management-page-title--compact { gap: 0.375rem; }
-
 .management-page-title__label {
   display: inline-flex;
   min-width: 0;
@@ -1488,12 +1524,6 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   margin-inline: calc(-1 * var(--gap-main));
   margin-top: calc(-1 * var(--main-top-inset));
   padding-inline: var(--gap-main);
-}
-
-/* 页头右侧固定槽位在长标题页面可收缩，避免切页时操作区换行造成上下跳动 */
-.apple-page-bar > .w-full.max-w-2xl {
-  flex: 1 1 0%;
-  min-width: 0;
 }
 
 /* 标题栏与下方内容的间距走外边距：不再用内边距，避免压缩统一高度的垂直居中空间 */
@@ -1636,7 +1666,6 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
 .desktop-diagnostics__facts dd { margin-top: 0.25rem; overflow-wrap: anywhere; }
 .desktop-diagnostics__fact-value { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; min-height: 1.5rem; }
 .desktop-diagnostics__restart { border-inline-start: 2px solid var(--warning); padding-inline-start: var(--gap-actions); }
-.desktop-diagnostics__activity .settings-tab-bar { background: transparent; }
 .desktop-diagnostics__filter { display: inline-flex; align-items: center; gap: 0.375rem; }
 .desktop-diagnostics__totals { display: flex; flex-wrap: wrap; gap: var(--gap-actions) var(--gap-card); padding-block: var(--gap-actions); }
 .desktop-diagnostics__totals dd { margin-top: 0.125rem; font-variant-numeric: tabular-nums; }
@@ -1733,24 +1762,30 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
 /* 字段标题旁的小按钮保留点击高度，不撑高标题行。 */
 .field-label + .apple-inline-btn { margin-block: -0.125rem; }
 
-/* 编辑类页面的统一返回按钮（ProfileEdit / ProfileIconEdit 共用） */
-.apple-page-header {
-  display: flex;
-  height: var(--toolbar-control-height);
+/* 箭头和标题共用返回热区，箭头利用左留白，标题仍与正文对齐。 */
+.apple-back-button {
+  display: inline-flex;
+  min-width: 0;
+  max-width: calc(100% + 1.625rem);
+  height: 2rem;
   align-items: center;
+  gap: 0.25rem;
+  margin-inline-start: -1.625rem;
+  padding-inline: 0.375rem;
+  border-radius: var(--radius-control-sm);
+  color: inherit;
+  text-align: start;
+  background: transparent;
+  transition: background-color var(--motion-fast) ease-out;
 }
 
-.apple-back-button {
-  display: flex;
-  width: fit-content;
-  align-items: center;
-  gap: 0.375rem;
-  border-radius: var(--radius-control);
-  background: transparent;
-  padding: 0.25rem 0.5rem 0.25rem 0.25rem;
-  text-align: left;
-  transition: background-color 150ms ease-out;
-}
+.apple-back-button > svg { flex-shrink: 0; color: var(--accent); }
+.apple-back-button__content { display: inline-flex; min-width: 0; align-items: center; gap: 0.375rem; }
+.apple-back-button__content > svg { flex-shrink: 0; }
+.apple-back-button__content .apple-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.apple-back-button:enabled:hover { background: var(--nav-hover-bg); }
+.apple-back-button:enabled:active { background: var(--nav-pressed-bg); }
+.apple-back-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 .codex-status-control {
   display: inline-flex;
@@ -2025,7 +2060,7 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   background: transparent;
 }
 
-:is(.apple-back-button, .apple-action-button--plain, .plugin-toolbar > .apple-action-button, .codex-status__action):is(:hover, :focus-visible):not(:disabled) {
+:is(.apple-action-button--plain, .plugin-toolbar > .apple-action-button, .codex-status__action):is(:hover, :focus-visible):not(:disabled) {
   background: var(--hover-bg);
 }
 
@@ -2051,8 +2086,8 @@ body:is(.drag-active, :has(.profile-model-popover[data-open="true"] .reasoning-e
   line-height: 1;
 }
 
-/* MCP 差异数跟在客户端名称之后，保留小圆徽标且不覆盖 Logo。 */
-.mcp-target-switch .apple-count-badge {
+/* 标签内徽标跟在名称之后，保留小圆徽标且不覆盖 Logo。 */
+.app-tab .apple-count-badge {
   position: static;
   flex-shrink: 0;
   min-width: 0.875rem;

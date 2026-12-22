@@ -1,4 +1,5 @@
-import { Activity, ChevronLeft, CircleAlert, CircleCheck, Settings2, Undo2 } from "lucide-react";
+import { Activity, CircleAlert, CircleCheck, Settings2, Undo2 } from "lucide-react";
+import { PageBackHeader } from "../../components/PageBackHeader";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { saveShortcut } from "../../app/saveShortcut";
@@ -106,15 +107,13 @@ function GatewayActivity({ activity }: { activity: Diagnostics["activity"] }) {
 
   return <section aria-labelledby="desktop-activity-title" className="panel desktop-diagnostics__panel desktop-diagnostics__activity">
     <header className="desktop-diagnostics__heading">
-      <div className="flex flex-wrap items-center gap-3">
-        <h2 id="desktop-activity-title" className="title-sm">{t("diagnostics.session")}</h2>
-        <AppTabBar items={[{ id: "requests", label: t("diagnostics.requests") }, { id: "usage", label: t("diagnostics.usage") }]} selected={tab} onSelect={setTab} label={t("diagnostics.details")} />
-      </div>
+      <h2 id="desktop-activity-title" className="title-sm">{t("diagnostics.session")}</h2>
       <div className="flex flex-wrap items-center gap-3">
         {showingRequests && (failures.length > 0 || onlyFailures) ? <label className="desktop-diagnostics__filter"><input type="checkbox" checked={onlyFailures} onChange={(event) => setOnlyFailures(event.target.checked)} />{t("diagnostics.onlyFailures", { count: failures.length })}</label> : null}
         {activity.started_at_ms !== null ? <span className="desktop-diagnostics__meta">{t("diagnostics.since", { time: new Date(activity.started_at_ms).toLocaleTimeString() })}</span> : null}
       </div>
     </header>
+    <AppTabBar items={[{ id: "requests", label: t("diagnostics.requests") }, { id: "usage", label: t("diagnostics.usage") }]} selected={tab} onSelect={setTab} label={t("diagnostics.details")} />
     {tab === "usage" && totals.requests > 0 ? <dl className="desktop-diagnostics__totals">
       <div><dt>{t("diagnostics.totalCalls")}</dt><dd>{number(totals.requests)}</dd></div>
       <div><dt>{t("diagnostics.completedCalls")}</dt><dd>{number(totals.completed)}</dd></div>
@@ -209,10 +208,9 @@ export default function ClaudeDesktopDiagnostics({ profiles, activeId, restartin
 
   return <section className="apple-edit-page desktop-diagnostics mx-auto flex w-full max-w-none flex-col">
     <div className="apple-page-bar apple-edit-toolbar apple-edit-toolbar--header">
-      <h1><button type="button" className="apple-page-header apple-back-button" aria-label={t("edit.back", { ns: "profiles" })} onClick={onBack}>
-        <ChevronLeft className="h-4 w-4 shrink-0 text-accent" strokeWidth={2} aria-hidden="true" />
+      <h1><PageBackHeader label={t("edit.back", { ns: "profiles" })} onBack={onBack}>
         <span className="apple-title">{t("diagnostics.title")}</span>
-      </button></h1>
+      </PageBackHeader></h1>
       <div className="flex flex-wrap items-center gap-2">
         {/* 接入级的两个常驻控制：切回官方推理罕用、放左；网关设置常规、放右。置灰时用 title 说明原因 */}
         <button type="button" className="apple-action-button" disabled={!restoreAvailable} title={restoreAvailable ? t("status.restoreTitle") : t("status.restoreUnavailable")} onClick={onRestore}>

@@ -144,7 +144,7 @@ describe("页头状态与运行状态入口", () => {
     expect(source).toContain('{desktopAction === "start" ? <LoadingSpinner size="md" />');
     expect(source).not.toContain('aria-haspopup="menu"');
     // 运行状态入口沿用标签项外观，不套页头的药丸按钮
-    expect(source).toContain('className="settings-tab ml-auto flex h-10 items-center gap-1.5 rounded-md px-3 text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"');
+    expect(source).toContain('className="app-tab ml-auto"');
     expect(source).not.toContain("apple-action-button--small");
     // 卡片高亮 = 当前标签模式已生效 且 这张卡就是生效项；"是否在用"（active）与高亮分离
     expect(source).toContain("active={profile.id === activeId} live={mode === status.mode && profile.id === activeId}");

@@ -1,6 +1,7 @@
 /** Skill 页文案。 */
 export default {
   installedCount: "已安装 {{count}}",
+  clientFilter: "客户端筛选",
   filterByClient: "按 {{client}} 查看 Skill（已启用 {{count}}）",
   nameColumn: "名称",
   searchPlaceholder: "搜索 Skill…",

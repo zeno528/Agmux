@@ -1,6 +1,7 @@
 /** Skills page strings. */
 export default {
   installedCount: "Installed {{count}}",
+  clientFilter: "Filter by client",
   filterByClient: "View Skills for {{client}} ({{count}} enabled)",
   nameColumn: "Name",
   searchPlaceholder: "Search Skills...",

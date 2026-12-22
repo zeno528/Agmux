@@ -6,7 +6,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { FeedbackProvider } from "../../app/Feedback";
 import { setSkillsCache } from "../../app/managementDataCache";
 import { setupI18n } from "../../i18n";
-import type { SkillSummary } from "../../types";
+import { AppTabBar } from "../../components/AppTabBar";
+import type { SkillTool, SkillSummary } from "../../types";
 import SkillsView, { selectableSkillPaths, SkillRow } from "./SkillsView";
 
 const viewSource = readFileSync(new URL("./SkillsView.tsx", import.meta.url), "utf8");
@@ -54,11 +55,12 @@ describe("Skill 双端开关", () => {
       { ...skill, name: "omega", enabled: true, claude_enabled: false },
     ]);
     const frames: unknown[] = [];
-    const clicks = [0, 1, 1];
+    const clicks = [1, 0, 0];
     function Capture() {
       const tree = SkillsView({ activationEpoch: 0, popEpoch: 0 });
       const nodes = elements(tree);
-      const buttons = nodes.filter((node) => node.type === "button" && node.props["aria-pressed"] !== undefined);
+      const navigation = nodes.find((node) => node.type === AppTabBar) as ReactElement<Parameters<typeof AppTabBar<SkillTool>>[0]>;
+      const buttons = elements(AppTabBar(navigation.props)).filter((node) => node.type === "button");
       const headers = nodes.filter((node) => node.type === "th").slice(1, -1);
       const rows = nodes.filter((node) => node.type === SkillRow);
       frames.push({ pressed: buttons.map((node) => node.props["aria-pressed"]), columns: headers.map((node) => node.props.children), names: rows.map((row) => row.props.skill?.name) });
@@ -70,8 +72,8 @@ describe("Skill 双端开关", () => {
     setSkillsCache([]);
     expect(frames).toEqual([
       { pressed: [false, false], columns: ["Claude", "Codex"], names: ["alpha", "beta", "gamma", "omega"] },
-      { pressed: [true, false], columns: ["Claude"], names: ["beta", "gamma", "alpha", "omega"] },
-      { pressed: [false, true], columns: ["Codex"], names: ["gamma", "omega", "alpha", "beta"] },
+      { pressed: [false, true], columns: ["Claude"], names: ["beta", "gamma", "alpha", "omega"] },
+      { pressed: [true, false], columns: ["Codex"], names: ["gamma", "omega", "alpha", "beta"] },
       { pressed: [false, false], columns: ["Claude", "Codex"], names: ["alpha", "beta", "gamma", "omega"] },
     ]);
     expect(html).toContain('<div class="apple-edit-content"><table');

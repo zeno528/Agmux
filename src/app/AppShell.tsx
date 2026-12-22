@@ -145,7 +145,7 @@ type SidebarGroup = { key: string; items: { view: AppView; labelKey: SidebarLabe
 function AppSidebar({ view, sidebarGroups }: { view: AppView; sidebarGroups: SidebarGroup[] }) {
   const sidebar = useSidebar();
   const { t } = useTranslation();
-  const navClass = "apple-sidebar-nav-button app-selection-state";
+  const navClass = "apple-sidebar-nav-button";
   return (
     <aside data-tauri-drag-region={!isMacWindow} className={`apple-sidebar relative flex h-full shrink-0 flex-col ${sidebar.sidebarCollapsed ? "apple-sidebar--collapsed" : ""}`}>
       <div className="apple-sidebar-brand-row" data-tauri-drag-region={!isMacWindow} onMouseLeave={() => sidebar.setSidebarFlyoutArmed(true)}>
@@ -181,7 +181,7 @@ function AppSidebar({ view, sidebarGroups }: { view: AppView; sidebarGroups: Sid
               {group.items.map((item) => {
                 const label = t(item.labelKey);
                 const statusText = item.syncFailed ? t("sidebar.syncFailed") : item.statusText;
-                return <button key={item.view} type="button" className={navClass} data-active={view === item.view ? "true" : undefined} aria-label={statusText ? `${label} · ${statusText}` : label} onClick={item.onSelect} onMouseEnter={() => sidebar.setSidebarFlyoutArmed(true)}>
+                return <button key={item.view} type="button" className={navClass} aria-current={view === item.view ? "page" : undefined} aria-label={statusText ? `${label} · ${statusText}` : label} onClick={item.onSelect} onMouseEnter={() => sidebar.setSidebarFlyoutArmed(true)}>
                   <span className="relative flex shrink-0">
                     {item.icon}
                     {item.syncFailed ? <span className="apple-count-badge" aria-hidden="true">!</span> : statusText ? <span className="apple-sidebar-update-dot" aria-hidden="true" /> : null}

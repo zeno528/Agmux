@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { ChevronLeft, CodeXml, Eraser, FileBraces, Save } from "lucide-react";
+import { PageBackHeader } from "../../components/PageBackHeader";
+import { CodeXml, Eraser, FileBraces, Save } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { saveShortcut } from "../../app/saveShortcut";
 import { api } from "../../api";
@@ -80,10 +81,9 @@ export default function ClaudeCommonTemplateEdit({ sourceText, onBack }: {
   return (
     <section className="apple-edit-page mx-auto flex w-full max-w-none flex-col">
       <header className="apple-page-bar apple-page-bar--roomy apple-edit-toolbar apple-edit-toolbar--header">
-        <button type="button" className="apple-page-header apple-back-button" aria-label={tProfiles("edit.back")} disabled={saving} onClick={onBack}>
-          <ChevronLeft className="h-4 w-4 shrink-0 text-accent" strokeWidth={2} />
+        <PageBackHeader label={tProfiles("edit.back")} disabled={saving} onBack={onBack}>
           <span className="apple-title">{t("commonTemplate.title")}</span>
-        </button>
+        </PageBackHeader>
       </header>
       <div className="apple-edit-content provider-config-view">
         <div className="apple-edit-surface">

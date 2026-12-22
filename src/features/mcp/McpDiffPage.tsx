@@ -1,4 +1,5 @@
-import { ChevronLeft, Check, CircleAlert, GitCompare, Undo2 } from "lucide-react";
+import { Check, CircleAlert, GitCompare, Undo2 } from "lucide-react";
+import { PageBackHeader } from "../../components/PageBackHeader";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -115,12 +116,11 @@ export default function McpDiffPage({ target, preview, previewError, configInval
     <section className="apple-edit-page mx-auto flex w-full max-w-none flex-col">
       <div className="apple-page-bar apple-edit-toolbar apple-edit-toolbar--header justify-between">
         <div className="flex min-w-0 items-center gap-2">
-          <button type="button" className="apple-page-header apple-back-button" onClick={onBack}>
-            <ChevronLeft className="h-4 w-4 shrink-0 text-accent" />
+          <PageBackHeader label={t("edit.back")} onBack={onBack}>
             <SkillTargetLogo target={target} variant="title" />
             <span className="apple-title">{t("diff.title")}</span>
             {!previewError ? <span className="apple-chip">{entries.length}</span> : null}
-          </button>
+          </PageBackHeader>
           <AppTooltip label={t("diff.help.title")}>
               <div className="field-subtitle">{t("diff.help.title")}</div>
               <p className="muted meta-xs"><strong className="font-semibold text-(--danger)">{t("diff.help.red.keyword")}</strong>{t("diff.help.red.text")}</p>

@@ -193,9 +193,9 @@ describe("SettingsSections", () => {
     expect(settingsSectionsSource).not.toContain('className="app-logo h-13 w-13 shrink-0"');
   });
 
-  it("设置顶部标签栏底线复用全局分割线", () => {
+  it("设置顶部标签栏复用全局导航", () => {
     expect(settingsViewSource).toContain("<AppTabBar<SettingsSection>");
-    expect(styles).toContain(".settings-tab-bar {");
+    expect(styles).toContain(".app-tab-bar {");
     expect(settingsViewSource).not.toContain("border-b border-[var(--panel-divider)]");
     expect(settingsViewSource).not.toContain("border-b border-[var(--panel-border)]");
   });

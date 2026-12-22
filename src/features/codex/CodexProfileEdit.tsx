@@ -1,4 +1,5 @@
-import { ChevronLeft, CodeXml, Download, ExternalLink, FileBraces, Save, Settings, Webhook } from "lucide-react";
+import { CodeXml, Download, ExternalLink, FileBraces, Save, Settings, Webhook } from "lucide-react";
+import { PageBackHeader } from "../../components/PageBackHeader";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { saveShortcut } from "../../app/saveShortcut";
@@ -609,9 +610,9 @@ function CodexProfileEditor({
   return (
     <section className="apple-edit-page mx-auto flex w-full max-w-none flex-col">
       <div className="apple-page-bar apple-page-bar--roomy apple-edit-toolbar apple-edit-toolbar--header">
-        <button type="button" className="apple-page-header apple-back-button" aria-label={t("edit.back")} onClick={create ? onChangeProvider : onBack}><ChevronLeft className="h-4 w-4 shrink-0 text-accent" strokeWidth={2} aria-hidden="true" /><span className="apple-title">{create ? t("toolbar.addProvider") : t("edit.editTitle")}</span></button>
-        <ProviderEditorViewSwitch config={configView} disabled={saving || (create ? !presetFragment : !detail)} onChange={setConfigView} />
+        <PageBackHeader label={t("edit.back")} onBack={create ? onChangeProvider : onBack}><span className="apple-title">{create ? t("toolbar.addProvider") : t("edit.editTitle")}</span></PageBackHeader>
       </div>
+      <ProviderEditorViewSwitch config={configView} disabled={saving || (create ? !presetFragment : !detail)} onChange={setConfigView} />
       <div className={`apple-edit-content ${configView ? "hidden!" : ""}`} inert={configView}>
         {loadError ? <p className="muted mt-4 text-sm">{loadError}{create ? <button type="button" className="apple-inline-btn ml-2" onClick={() => void selectPreset()}>{t("edit.retryTemplate")}</button> : null}</p> : null}
         <div className="apple-edit-surface">

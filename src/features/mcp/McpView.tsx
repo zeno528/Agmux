@@ -56,7 +56,6 @@ export function McpTargetSwitch({ value, onChange }: { value: McpTarget; onChang
   const badges = { codex: mcpDiffBadgeText(codexBadge), claude: mcpDiffBadgeText(claudeBadge) };
   return (
     <ClientTargetSwitch
-      className="mcp-target-switch"
       value={value}
       onChange={onChange}
       label={t("target.label")}
@@ -643,7 +642,7 @@ export default function McpView({ activationEpoch, popEpoch }: { activationEpoch
   const [header, setHeader] = useState<McpHeaderState | null>(null);
   const targetBadge = useSyncExternalStore(subscribeMcpDiffBadge, () => getMcpDiffBadge(target), () => getMcpDiffBadge(target));
 
-  // 客户端仅上报页头数据；切换器在父层保持同一实例，CSS 才能从旧位置过渡到新位置。
+  // 客户端仅上报页头数据，切换器在父层保持同一实例。
   return (
     <section className={header?.editing ? "contents" : "apple-scroll-page mx-auto w-full max-w-none"}>
       {!header?.editing ? (
@@ -654,15 +653,13 @@ export default function McpView({ activationEpoch, popEpoch }: { activationEpoch
             count={header?.count}
             countLabel={header?.count !== undefined ? t("list.serverCount", { count: header.count }) : undefined}
           />
-          <div className="flex w-full max-w-2xl flex-wrap items-center justify-end gap-2">
-            <McpTargetSwitch key="target-switch" value={target} onChange={setTarget} />
-            <button type="button" className="apple-action-button apple-action-button--plain" disabled={!header} onClick={header?.onCreate}>
-              <Plus className="h-4 w-4" strokeWidth={2} />
-              {t("list.addServer")}
-            </button>
-          </div>
+          <button type="button" className="apple-action-button apple-action-button--plain" disabled={!header} onClick={header?.onCreate}>
+            <Plus className="h-4 w-4" strokeWidth={2} />
+            {t("list.addServer")}
+          </button>
         </header>
       ) : null}
+      {!header?.editing ? <McpTargetSwitch key="target-switch" value={target} onChange={setTarget} /> : null}
       {!header?.editing && mcpDiffBadgeText(targetBadge) ? (
         <div className="flex items-center gap-3 rounded-[var(--radius-control)] px-3 py-2">
           <GitCompare className="h-4 w-4 shrink-0 text-accent" strokeWidth={2} />

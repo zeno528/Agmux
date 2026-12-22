@@ -1,4 +1,5 @@
-import { ChevronLeft, Save } from "lucide-react";
+import { Save } from "lucide-react";
+import { PageBackHeader } from "../../components/PageBackHeader";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { saveShortcut } from "../../app/saveShortcut";
@@ -180,10 +181,9 @@ function ClaudeDesktopEditor({ profile, create = false, initialDetail = null, on
   return (
     <section className="apple-edit-page mx-auto flex w-full max-w-none flex-col">
       <div className="apple-page-bar apple-page-bar--roomy apple-edit-toolbar apple-edit-toolbar--header">
-        <button type="button" className="apple-page-header apple-back-button" aria-label={tProfiles("edit.back")} onClick={create && onChangeProvider ? onChangeProvider : () => onBack()}>
-          <ChevronLeft className="h-4 w-4 shrink-0 text-accent" strokeWidth={2} aria-hidden="true" />
+        <PageBackHeader label={tProfiles("edit.back")} onBack={create && onChangeProvider ? onChangeProvider : () => onBack()}>
           <span className="apple-title">{create ? tProfiles("toolbar.addProvider") : tProfiles("edit.editTitle")}</span>
-        </button>
+        </PageBackHeader>
       </div>
       <div className="apple-edit-content">
         <div className="apple-edit-surface">

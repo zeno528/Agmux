@@ -12,7 +12,7 @@ describe("AppShell 布局", () => {
     expect(source).toContain("apple-sidebar relative flex h-full shrink-0 flex-col");
     expect(source).toContain('className="mt-3 flex flex-1 flex-col gap-3"');
     expect(source).toContain("sidebarGroups.map");
-    expect(source).toContain('className={navClass} data-active={view === item.view ? "true" : undefined}');
+    expect(source).toContain('className={navClass} aria-current={view === item.view ? "page" : undefined}');
     expect(source).not.toContain("apple-sidebar-group-label");
     expect(source).toContain('src="/codex.svg"');
     expect(source).toContain('src="/claude-code.svg"');
@@ -218,8 +218,8 @@ describe("AppShell 布局", () => {
 
   it("移除侧栏激活装饰条，并固定悬浮卡片为普通字重", () => {
     expect(source).not.toContain("apple-sidebar-indicator");
-    expect(source).toContain('const navClass = "apple-sidebar-nav-button app-selection-state";');
-    expect(source).toContain('data-active={view === item.view ? "true" : undefined}');
+    expect(source).toContain('const navClass = "apple-sidebar-nav-button";');
+    expect(source).toContain('aria-current={view === item.view ? "page" : undefined}');
     expect(source).not.toContain('active ? "bg-(--tile-bg) text-accent" :');
     expect(source).not.toContain('active ? "bg-(--selection-bg) text-accent" :');
     expect(source).not.toContain('active ? "bg-(--selection-bg) font-semibold text-accent" :');

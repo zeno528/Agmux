@@ -141,7 +141,7 @@ export function UpdateNotice({
     <div className={`update-notice ${className}`.trim()} onMouseEnter={onMouseEnter}>
       <button
         type="button"
-        className="apple-sidebar-nav-button app-selection-state"
+        className="apple-sidebar-nav-button"
         aria-label={t("notice.title", { version: update.version })}
         aria-expanded={confirming}
         aria-haspopup="dialog"

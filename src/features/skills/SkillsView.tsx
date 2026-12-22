@@ -1,4 +1,5 @@
-import { ChevronLeft, BookOpenText, FolderOpen, Package, PackagePlus, PackageSearch, Trash2 } from "lucide-react";
+import { BookOpenText, FolderOpen, Package, PackagePlus, PackageSearch, Trash2 } from "lucide-react";
+import { PageBackHeader } from "../../components/PageBackHeader";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -6,6 +7,7 @@ import { api, isTauri } from "../../api";
 import { useFeedback } from "../../app/Feedback";
 import { getCachedSkills, loadSkills, setSkillsCache } from "../../app/managementDataCache";
 import { AppDialog } from "../../components/AppDialog";
+import { AppTabBar } from "../../components/AppTabBar";
 import { AppSearchInput } from "../../components/AppSearchInput";
 import { EmptyStateCard } from "../../components/EmptyStateCard";
 import { LoadingSpinner } from "../../components/LoadingSpinner";
@@ -142,23 +144,10 @@ export default function SkillsView({ activationEpoch, popEpoch }: { activationEp
   const visibleClients = clientFilter ? [clientFilter] : skillClients;
   return <><section className="apple-scroll-page mx-auto w-full max-w-none">
     <header className="apple-page-bar flex-wrap justify-between gap-4">
-      <div className="flex min-w-0 items-center gap-3">
-        <ManagementPageTitle
-          icon={<span className="settings-icon-tile grid h-9 w-9 shrink-0 place-items-center rounded-[10px] text-accent"><BookOpenText className="h-[18px] w-[18px]" strokeWidth={2} /></span>}
-          title="Skill" count={loaded ? skills.length : undefined} countLabel={loaded ? t("installedCount", { count: skills.length }) : undefined}
-        />
-        {skills.length > 0 && <div className="flex shrink-0 items-center gap-2">
-          {skillClients.map((client) => {
-            const selected = clientFilter === client;
-            const count = skills.filter((skill) => skill[client.field]).length;
-            const label = t("filterByClient", { client: client.name, count });
-            return <button key={client.tool} type="button" className="plan-badge app-selection-state gap-1.5" aria-label={label} title={label}
-              aria-pressed={selected} data-active={selected || undefined} onClick={() => setClientFilter((current) => current === client ? null : client)}>
-              <SkillTargetLogo target={client.tool} variant="title" />{count}
-            </button>;
-          })}
-        </div>}
-      </div>
+      <ManagementPageTitle
+        icon={<span className="settings-icon-tile grid h-9 w-9 shrink-0 place-items-center rounded-[10px] text-accent"><BookOpenText className="h-[18px] w-[18px]" strokeWidth={2} /></span>}
+        title="Skill" count={loaded ? skills.length : undefined} countLabel={loaded ? t("installedCount", { count: skills.length }) : undefined}
+      />
       <div className="flex items-center gap-2">
         <AppSearchInput value={query} onChange={setQuery} placeholder={t("searchPlaceholder")} />
         <button type="button" className="apple-action-button apple-action-button--plain relative" aria-label={availableCount ? t("importSkillAria", { count: availableCount }) : t("importSkill")} title={availableCount ? t("importSkillTitle", { count: availableCount }) : undefined} onClick={() => void openImport()}>
@@ -166,6 +155,22 @@ export default function SkillsView({ activationEpoch, popEpoch }: { activationEp
         </button>
       </div>
     </header>
+    {skills.length > 0 && <AppTabBar
+      filter
+      selected={clientFilter?.tool ?? null}
+      label={t("clientFilter")}
+      onSelect={(tool) => setClientFilter((current) => current?.tool === tool ? null : skillClients.find((client) => client.tool === tool)!)}
+      items={[...skillClients].reverse().map((client) => {
+        const count = skills.filter((skill) => skill[client.field]).length;
+        return {
+          id: client.tool,
+          label: client.name,
+          icon: <SkillTargetLogo target={client.tool} variant="title" />,
+          count: <span className="muted tabular-nums">{count}</span>,
+          ariaLabel: t("filterByClient", { client: client.name, count }),
+        };
+      })}
+    />}
     <div className="apple-edit-content">
       {loadError && <p className="muted mt-4 text-sm">{loadError}</p>}
       {skills.length ? (
@@ -206,9 +211,9 @@ function ImportPage({ candidates, busy, onBack, onImport, onImportFolder }: { ca
   return (
     <section className="apple-edit-page mx-auto flex w-full max-w-none flex-col">
       <div className="apple-page-bar apple-edit-toolbar apple-edit-toolbar--header justify-between">
-        <button type="button" className="apple-page-header apple-back-button" disabled={busy !== null} onClick={onBack}>
-          <ManagementPageTitle className="management-page-title--compact" icon={<ChevronLeft className="h-4 w-4 shrink-0 text-accent" />} title={t("importPageTitle")} count={visibleCandidates.length} />
-        </button>
+        <PageBackHeader label={t("edit.back", { ns: "profiles" })} disabled={busy !== null} onBack={onBack}>
+          <ManagementPageTitle icon={null} title={t("importPageTitle")} count={visibleCandidates.length} />
+        </PageBackHeader>
         <button type="button" className="apple-action-button apple-action-button--plain" disabled={busy !== null} onClick={onImportFolder}>
           <FolderOpen className="h-4 w-4" />{t("importFromFolder")}
         </button>

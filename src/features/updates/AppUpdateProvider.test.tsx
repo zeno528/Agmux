@@ -92,7 +92,7 @@ describe("AppUpdateProvider", () => {
     expect(appShellSource).toContain("update-notice--sidebar");
     expect(profilesSource).not.toContain("<UpdateNotice />");
     expect(profilesSource).toContain("provider-page-brand");
-    expect(providerSource).toContain('className="apple-sidebar-nav-button app-selection-state"');
+    expect(providerSource).toContain('className="apple-sidebar-nav-button"');
     expect(providerSource).toContain('className="apple-sidebar-label"');
     expect(providerSource).toContain("sidebarCollapsed && sidebarFlyoutArmed");
     expect(providerSource).toContain("w-[var(--sidebar-icon-size)]");
