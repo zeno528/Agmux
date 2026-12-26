@@ -42,7 +42,7 @@ export function useCliManagement(client: Client, active: boolean) {
   const { t } = useTranslation("settings");
   const { success, error: reportError, info, confirm } = useFeedback();
   // 缓存直出：进分区首帧就渲染上次检测结果，骨架闪帧由静默刷新消除（同备份列表的取缓存写法）。
-  const [status, setStatus] = useState<CliStatus | null>(getCachedCliStatus(client));
+  const status = useSyncExternalStore(subscribeCliUpdate, () => getCachedCliStatus(client), () => getCachedCliStatus(client));
   const [busy, setBusy] = useState(false);
   const [operation, setOperation] = useState<CliOperation>(null);
   const running = useRef(false);
@@ -52,9 +52,6 @@ export function useCliManagement(client: Client, active: boolean) {
   const confirmedVersion = useSyncExternalStore(subscribeCliUpdate, () => getConfirmedCliVersion(client), () => null);
   const [flash, setFlash] = useState(false);
 
-  // 缓存写穿：检测/安装/升级的每个落点都同步进缓存，下次进页直出最新状态。
-  const applyStatus = (next: CliStatus) => { setCliStatusCache(client, next); setStatus(next); };
-
   const refresh = async (): Promise<CliStatus | null> => {
     if (running.current) return null;
     running.current = true;
@@ -62,7 +59,7 @@ export function useCliManagement(client: Client, active: boolean) {
     setOperation("refresh");
     try {
       const next = await commands.status();
-      applyStatus(next);
+      setCliStatusCache(client, next);
       return next;
     }
     catch {
@@ -112,7 +109,7 @@ export function useCliManagement(client: Client, active: boolean) {
     setOperation("check");
     try {
       const result = await runCliUpdateCheck(client);
-      applyStatus(result.status);
+      setCliStatusCache(client, result.status);
       if (!notify) return;
       if (result.available) {
         info(t("cli.updateAvailable", { version: result.latest_version, channel: result.channel }));
@@ -139,7 +136,7 @@ export function useCliManagement(client: Client, active: boolean) {
       setBusy(true);
       setOperation("install");
       const result = await commands.install();
-      applyStatus(result);
+      setCliStatusCache(client, result);
       // 安装完成先移除旧的升级提示，版本状态等下次检查确认。
       clearCachedCliUpdate(client);
       success(t("cli.installComplete", {
@@ -182,7 +179,7 @@ export function CliCard({ client, management, sidebarControl }: {
 }) {
   const { t } = useTranslation("settings");
   const { success, error: reportError } = useFeedback();
-  const { active, status, busy, operation, update, confirmedVersion, flash, check, refresh, run } = management;
+  const { active, status, busy, operation, update, confirmedVersion, flash, check, run } = management;
   const name = client === "codex" ? "Codex CLI" : clients[client].label;
   const native = status?.installation === "native";
   const canManage = status && ["missing", "broken", "native"].includes(status.installation);
@@ -271,7 +268,7 @@ export function CliCard({ client, management, sidebarControl }: {
         <div className="cli-card__actions">
           {canManage && (
             showUpgrade ? (
-              <CliUpgradePill client={client} className="apple-inline-btn" busy={status.busy || busy} onUpdated={() => void refresh()} />
+              <CliUpgradePill client={client} className="apple-inline-btn" busy={status.busy || busy} />
             ) : (
               <button type="button" className="apple-inline-btn apple-inline-btn--quiet"
                 style={busy && operation === "refresh" && !status.busy ? { opacity: 1 } : undefined}

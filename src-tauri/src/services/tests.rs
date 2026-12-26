@@ -1458,6 +1458,32 @@ fn seed_oauth_account(context: &AppContext) -> String {
     auth
 }
 
+#[test]
+fn shared_chatgpt_identity_marks_only_the_applied_matching_profile() {
+    let (_home, context) = chatgpt_test_context();
+    let auth = seed_oauth_account(&context);
+    let path = context.paths.codex_home.join("auth.json");
+    std::fs::write(&path, &auth).unwrap();
+    let desktop = context
+        .codex_add_builtin_profile("chatgpt", None, None, None, None, None)
+        .unwrap();
+    let oauth = context
+        .codex_add_builtin_profile("chatgpt", None, None, None, None, Some("oauth-account"))
+        .unwrap();
+    let active = || context.get_state().unwrap().active_codex_profile_id;
+    assert_eq!(active(), None);
+    for id in [&desktop.id, &oauth.id] {
+        context.codex_apply_profile(id).unwrap();
+        assert_eq!(active().as_ref(), Some(id));
+        assert_eq!(
+            context.tray_profiles().unwrap()[0].1.active.as_ref(),
+            Some(id)
+        );
+    }
+    std::fs::write(path, chatgpt_auth("other-account", "other-access")).unwrap();
+    assert_eq!(active(), None);
+}
+
 #[tokio::test]
 async fn oauth_activation_and_account_switch_write_only_the_bound_account_snapshot() {
     let (_home, context) = chatgpt_test_context();

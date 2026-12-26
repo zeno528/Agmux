@@ -589,8 +589,7 @@ function CodexProfileEditor({
         }
         notifySaved(t("edit.providerUpdated"));
       }
-      onChanged();
-      onBack();
+      onBack(); // 返回列表时统一刷新。
     } catch (error) { feedback.error(String(error)); }
     finally { setSaving(false); }
   };

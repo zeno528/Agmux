@@ -527,17 +527,21 @@ impl AppContext {
 
     /// 每帧刷新的应用状态（get_state 与 claude_desktop_get_status 命令共用）。
     pub fn claude_desktop_status(&self) -> AppResult<ClaudeDesktopAppStatus> {
-        self.desktop_status(false)
+        self.desktop_status(false, claude_desktop_is_running())
     }
 
     pub fn claude_desktop_status_with_version(&self) -> AppResult<ClaudeDesktopAppStatus> {
-        self.desktop_status(true)
+        self.desktop_status(true, claude_desktop_is_running())
     }
 
-    fn desktop_status(&self, include_version: bool) -> AppResult<ClaudeDesktopAppStatus> {
+    pub(super) fn desktop_status(
+        &self,
+        include_version: bool,
+        running: bool,
+    ) -> AppResult<ClaudeDesktopAppStatus> {
         let routing = self.database.claude_desktop_routing()?;
         let mut status =
-            claude_desktop_app_status(&self.paths.claude_desktop_base, include_version);
+            claude_desktop_app_status(&self.paths.claude_desktop_base, include_version, running);
         status.mode = routing.mode;
         status.members = routing.members;
         status.selected_members = routing.selected_members;
@@ -1579,26 +1583,28 @@ fn is_claude_desktop_executable(exe: &Path) -> bool {
         || exe_text.ends_with("\\claude\\claude.exe")
 }
 
-/// Windows 的「已拉起」判据：只认主进程，Electron helper（--type=）不算。
-#[cfg(windows)]
-fn find_claude_main_ids() -> Vec<u32> {
-    codex_process::collect_process_ids(|process| {
-        is_claude_desktop_process(process)
-            && !process
-                .cmd()
-                .iter()
-                .skip(1)
-                .any(|argument| argument.to_string_lossy().starts_with("--type="))
-    })
+pub(super) fn is_claude_main_process(process: &sysinfo::Process) -> bool {
+    if !is_claude_desktop_process(process) {
+        return false;
+    }
+    // Windows 的「已拉起」判据只认主进程，Electron helper 不算。
+    #[cfg(windows)]
+    if process
+        .cmd()
+        .iter()
+        .skip(1)
+        .any(|arg| arg.to_string_lossy().starts_with("--type="))
+    {
+        return false;
+    }
+    true
 }
 
-#[cfg(not(windows))]
-fn find_claude_main_ids() -> Vec<u32> {
-    codex_process::collect_process_ids(is_claude_desktop_process)
-}
-
-pub(crate) fn claude_desktop_is_running() -> bool {
-    !find_claude_main_ids().is_empty()
+fn claude_desktop_is_running() -> bool {
+    codex_process::process_system()
+        .processes()
+        .values()
+        .any(is_claude_main_process)
 }
 
 /// 应用安装位置（固定 + 自动识别，不支持手动覆盖，对齐 Codex）。
@@ -1676,9 +1682,12 @@ fn claude_desktop_version(_path: &Path, _source: &str) -> Option<String> {
 }
 
 /// get_state 不读取版本，只有 Agent 工具页主动请求时才探测。
-fn claude_desktop_app_status(base: &Path, include_version: bool) -> ClaudeDesktopAppStatus {
+fn claude_desktop_app_status(
+    base: &Path,
+    include_version: bool,
+    running: bool,
+) -> ClaudeDesktopAppStatus {
     let install = claude_desktop_install();
-    let running = claude_desktop_is_running();
     let deployment_mode = read_json_object(&resolve_desktop3p(base).p3_config, CONFIG_FILE_NAME)
         .ok()
         .and_then(|object| {

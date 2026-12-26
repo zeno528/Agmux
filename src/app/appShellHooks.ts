@@ -42,21 +42,21 @@ export function useAppState() {
   const [loadError, setLoadError] = useState("");
   const stateRef = useRef<AppState | null>(null);
 
-  useEffect(() => {
-    stateRef.current = state;
-  }, [state]);
+  const refreshId = useRef(0);
 
   const refresh = useCallback(async () => {
+    const id = ++refreshId.current;
     const request = pendingStartupState;
     pendingStartupState = null;
     try {
       const nextState = await (request ?? api.getState());
+      if (id !== refreshId.current) return;
       const merged = stateRef.current ? { ...nextState, auth_status: stateRef.current.auth_status } : nextState;
       stateRef.current = merged;
       setState(merged);
       setLoadError("");
     } catch (error) {
-      setLoadError(String(error));
+      if (id === refreshId.current) setLoadError(String(error));
     }
   }, []);
 
@@ -78,22 +78,19 @@ export function useAppState() {
     }
   }, [updateAuthStatus]);
 
-  const updateCodex = useCallback((codex: CodexAppStatus) => {
+  const updateDesktopStatus = useCallback((codex: CodexAppStatus, running: boolean) => {
     const previous = stateRef.current;
     if (!previous) return;
-    // 轮询 IPC 每次返回新对象；状态没变时保持 AppShell 及子页不被这次轮询刷新。
-    if (previous.codex.running === codex.running
+    const sameCodex = previous.codex.running === codex.running
       && previous.codex.display_path === codex.display_path
-      && previous.codex.source === codex.source) return;
-    const next = { ...previous, codex };
-    stateRef.current = next;
-    setState(next);
-  }, []);
-
-  const updateClaudeDesktopRunning = useCallback((running: boolean) => {
-    const previous = stateRef.current;
-    if (!previous || previous.claude_desktop.running === running) return;
-    const next = { ...previous, claude_desktop: { ...previous.claude_desktop, running } };
+      && previous.codex.source === codex.source;
+    const desktop = previous.claude_desktop;
+    if (sameCodex && desktop.running === running) return;
+    const next = {
+      ...previous,
+      codex: sameCodex ? previous.codex : codex,
+      claude_desktop: desktop.running === running ? desktop : { ...desktop, running },
+    };
     stateRef.current = next;
     setState(next);
   }, []);
@@ -122,7 +119,7 @@ export function useAppState() {
     setState(next);
   }, []);
 
-  return { state, stateRef, loadError, authStatusReady, refresh, refreshAuthStatus, updateAuthStatus, updateCodex, updateClaudeDesktopRunning, updateClaudeDesktopMembers, updateSettings, previewTheme };
+  return { state, stateRef, loadError, authStatusReady, refresh, refreshAuthStatus, updateAuthStatus, updateDesktopStatus, updateClaudeDesktopMembers, updateSettings, previewTheme };
 }
 
 export function useThemeMode(theme: Settings["theme"] | undefined) {
@@ -150,8 +147,7 @@ export function useThemeMode(theme: Settings["theme"] | undefined) {
 
 export function useDesktopStatusPolling(
   stateRef: MutableRefObject<AppState | null>,
-  updateCodex: (codex: CodexAppStatus) => void,
-  updateClaudeDesktopRunning: (running: boolean) => void,
+  updateDesktopStatus: (codex: CodexAppStatus, running: boolean) => void,
 ) {
   const pollTimer = useRef<number | undefined>(undefined);
   const polling = useRef(false);
@@ -160,14 +156,16 @@ export function useDesktopStatusPolling(
     if (polling.current || !stateRef.current) return;
     polling.current = true;
     try {
-      await Promise.allSettled([
-        api.getCodexStatus().then(updateCodex),
-        api.getClaudeDesktopRunning().then(updateClaudeDesktopRunning),
-      ]);
+      const previous = stateRef.current.codex;
+      const status = await api.getDesktopProcessStatus();
+      // 重启后的全局刷新已替换快照时，丢弃更早发出的轮询。
+      if (stateRef.current?.codex === previous) updateDesktopStatus(...status);
+    } catch (error) {
+      console.warn("get_desktop_process_status", error);
     } finally {
       polling.current = false;
     }
-  }, [stateRef, updateCodex, updateClaudeDesktopRunning]);
+  }, [stateRef, updateDesktopStatus]);
 
   const stop = useCallback(() => {
     if (pollTimer.current !== undefined) {

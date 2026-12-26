@@ -3,10 +3,10 @@ use super::codex_profile_config::{
 };
 use super::sync;
 use super::{
-    app_err, atomic_write, backup_file, codex_config, codex_process, codex_profile_summary,
+    app_err, atomic_write, backup_file, codex_config, codex_profile_summary,
     normalize_auth_override, now_ms, parse_external_auth_json, read_optional_text,
     validated_description, validated_icon, validated_name, AppContext, AppResult, AuthSource,
-    CodexAppStatus, CodexProfileDetail, CodexProfileKind, CodexProfilePayload, CodexProfileSummary,
+    CodexProfileDetail, CodexProfileKind, CodexProfilePayload, CodexProfileSummary,
 };
 use crate::codex_builtin;
 
@@ -61,17 +61,6 @@ pub(super) enum LiveReadError {
 }
 
 impl AppContext {
-    /// 轻量 Codex 运行状态查询（仅扫描进程，供前端轮询使用）。
-    pub fn codex_status(&self) -> AppResult<CodexAppStatus> {
-        let process_ids = codex_process::find_process_ids(None);
-        let (display_path, source) = codex_process::codex_display_path(None);
-        Ok(CodexAppStatus {
-            running: !process_ids.is_empty(),
-            display_path,
-            source,
-        })
-    }
-
     /// 读不了就当没有：调用方不需要区分"文件不存在"和"解析失败"。
     pub(super) fn live_document(&self) -> Option<toml_edit::DocumentMut> {
         self.live_document_checked().ok().flatten()

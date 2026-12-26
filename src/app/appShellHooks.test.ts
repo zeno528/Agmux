@@ -3,6 +3,7 @@ import type { MouseEvent } from "react";
 
 const mocks = vi.hoisted(() => ({
   getState: vi.fn(),
+  getDesktopProcessStatus: vi.fn(),
   startWindowDrag: vi.fn().mockResolvedValue(undefined),
   isMacWindow: false,
   stateUpdates: [] as unknown[],
@@ -11,7 +12,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../api", () => ({
-  api: { getState: mocks.getState, startWindowDrag: mocks.startWindowDrag },
+  api: { getState: mocks.getState, getDesktopProcessStatus: mocks.getDesktopProcessStatus, startWindowDrag: mocks.startWindowDrag },
   get isMacWindow() { return mocks.isMacWindow; },
   isTauri: false,
 }));
@@ -153,24 +154,95 @@ describe("useAppState 启动状态读取", () => {
     expect(mocks.stateUpdates).toEqual([startupState, refreshedState]);
   });
 
+  it("Codex 运行中失去匹配时直接清除标记，不重复请求", async () => {
+    const active = { codex: { running: true }, active_codex_profile_id: "profile-1" };
+    const unmatched = { ...active, active_codex_profile_id: null };
+    mocks.getState.mockResolvedValueOnce(active).mockResolvedValueOnce(unmatched);
+    const { useAppState } = await import("./appShellHooks");
+    const app = useAppState();
+    await app.refresh();
+    await app.refresh();
+    expect(mocks.stateUpdates).toEqual([active, unmatched]);
+    expect(mocks.getState).toHaveBeenCalledTimes(2);
+  });
+
+  it("聚焦刷新晚于重启刷新返回，旧结果不能覆盖新配置", async () => {
+    mocks.getState.mockResolvedValueOnce({ active_codex_profile_id: "profile-2" });
+    const { useAppState } = await import("./appShellHooks");
+    const app = useAppState();
+    await app.refresh();
+    let finish!: (value: unknown) => void;
+    mocks.getState.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce({ active_codex_profile_id: "profile-1" });
+    const focus = app.refresh();
+    await app.refresh();
+    finish({ active_codex_profile_id: null });
+    await focus;
+    expect(app.stateRef.current?.active_codex_profile_id).toBe("profile-1");
+  });
+
   it("Codex 状态轮询只在运行状态、路径或来源变化时更新外壳", async () => {
     const codex = { running: false, display_path: "/apps/Codex", source: "auto" };
-    mocks.getState.mockResolvedValueOnce({ codex });
+    const claude_desktop = { running: false, members: ["a"] };
+    mocks.getState.mockResolvedValueOnce({ codex, claude_desktop });
     const { useAppState } = await import("./appShellHooks");
     const app = useAppState();
     await app.refresh();
 
-    app.updateCodex({ ...codex });
+    app.updateDesktopStatus({ ...codex }, false);
     expect(mocks.stateUpdates).toHaveLength(1);
 
     const running = { ...codex, running: true };
     const moved = { ...running, display_path: "/other/Codex" };
     const newSource = { ...moved, source: "another-source" };
     for (const status of [running, moved, newSource]) {
-      app.updateCodex(status);
+      app.updateDesktopStatus(status, false);
       expect(app.stateRef.current?.codex).toEqual(status);
     }
-    expect(mocks.stateUpdates).toEqual([codex, running, moved, newSource].map((status) => ({ codex: status })));
+    expect(mocks.stateUpdates).toEqual([codex, running, moved, newSource].map((status) => ({ codex: status, claude_desktop })));
+    app.updateDesktopStatus({ ...newSource }, true);
+    expect(app.stateRef.current?.codex).toBe(newSource);
+    expect(app.stateRef.current?.claude_desktop).toEqual({ ...claude_desktop, running: true });
+    app.updateDesktopStatus(codex, false);
+    expect(mocks.stateUpdates).toHaveLength(6);
+    expect(app.stateRef.current).toEqual({ codex, claude_desktop });
+  });
+
+  it("桌面轮询失败后恢复，重启前的迟到结果不覆盖全局刷新，停止后不再请求", async () => {
+    const codex = { running: false, display_path: "/apps/Codex", source: "auto" };
+    mocks.getState.mockResolvedValueOnce({ codex, claude_desktop: { running: false } });
+    const { useAppState, useDesktopStatusPolling } = await import("./appShellHooks");
+    const app = useAppState();
+    await app.refresh();
+    const poll = useDesktopStatusPolling(app.stateRef, app.updateDesktopStatus);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.useFakeTimers();
+    vi.stubGlobal("document", { hidden: false });
+    vi.stubGlobal("window", globalThis);
+    try {
+      let finish!: (result: unknown) => void;
+      mocks.getDesktopProcessStatus.mockRejectedValueOnce(new Error("failed"))
+        .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+        .mockResolvedValueOnce([codex, true]);
+      poll.start();
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(warn).toHaveBeenCalledOnce();
+      expect(mocks.stateUpdates).toHaveLength(1);
+      mocks.getState.mockResolvedValueOnce({ codex: { ...codex, running: true }, claude_desktop: { running: false } });
+      await app.refresh();
+      finish([codex, false]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(app.stateRef.current?.codex.running).toBe(true);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(app.stateRef.current?.claude_desktop.running).toBe(true);
+      poll.stop();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(mocks.getDesktopProcessStatus).toHaveBeenCalledTimes(3);
+    } finally {
+      warn.mockRestore();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
   });
 
   it("保存聚合草稿后只更新已选成员，不重新读取全局状态", async () => {

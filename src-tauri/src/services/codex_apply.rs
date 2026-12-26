@@ -489,7 +489,7 @@ impl AppContext {
         let Some(document) = document else {
             return Ok(None);
         };
-        let mut matched = None;
+        let mut matched = Vec::new();
         let auth = std::cell::OnceCell::new();
         let mut loaded = None;
         for profile in profiles {
@@ -514,12 +514,17 @@ impl AppContext {
                     continue;
                 }
             }
-            if matched.is_some() {
-                return Ok(None);
-            }
-            matched = Some(profile.id.clone());
+            matched.push(profile);
         }
-        Ok(matched)
+        match matched.as_slice() {
+            [] => Ok(None),
+            [only] => Ok(Some(only.id.clone())),
+            // 同一 ChatGPT 账号可同时来自 Desktop 和 OAuth。只在通过实时校验的候选中认领显式激活项。
+            many if many.iter().all(|p| p.kind == CodexProfileKind::Official) => Ok(self
+                .active_profile_state()?
+                .filter(|id| many.iter().any(|p| &p.id == id))),
+            _ => Ok(None),
+        }
     }
 
     fn codex_auth_matches(

@@ -21,7 +21,6 @@ use crate::paths::{now_ms, now_secs, AppPaths};
 mod claude;
 mod claude_cli;
 mod claude_desktop;
-pub(crate) use claude_desktop::claude_desktop_is_running;
 mod claude_desktop_gateway;
 mod claude_terminal;
 mod cli;
@@ -105,6 +104,25 @@ fn same_endpoint(a: Option<&str>, b: Option<&str>) -> bool {
         Some(url)
     };
     parse(a).zip(parse(b)).is_some_and(|(a, b)| a == b)
+}
+
+/// 轮询和全局刷新共用同一份进程快照，不跨请求缓存 PID。
+pub fn desktop_process_status() -> (CodexAppStatus, bool) {
+    let system = codex_process::process_system();
+    let processes = system.processes();
+    let running = processes.values().any(codex_process::is_codex_process);
+    let claude_running = processes
+        .values()
+        .any(claude_desktop::is_claude_main_process);
+    let (display_path, source) = codex_process::codex_display_path(None);
+    (
+        CodexAppStatus {
+            running,
+            display_path,
+            source,
+        },
+        claude_running,
+    )
 }
 
 impl AppContext {
@@ -270,12 +288,9 @@ impl AppContext {
             }
         }
         // 应用安装路径固定 + 自动识别，不支持手动覆盖
-        let process_ids = codex_process::find_process_ids(None);
-        let (display_path, source) = codex_process::codex_display_path(None);
+        let (codex, claude_running) = desktop_process_status();
         let balance_cache = self.load_balance_cache();
-        // Claude Desktop 状态与 Codex 同一轮刷新：进程表扫描同量级，
-        // deployment_mode 读一次 3P 配置文件（与 harvest 的 live 读同级）
-        let claude_desktop = self.claude_desktop_status()?;
+        let claude_desktop = self.desktop_status(false, claude_running)?;
 
         Ok(AppState {
             sync_failures: self
@@ -361,11 +376,7 @@ impl AppContext {
             } else {
                 self.live_desktop_id()?
             },
-            codex: CodexAppStatus {
-                running: !process_ids.is_empty(),
-                display_path,
-                source,
-            },
+            codex,
             claude_desktop,
             settings,
             paths: self.path_info(),

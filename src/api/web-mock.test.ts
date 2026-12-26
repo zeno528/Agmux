@@ -4,6 +4,11 @@ import { extractClaudeCommonSettings, fillClaudeCommonSettings } from "../featur
 import type { AppState, ClaudeProfileDetail, ClaudeProfileSummary, MarketplacePlugin, McpServerSpec, PluginMarketplace, PluginSkill, PluginSummary, PluginUpdate, CodexProfileDetail, CodexProfileSummary, SkillSummary, CliStatus, CliUpdate } from "../types";
 
 describe("web mock", () => {
+  it("桌面进程轮询与全局状态一致", async () => {
+    const state = await webInvoke<AppState>("get_state");
+    expect(await webInvoke("get_desktop_process_status")).toEqual([state.codex, state.claude_desktop.running]);
+  });
+
   it("桌面聚合选择单独保存，应用哪家哪家就是默认，直连与切回官方推理保留选择", async () => {
     vi.resetModules();
     const { webInvoke: invoke } = await import("./web-mock");

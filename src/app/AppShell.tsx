@@ -219,7 +219,7 @@ export default function AppShell() {
   const [startupReady, setStartupReady] = useState(false);
   const [windowControlsHovered, setWindowControlsHovered] = useState(false);
   const { t } = useTranslation();
-  const { state, stateRef, loadError, authStatusReady, refresh, refreshAuthStatus, updateAuthStatus, updateCodex, updateClaudeDesktopRunning, updateClaudeDesktopMembers, updateSettings, previewTheme } = useAppState();
+  const { state, stateRef, loadError, authStatusReady, refresh, refreshAuthStatus, updateAuthStatus, updateDesktopStatus, updateClaudeDesktopMembers, updateSettings, previewTheme } = useAppState();
   useThemeMode(state?.settings.theme ?? (loadError ? "system" : undefined));
   const activated = useRef(false);
   // 托盘沿用窗口本轮已核对的身份，避免再次解析三端配置。
@@ -229,7 +229,7 @@ export default function AppShell() {
       void api.setTrayMenu(language, state).catch(() => undefined);
     }
   }, [startupReady, state?.settings.language, state?.codex_profiles, state?.active_codex_profile_id, state?.active_claude_profile_id, state?.active_claude_desktop_profile_id]);
-  const { start: startPolling, stop: stopPolling } = useDesktopStatusPolling(stateRef, updateCodex, updateClaudeDesktopRunning);
+  const { start: startPolling, stop: stopPolling } = useDesktopStatusPolling(stateRef, updateDesktopStatus);
   const { activationEpoch, activate, deactivate } = useActivationRefresh();
   // 页面进场动画：只监听页内内容切换，一级切页不补播（见 usePageEnterAnimation）。
   const mainRef = useRef<HTMLElement>(null);

@@ -59,7 +59,7 @@ beforeEach(() => {
   hooks.confirm.mockReset().mockResolvedValue(true);
   hooks.cached.mockClear().mockReturnValue(null);
   hooks.cachedUpdate.mockClear().mockReturnValue(null);
-  hooks.cacheSet.mockClear();
+  hooks.cacheSet.mockClear().mockImplementation((_client, next) => hooks.cached.mockReturnValue(next));
   hooks.serviceCheck.mockReset();
   hooks.touch.mockClear();
   hooks.cacheUpdate.mockClear();
@@ -118,6 +118,16 @@ const management = {
 };
 // 清空全部微任务：effect 里检测 → 静默更新检查是链式异步，单次微任务等不完。
 const flush = () => new Promise<void>((resolve) => { setTimeout(resolve, 0); });
+
+it.each(["codex", "claude"] as const)("%s 其他页面升级成功后直接采用共享结果，不再探测 CLI", (client) => {
+  hooks.cached.mockReturnValue({ ...status, busy: true });
+  expect(useCliManagement(client, true).status?.busy).toBe(true);
+  hooks.index = 0;
+  const upgraded = { ...status, version: "1.2.4" };
+  hooks.cached.mockReturnValue(upgraded);
+  expect(useCliManagement(client, true).status).toBe(upgraded);
+  expect(hooks.command).not.toHaveBeenCalled();
+});
 
 it.each(["codex", "claude"] as const)("%s 首页任务结束后恢复 Agent 页状态", async (client) => {
   vi.useFakeTimers();

@@ -348,8 +348,7 @@ function ClaudeProfileEditor({
         showBalance,
       });
       feedback.success(create ? tProfiles("edit.providerAdded") : tProfiles("edit.providerUpdated"));
-      onChanged();
-      onBack();
+      onBack(); // 返回列表时统一刷新。
     } catch (error) {
       feedback.error(String(error));
     } finally {

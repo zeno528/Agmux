@@ -159,8 +159,10 @@ pub fn report_startup_mark(
 }
 
 #[tauri::command]
-pub fn get_codex_status(state: State<'_, AppContext>) -> AppResult<CodexAppStatus> {
-    state.codex_status()
+pub async fn get_desktop_process_status() -> AppResult<(CodexAppStatus, bool)> {
+    tauri::async_runtime::spawn_blocking(crate::services::desktop_process_status)
+        .await
+        .map_err(|error| app_err!("读取桌面进程状态失败: {error}"))
 }
 
 #[tauri::command]
@@ -543,11 +545,6 @@ pub async fn claude_desktop_get_status(
 #[tauri::command]
 pub fn claude_desktop_restore_official(state: State<'_, AppContext>) -> AppResult<()> {
     state.claude_desktop_restore_official()
-}
-
-#[tauri::command]
-pub fn get_claude_desktop_running() -> bool {
-    crate::services::claude_desktop_is_running()
 }
 
 /// 与 restart_codex 同理：退出等待 + 启动轮询会阻塞数秒，放专用 blocking 线程。
