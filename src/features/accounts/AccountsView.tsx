@@ -69,7 +69,7 @@ function QuotaProgressBar({ label, usedPercent, resetAt, resetIn, animationRevis
   const animationMax = Math.max(animationStart, remaining);
   const animationStartScale = animationMax === 0 ? 1 : animationStart / animationMax;
   const animationEndScale = animationMax === 0 ? 1 : remaining / animationMax;
-  const fillClass = used >= 90 ? "bg-(--danger)" : used >= 70 ? "bg-(--warning)" : "bg-(--chip-success)";
+  const fillClass = used >= 90 ? "bg-(--danger)" : used >= 70 ? "bg-(--warning)" : "bg-accent";
   const title = isWeeklyWindowLabel(label) ? t("account.weeklyLimit") : t("account.usageLimit", { label: localizeBalanceLabel(label, tBalance) ?? label });
   // 重置时间按当前界面语言本地化，不写死中文日期习惯
   const localizedResetIn = resetIn && i18n.language.startsWith("zh") ? resetIn.replace(/d/g, "天").replace(/h/g, "小时").replace(/m/g, "分钟") : resetIn; // i18n-exempt: 仅中文界面展示后端固定的 d/h/m 倒计时单位
@@ -82,17 +82,15 @@ function QuotaProgressBar({ label, usedPercent, resetAt, resetIn, animationRevis
     return animateQuotaProgress(fill, animationStartScale, animationEndScale);
   }, [animationRevision, animationStartScale, animationEndScale]);
 
-  return <div className="min-w-0 space-y-2 text-xs">
-    <div className="min-w-0">
-      <div className="field-subtitle">{title}</div>
-      <div className="mt-0.5 flex items-center justify-between gap-2">
-        <span className="meta-xs min-w-0 muted">{reset}</span>
-        <span className="meta-xs shrink-0 whitespace-nowrap">{t("account.remainingShort")} <span className={`font-semibold ${balanceChipClass(used)}`}>{remaining}%</span></span>
-      </div>
+  return <div className="min-w-0 space-y-1.5 text-xs tabular-nums">
+    <div className="flex items-baseline justify-between gap-2">
+      <span className="field-label">{title}</span>
+      <span className="shrink-0 muted">{t("account.remainingShort")} <strong className={`text-base ${balanceChipClass(used)}`}><span className="account-remaining">{remaining}%</span></strong></span>
     </div>
-    <div className="h-1.5 w-full overflow-hidden rounded-full bg-black/6 dark:bg-white/8" role="progressbar" aria-label={t("account.remainingAria", { title })} aria-valuemin={0} aria-valuemax={100} aria-valuenow={remaining}>
+    <div className="h-1.5 overflow-hidden rounded-full bg-black/6 dark:bg-white/8" role="meter" aria-label={t("account.remainingAria", { title })} aria-valuemin={0} aria-valuemax={100} aria-valuenow={remaining}>
       <span ref={fillRef} key={animationRevision} className={`origin-left block h-full rounded-full ${fillClass}`} style={{ width: `${animationRevision ? animationMax : remaining}%`, transform: animationRevision ? `scaleX(${animationEndScale})` : undefined }} />
     </div>
+    {reset && <div className="muted">{reset}</div>}
   </div>;
 }
 
@@ -208,17 +206,25 @@ function AccountCard({ source, accountId, login, plan, expiresAt, cachedBalance,
   }, [active, cacheKey]);
 
   // 后端回传的窗口标签按当前语言换词；后端没给时才用本语言兜底（映射见 balanceLabel.ts）
-  const primaryLabel = localizeBalanceLabel(quota?.usage_label, tBalance) ?? t("account.quotaLabel");
-  const weeklyLabel = localizeBalanceLabel(quota?.weekly_label, tBalance) ?? t("account.periodLabel");
+  const primaryLabel = quota?.usage_label || t("account.quotaLabel");
+  const weeklyLabel = quota?.weekly_label || t("account.periodLabel");
   const loginExpired = source === "oauth" && isOAuthLoginExpiredError(error);
   const errorAction = loginExpired && onRelogin ? onRelogin : () => void refresh(true);
 
-  return <div className="apple-group p-3">
-    <div className="flex min-h-8 min-w-0 flex-nowrap items-center gap-3">
-      <AuthSourceIcon source={source} className="h-5 w-5 shrink-0 text-accent" strokeWidth={2} />
-      <div className="flex min-w-0 flex-1 items-baseline gap-2 whitespace-nowrap">
-        <span className="mono min-w-0 truncate title-sm">{login}</span>
-        <span className="apple-chip muted shrink-0">{t(source === "desktop" ? "account.followCodex" : "account.oauthDeviceLogin")}</span>
+  return <article className="apple-group min-w-0 px-5 py-4" aria-label={login}>
+    <div className="flex min-w-0 items-center gap-3">
+      <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent/10 text-accent">
+        <AuthSourceIcon source={source} size={21} strokeWidth={1.8} aria-hidden="true" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2">
+          <span className="title-sm min-w-0 truncate" title={login}>{login}</span>
+          <PlanBadge plan={plan ?? null} />
+        </div>
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs muted">
+          <span>{t(source === "desktop" ? "account.followCodex" : "account.oauthDeviceLogin")}</span>
+          <SubscriptionExpiry plan={plan} expiresAt={expiresAt} />
+        </div>
       </div>
       <button ref={menuTriggerRef} type="button" className="apple-icon-button shrink-0 text-[var(--text-secondary)] hover:text-accent" aria-haspopup="menu" aria-expanded={menuOpen} aria-label={t("account.more")} title={t("account.more")} aria-busy={loading} onClick={() => setMenuOpen((open) => !open)}>
         {loading ? <LoadingSpinner size="md" /> : <MoreHorizontal size={18} strokeWidth={2} aria-hidden="true" />}
@@ -240,10 +246,9 @@ function AccountCard({ source, accountId, login, plan, expiresAt, cachedBalance,
         </div>, document.body,
       ) : null}
     </div>
-    <SubscriptionExpiry plan={plan} expiresAt={expiresAt} />
-    <div className="mt-3 border-t border-[var(--panel-divider)] pt-3">
+    <hr className="my-3 border-(--panel-divider)" />
     {quota?.usage_percent != null ? (
-      <div className="space-y-2">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-x-8 gap-y-3">
         <QuotaProgressBar
           label={primaryLabel}
           usedPercent={quota.usage_percent}
@@ -280,8 +285,7 @@ function AccountCard({ source, accountId, login, plan, expiresAt, cachedBalance,
       <p className="mt-1 text-xs muted">{t("account.quotaLoading")}</p>
     )}
     {quota && (quota.reset_credits_available ?? 0) > 0 ? <ResetCredits availableCount={quota.reset_credits_available ?? 0} credits={quota.reset_credits} /> : null}
-    </div>
-  </div>;
+  </article>;
 }
 
 function ResetCredits({ availableCount, credits }: { availableCount: number; credits?: ChatgptResetCredit[] | null }) {
@@ -296,12 +300,11 @@ function ResetCredits({ availableCount, credits }: { availableCount: number; cre
       <CreditCard className="h-5 w-5 shrink-0 text-accent" strokeWidth={2} />
       <div className="flex min-w-0 items-baseline gap-2"><div className="setting-title">{t("account.resetCreditsTitle")}</div><span className="apple-chip muted shrink-0">{t("account.resetCredits", { count: availableCount })}</span></div>
     </div>
-    {/* 复用用量失败卡的同款内嵌卡片容器，一张次数一张卡 */}
-    {credits?.length ? <div className="mt-3 space-y-2">
+    {credits?.length ? <div className="mt-2 grid grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] gap-2">
       {credits.map((credit) => {
         const days = daysRemaining(credit.expires_at);
         return (
-          <div key={credit.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-xl border border-(--panel-border) bg-(--main-surface-bg) px-3 py-2.5">
+          <div key={credit.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl border border-(--panel-border) bg-(--main-surface-bg) px-3 py-2.5">
             <div className="min-w-0 text-xs">{resetTitle(credit.reset_type)}</div>
             <div className="whitespace-nowrap text-xs">
               {t("account.resetCreditExpiry", { time: formatExpiry(credit.expires_at) })}
@@ -317,9 +320,12 @@ function ResetCredits({ availableCount, credits }: { availableCount: number; cre
 function SubscriptionExpiry({ plan, expiresAt }: { plan?: string | null; expiresAt?: number | null }) {
   const { t, i18n } = useTranslation("settings");
   const subscriptionExpiry = plan?.toLowerCase() === "free" ? null : expiresAt;
-  if (!plan && !subscriptionExpiry) return null;
+  if (!subscriptionExpiry) return null;
   const days = daysRemaining(subscriptionExpiry);
-  return <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1"><PlanBadge plan={plan ?? null} />{subscriptionExpiry ? <span className="meta-xs muted">{t("account.subscriptionRenewal", { time: formatLocalTime(subscriptionExpiry, i18n.language), timeZone: localTimeZone(i18n.language) })}{days == null ? null : <> · <span className={expiryColorClass(days)}>{t("account.subscriptionDaysRemaining", { count: days })}</span></>}</span> : null}</div>;
+  return <div className="border-l border-(--panel-divider) pl-3 tabular-nums">
+    <span className="meta-xs muted">{t("account.subscriptionRenewal", { time: formatLocalTime(subscriptionExpiry, i18n.language), timeZone: localTimeZone(i18n.language) })}</span>
+    {days == null ? null : <> · <span className={expiryColorClass(days)}>{t("account.subscriptionDaysRemaining", { count: days })}</span></>}
+  </div>;
 }
 
 export default function AccountsView({ initialStatus, balanceCache, onAuthStatusChange, active = true }: { initialStatus: AuthStatus; balanceCache?: Record<string, ProfileBalanceInfo>; onAuthStatusChange?: (status: AuthStatus) => void; active?: boolean }) {
@@ -418,7 +424,7 @@ export default function AccountsView({ initialStatus, balanceCache, onAuthStatus
   );
 
   if (status.authenticated) return page(
-    <div className="grid grid-cols-1 gap-[var(--gap-card)] md:grid-cols-2">
+    <div className="grid grid-cols-1 gap-3">
       {status.external.map((account) => (
         <AccountCard key={account.id} source="desktop" accountId={account.id} login={account.login} plan={account.plan_type} expiresAt={account.subscription_active_until} cachedBalance={balanceCache?.[authQuotaCacheKey("desktop", account.id)]} onRefreshed={refreshStatus} active={active} />
       ))}

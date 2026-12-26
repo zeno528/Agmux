@@ -341,7 +341,7 @@ describe("SettingsSections", () => {
     expect(styles).toContain(".settings-page .settings-icon-tile,\n.accounts-page .settings-icon-tile {\n  background: var(--primary-button-bg);\n  color: var(--primary-button-text);\n}");
   });
 
-  it("账号页以两列卡片展示账号行", () => {
+  it("账号页按账号分组展示身份、套餐、剩余额度和重置时间", () => {
     const status: AuthStatus = {
       authenticated: true,
       default_account_id: "desktop",
@@ -367,7 +367,8 @@ describe("SettingsSections", () => {
     expect(html.match(/套餐续期日（[^）]+）：/g)).toHaveLength(2);
     expect(html).toContain("天后");
     expect(accountsViewSource).toContain('timeZoneName: "short"');
-    expect(html.indexOf("Codex 桌面端")).toBeLessThan(html.indexOf(">Plus</span>"));
+    expect(html.indexOf(">Plus</span>")).toBeLessThan(html.indexOf("Codex 桌面端"));
+    expect(html.indexOf(">Pro</span>")).toBeLessThan(html.indexOf("OAuth 登录"));
     expect(html).toContain("2 次");
     expect(html).toContain("完全重置");
     expect(html).toContain("到期：");
@@ -383,7 +384,13 @@ describe("SettingsSections", () => {
     const freeHtml = renderToStaticMarkup(<FeedbackProvider><AccountsView initialStatus={{ ...status, external: [{ ...status.external[0]!, plan_type: "free" }], accounts: [] }} /></FeedbackProvider>);
     expect(freeHtml).toContain(">Free</span>");
     expect(freeHtml).not.toContain("套餐续期日：");
-    expect(accountsViewSource).toContain('grid grid-cols-1 gap-[var(--gap-card)] md:grid-cols-2');
+    const rows = html.match(/<article\b[^>]*>[\s\S]*?<\/article>/g) ?? [];
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toContain('aria-label="desktop@example.com"');
+    expect(rows[0]).toMatch(/role="meter" aria-label="5小时限额剩余"[^>]*aria-valuenow="82"/);
+    expect(rows[0]).toMatch(/role="meter" aria-label="每周限额剩余"[^>]*aria-valuenow="58"/);
+    expect(rows[1]).toContain('aria-label="oauth@example.com"');
+    expect(rows[1]).not.toContain('role="meter"');
     expect(accountsViewSource).toContain('source="desktop"');
     expect(accountsViewSource).toContain('source="oauth"');
   });

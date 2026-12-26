@@ -779,6 +779,11 @@ button.plan-badge[aria-pressed="true"] { border-color: var(--accent); }
   color: var(--primary-button-text);
 }
 
+/* 浅色卡片上加深额度数字，保留进度条的原始状态色。 */
+:root:not(.dark) .account-remaining {
+  color: color-mix(in srgb, currentColor 58%, var(--text-primary));
+}
+
 /* 全局滚动条：有溢出时常驻显示缩略图，轨道始终透明（与所在背景合并），
    视觉上弱且不抢眼。
    注：Chromium 下自定义 ::-webkit-scrollbar 会覆盖标准属性，故只写 webkit 一套 */
